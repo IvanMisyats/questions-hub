@@ -849,6 +849,9 @@ namespace QuestionsHub.Blazor.Data.Migrations
                     b.Property<int>("TotalTeams")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("WrongCount")
+                        .HasColumnType("integer");
+
                     b.HasKey("QuestionId");
 
                     b.ToTable("QuestionStats");
@@ -862,6 +865,9 @@ namespace QuestionsHub.Blazor.Data.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("BattlesCount")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -870,8 +876,8 @@ namespace QuestionsHub.Blazor.Data.Migrations
                         .HasColumnType("character varying(2000)");
 
                     b.Property<string>("ExternalId")
-                        .HasMaxLength(50)
-                        .HasColumnType("character varying(50)");
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
 
                     b.Property<DateTime?>("LastAttemptAt")
                         .HasColumnType("timestamp with time zone");
@@ -958,6 +964,17 @@ namespace QuestionsHub.Blazor.Data.Migrations
                         .HasColumnType("integer");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("BattleLabel")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<int?>("BattleNumber")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Division")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
 
                     b.Property<int?>("ExternalTeamId")
                         .HasColumnType("integer");

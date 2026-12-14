@@ -2,18 +2,21 @@
 
 How Questions Hub loads tournament results from external platforms, computes per-question
 statistics, and displays them. Design history and the phased plan live in
-[Stats_plan.md](Stats_plan.md). Що?Де?Коли? (WWW) packages only — Shvager is not supported.
+[Stats_plan.md](Stats_plan.md) (ЩДК) and [SHVAGER_RESULTS_PLAN.md](SHVAGER_RESULTS_PLAN.md) (Своя гра).
+Що?Де?Коли? packages load Rating/OpenQuiz results; Своя гра packages load «Швагер-ліга» Google Sheets tabs —
+see [Своя гра (Google Sheets)](#своя-гра-google-sheets) for everything specific to them.
 
 ## Concepts
 
 - **ResultsSource** — one attached link per play of a package on a platform
-  (`ResultsPlatform`: `Other = 0`, `Rating = 1`, `OpenQuiz = 2`). Rating/OpenQuiz sources are
-  loaded into the DB; «Other» is display-only. A package may have several sources (played on
+  (`ResultsPlatform`: `Other = 0`, `Rating = 1`, `OpenQuiz = 2`, `GoogleSheets = 3`). Rating/OpenQuiz
+  (ЩДК) and GoogleSheets (Своя гра) sources are loaded into the DB; «Other» is display-only. A package may have several sources (played on
   2–3 platforms, or twice on one platform); statistics are summed over all of them.
 - **TeamResult** — a team's standing within a source (name at tournament time, town, points,
   source-reported position, platform team id via `ExternalTeamId`, and `ResultsSourceId` →
-  platform) plus `ResultsByQuestionJson`: a jsonb dict `QuestionId → 0|1`. Key present ⇒ the
-  team is in that question's denominator; `1` ⇒ correct. Shoot-out non-participants and Rating
+  platform) plus `ResultsByQuestionJson`: a jsonb dict `QuestionId → 0|1` (Своя гра: one row per
+  player, `1|-1|0` — see the Своя гра section). Key present ⇒ the team is in that question's
+  denominator; `1` ⇒ correct. Shoot-out non-participants and Rating
   `?`/`X` mask positions are omitted; teams without per-question data have `null`. `Town` and
   `ExternalTeamId` are stored but the town is **not displayed** — kept for a future
   «all results of a team» page (queryable by `ExternalTeamId` + source platform). A team can't
@@ -34,8 +37,9 @@ statistics, and displays them. Design history and the phased plan live in
 > clear the change tracker at the start of each attempt so a retried delegate is re-entrant.
 > InMemory unit tests do **not** exercise the retrying strategy — this path needs a real-Postgres check.
 
-`PackageResultsService.AttachSource` validates the URL (`ResultsUrlParser`), rejects
-duplicates and non-WWW packages. `LoadSource` (synchronous, triggered from the manage UI):
+`PackageResultsService.AttachSource` validates the URL (`ResultsUrlParser.Detect(url, packageType)`), rejects
+duplicates and Rating/OpenQuiz links on Своя гра packages. `LoadSource` (synchronous, triggered from the manage
+UI) — the ЩДК path below; the Своя гра path is in its own section:
 
 1. Re-parses the stored URL (tokens are not stored separately — the URL is the source of truth).
 2. Fetches via the platform client (named HttpClient `ResultsLoader`, 30 s timeout).
@@ -171,7 +175,44 @@ Positional, in two independent groups:
   current structure.
 - No rate limiting observed on either platform; loads are manual and 1–3 requests each.
 
+## Своя гра (Google Sheets)
+
+`ResultsPlatform.GoogleSheets` (3), for Своя гра packages only. The only published Своя гра results are the
+«Швагер-ліга» sheets («Аналіз кількості взятих»: one public spreadsheet per season, one tab per round + «Фінал»),
+in a template unchanged since 2021. Research, calibration numbers and decisions: [SHVAGER_RESULTS_PLAN.md](SHVAGER_RESULTS_PLAN.md).
+
+- **Link = one tab**: `docs.google.com/spreadsheets/d/{id}/…` with `gid` (fragment preferred over query; `/u/N/`
+  accepted; published-to-web links rejected). The gid is **required** — gids differ per document and gid 0 isn't
+  the first tab. `ExternalId` = `{id}:{gid}`. `ResultsUrlParser.Detect(url, packageType)`: a Sheets link is the
+  loadable platform only for Своя гра; for ЩДК it stays «Other». Rating/OpenQuiz links are refused on Своя гра.
+- **Fetch** (`GoogleSheetsResultsClient`): `…/export?format=csv&gid=…` (anonymous, ~45 KB), URL rebuilt from the
+  validated id/gid, 5 MB cap, a 200 `text/html` answer = private sheet. Title from `Content-Disposition`
+  («ШЛ26О Результати і пакет - Коло 5»). `RawPayload` = the CSV as a JSON string.
+- **Parse** (`CsvReader` + `ShvagerSheetParser`): battles from row 1 labels on a 5-column grid (an off-grid cell
+  is a note), players = row-2 names or columns with marks, question rows by value in A / «NN.» prefix / numeric
+  count columns C–D, marks `1`/`-1`/blank. Formula rows are never trusted except as a tripwire warning
+  (computed totals vs «Ʃ всего»). Unplayed battle slots (no marks) are dropped.
+- **Map** (`ShvagerStatsMapper`): theme *i* ↔ tour *i* (OrderIndex), question by value (`Number` «10»…«50»),
+  confirmed by word-set Dice ≥ 0.3 on the question part of the text. A theme maps when most pairs confirm; below
+  half of the tab the load fails («Вкладка не відповідає пакету») and old data stays.
+- **Store**: one `TeamResult` per player of a played battle — `Points` = ІО (all the tab's questions),
+  `BattleNumber`/`BattleLabel`/`Division` (А, Б1…В3, 2021's Г, Фінал, Плей-оф; null for cups),
+  `ResultsByQuestionJson` = QuestionId → `1`/`-1`/`0` for every mapped question. Names are stored for a future
+  per-game view and **never shown** on public pages. `ResultsSource.BattlesCount`; `TeamsCount` = players.
+- **Aggregate** (`ShvagerStatsAggregator`, per (source, battle)): `QuestionStat.CorrectCount` = battles where it was
+  taken, `TotalTeams` = battles that played it, `WrongCount` = wrong answers. Two pluses in one battle count once.
+- **Display**: «Взяли в боях: 25/26 (96%) · мінусів: 4» in the answer spoiler; header «боїв: N»; results page =
+  summary (battles, players, mean player score = the league's «складність», over every listed player like the
+  organizers' sheet) + the board (`ShvagerBoardModel`, themes × 10…50 shaded by take rate) + a themes table. The
+  page projects player rows without `Name`; an integration test asserts no name on any public page.
+- **Tools** (`tools/shvager/`): `sheet_coverage.py` pairs every tab of every season with a site package by text
+  (read-only; caches in `%TEMP%/qh-shvager-cache`) — the basis of the backfill; `make_fixture.py` anonymizes a
+  captured tab into a test fixture (refuses if a player's full name appears outside row 2).
+- **Fixtures**: `TestData/Results/shvager_*.csv` are real tabs with players renamed «Гравець N», byte-exact
+  (`.gitattributes` `-text`). Golden values come from the Python parser, an independent implementation.
+
 ## Deferred
 
-Shvager results, public API exposure of stats, `.qhub` export of results, per-question team
-list UI (data already stored), auto-polling embargoed tournaments.
+Public API exposure of stats, `.qhub` export of results, per-question team list UI (data already stored),
+auto-polling embargoed tournaments. Своя гра: per-game results with player names (data stored, display only),
+the per-league (А/Б/В) split, season standings, other tournaments' sheets.

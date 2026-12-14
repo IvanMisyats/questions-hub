@@ -14,6 +14,7 @@ using QuestionsHub.Blazor.Infrastructure.AgentApi;
 using QuestionsHub.Blazor.Infrastructure.AgentApi.Mcp;
 using QuestionsHub.Blazor.Infrastructure.RateLimiting;
 using QuestionsHub.Blazor.Infrastructure.Results;
+using QuestionsHub.Blazor.Infrastructure.Results.GoogleSheets;
 using QuestionsHub.UnitTests.TestInfrastructure;
 using Xunit;
 
@@ -66,7 +67,8 @@ public sealed class AgentResultsTests : IDisposable
         var http = new FakeHttpClientFactory(handler ?? new FakeResultsHandler());
         var options = Options.Create(new ResultsOptions());
         var results = new PackageResultsService(_db, new RatingResultsClient(http, options),
-            new OpenQuizResultsClient(http, options), options, NullLogger<PackageResultsService>.Instance);
+            new OpenQuizResultsClient(http, options), new GoogleSheetsResultsClient(http, options), options,
+            NullLogger<PackageResultsService>.Instance);
         return new(_db, results, _limiter, NullLogger<AgentResultsService>.Instance);
     }
 
@@ -86,7 +88,7 @@ public sealed class AgentResultsTests : IDisposable
         tooLongUrl.Which.StatusCode.Should().Be(422);
         tooLongUrl.Which.Message.Should().Be("Посилання задовге.");
 
-        var tooLongId = await FluentActions.Awaiting(() => service.Attach(Agent(), id, new string('1', 51)))
+        var tooLongId = await FluentActions.Awaiting(() => service.Attach(Agent(), id, new string('1', 101)))
             .Should().ThrowAsync<AgentResultsException>();
         tooLongId.Which.StatusCode.Should().Be(422);
         (await service.List(Agent(), id)).Sources.Should().BeEmpty();

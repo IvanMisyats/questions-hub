@@ -18,7 +18,7 @@ public class ResultsSource
     /// <summary>URL as entered by the package manager.</summary>
     public required string Url { get; set; }
 
-    /// <summary>Parsed platform identifier (Rating tournament id / OpenQuiz quiz id).</summary>
+    /// <summary>Parsed platform identifier (Rating tournament id / OpenQuiz quiz id / Google Sheets «{spreadsheetId}:{gid}»).</summary>
     public string? ExternalId { get; set; }
 
     /// <summary>Tournament/quiz title fetched from the platform (shown as the source-icon tooltip).</summary>
@@ -42,8 +42,11 @@ public class ResultsSource
     /// <summary>Rating results embargo (hideResultsTo): results are unavailable until this moment (UTC).</summary>
     public DateTime? ResultsAvailableAfter { get; set; }
 
-    /// <summary>Number of teams in the loaded results.</summary>
+    /// <summary>Number of teams in the loaded results (players, for a Своя гра source).</summary>
     public int? TeamsCount { get; set; }
+
+    /// <summary>Number of played battles (Своя гра sources only; null for ЩДК).</summary>
+    public int? BattlesCount { get; set; }
 
     /// <summary>Whether per-question stats were successfully mapped to the package questions.</summary>
     public bool StatsMapped { get; set; }

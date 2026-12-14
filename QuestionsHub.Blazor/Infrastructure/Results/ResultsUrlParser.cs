@@ -40,6 +40,20 @@ public static partial class ResultsUrlParser
     [GeneratedRegex(@"^[A-Za-z0-9_-]+$")]
     private static partial Regex OpenQuizToken();
 
+    // A spreadsheet id is base64url-ish (44 chars today); like the OpenQuiz token it is interpolated into
+    // the export URL, so only this alphabet is accepted.
+    // «/u/1/» appears in links copied while signed in to several Google accounts. Id ≤ 80 so that
+    // «{id}:{gid}» (gid ≤ 12 digits) fits the 100-char ExternalId column.
+    [GeneratedRegex(@"^/spreadsheets/(?:u/[0-9]{1,3}/)?d/([A-Za-z0-9_-]{20,80})(/|$)")]
+    private static partial Regex GoogleSheetPath();
+
+    [GeneratedRegex(@"^([A-Za-z0-9_-]{20,80}):([0-9]{1,12})$")]
+    private static partial Regex GoogleSheetsExternalId();
+
+    // [0-9], not \d: .NET's \d also matches non-ASCII digits, which would end up in the export URL
+    [GeneratedRegex(@"(?:^|[?#&])gid=([0-9]{1,12})(?:$|&)")]
+    private static partial Regex GoogleSheetGid();
+
     /// <summary>
     /// Detects the platform from the link itself and parses it: rating.chgk.info URLs (or a
     /// bare tournament id) → Rating, open-quiz.com URLs → OpenQuiz, any other http(s) URL →
@@ -47,7 +61,11 @@ public static partial class ResultsUrlParser
     /// token) is an error, not «Other».
     /// Throws <see cref="ResultsLoadException"/> with a user-facing message.
     /// </summary>
-    public static ParsedResultsUrl Detect(string input)
+    /// <remarks>
+    /// Google Sheets links are loadable results only for Своя гра packages (the «Швагер-ліга» template); for a
+    /// ЩДК package any Google Sheets link stays a plain «Other» link, as before that platform existed.
+    /// </remarks>
+    public static ParsedResultsUrl Detect(string input, PackageType packageType = PackageType.Www)
     {
         var trimmed = input?.Trim() ?? "";
         if (trimmed.Length == 0)
@@ -71,6 +89,11 @@ public static partial class ResultsUrlParser
             {
                 return ParseOpenQuiz(trimmed);
             }
+
+            if (packageType == PackageType.Shvager && IsGoogleSheetsLink(uri))
+            {
+                return ParseGoogleSheets(trimmed);
+            }
         }
 
         return ParseOther(trimmed);
@@ -92,8 +115,70 @@ public static partial class ResultsUrlParser
         {
             ResultsPlatform.Rating => ParseRating(trimmed),
             ResultsPlatform.OpenQuiz => ParseOpenQuiz(trimmed),
+            ResultsPlatform.GoogleSheets => ParseGoogleSheets(trimmed),
             _ => ParseOther(trimmed)
         };
+    }
+
+    /// <summary>
+    /// Splits a Google Sheets <see cref="ParsedResultsUrl.ExternalId"/> («{spreadsheetId}:{gid}») back into its parts.
+    /// </summary>
+    public static (string SpreadsheetId, string Gid) SplitGoogleSheetsId(string externalId)
+    {
+        // Both parts go into the export URL: re-validate them against the parser's alphabets
+        var match = GoogleSheetsExternalId().Match(externalId);
+        if (!match.Success)
+        {
+            throw new ResultsLoadException("Некоректний ідентифікатор вкладки Google Таблиці.");
+        }
+
+        return (match.Groups[1].Value, match.Groups[2].Value);
+    }
+
+    private static bool IsGoogleSheetsLink(Uri uri)
+    {
+        return uri.Host.Equals("docs.google.com", StringComparison.OrdinalIgnoreCase)
+               && uri.AbsolutePath.StartsWith("/spreadsheets/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// A Google Sheets link to one tab: …/spreadsheets/d/{id}/… with the tab's gid in the query or the fragment
+    /// (both forms appear in links copied from the browser). The gid is required: gids differ per document and
+    /// gid 0 is not necessarily the first tab, so guessing one would load the wrong round.
+    /// </summary>
+    private static ParsedResultsUrl ParseGoogleSheets(string input)
+    {
+        if (TryCreateHttpUri(input, out var uri) && IsGoogleSheetsLink(uri))
+        {
+            if (uri.AbsolutePath.Contains("/d/e/", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ResultsLoadException(
+                    "Посилання «Опублікувати в Інтернеті» не підтримується — відкрийте таблицю, перейдіть на вкладку кола й скопіюйте посилання з адресного рядка.");
+            }
+
+            var path = GoogleSheetPath().Match(uri.AbsolutePath);
+            if (path.Success)
+            {
+                // The fragment is the tab on screen; a query gid may be left over from the link first opened
+                var gid = GoogleSheetGid().Match(uri.Fragment);
+                if (!gid.Success)
+                {
+                    gid = GoogleSheetGid().Match(uri.Query);
+                }
+
+                if (!gid.Success)
+                {
+                    throw new ResultsLoadException(
+                        "У посиланні немає вкладки (gid=…) — відкрийте в таблиці вкладку потрібного кола й скопіюйте посилання з адресного рядка.");
+                }
+
+                return new ParsedResultsUrl(ResultsPlatform.GoogleSheets, input,
+                    $"{path.Groups[1].Value}:{gid.Groups[1].Value}", null, OpenQuizLinkKind.None);
+            }
+        }
+
+        throw new ResultsLoadException(
+            "Не вдалося розпізнати посилання на Google Таблицю — очікується https://docs.google.com/spreadsheets/d/…/edit#gid=…");
     }
 
     private static ParsedResultsUrl ParseRating(string input)

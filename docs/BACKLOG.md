@@ -15,8 +15,9 @@ Security findings are **not** listed here: this repository is public, so open vu
    - Media upload/delete through the API.
    - Orphan author/tag cleanup after changesets.
    - Per-entity REST endpoints, if a UI client ever needs them.
-3. **Results and statistics** (`Stats_plan.md`, `RESULTS.md` → "Deferred")
-   - Своя гра results.
+3. **Results and statistics** (`Stats_plan.md`, `SHVAGER_RESULTS_PLAN.md`, `RESULTS.md` → "Deferred")
+   - Своя гра per-game results with player names (stored already — display only), the per-league (А/Б/В) split,
+     season standings (needs a season/series concept), other tournaments' sheets.
    - Statistics in the public API v1.
    - Results in the `.qhub` export.
    - Per-question "which teams answered" view. The data is already stored in `TeamResult.ResultsByQuestionJson`.

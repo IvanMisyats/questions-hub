@@ -106,6 +106,7 @@ public record ManageResultsSourceDto(
     bool StatsMapped,
     IReadOnlyList<string> Warnings,
     string? LoadError,
-    DateTime? ResultsAvailableAfter);
+    DateTime? ResultsAvailableAfter,
+    int? BattlesCount = null);
 
 public record ManageResultsSourcesResponse(IReadOnlyList<ManageResultsSourceDto> Sources);

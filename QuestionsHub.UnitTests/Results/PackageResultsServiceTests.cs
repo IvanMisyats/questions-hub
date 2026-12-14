@@ -1,10 +1,12 @@
 using System.Globalization;
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure.Results;
+using QuestionsHub.Blazor.Infrastructure.Results.GoogleSheets;
 using QuestionsHub.UnitTests.TestInfrastructure;
 using Xunit;
 
@@ -30,6 +32,7 @@ public class PackageResultsServiceTests : IDisposable
             _dbFactory,
             new RatingResultsClient(httpFactory, options),
             new OpenQuizResultsClient(httpFactory, options),
+            new GoogleSheetsResultsClient(httpFactory, options),
             options,
             NullLogger<PackageResultsService>.Instance);
     }
@@ -154,7 +157,7 @@ public class PackageResultsServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task AttachSource_ShvagerPackage_Throws()
+    public async Task AttachSource_RatingLinkOnShvagerPackage_Throws()
     {
         int packageId;
         await using (var db = _dbFactory.CreateDbContext())
@@ -178,9 +181,9 @@ public class PackageResultsServiceTests : IDisposable
         var packageId = await SeedWwwPackage((TourType.Regular, "1", 3));
         var service = CreateService(new FakeResultsHandler());
 
-        var source = await service.AttachSource(packageId, "https://docs.google.com/spreadsheets/d/abc");
+        var source = await service.AttachSource(packageId, "https://docs.google.com/document/d/abc");
 
-        source.DisplayUrl.Should().Be("https://docs.google.com/spreadsheets/d/abc");
+        source.DisplayUrl.Should().Be("https://docs.google.com/document/d/abc");
         source.ExternalId.Should().BeNull();
     }
 
@@ -553,6 +556,150 @@ public class PackageResultsServiceTests : IDisposable
         await service.DeleteSource(source.Id);
 
         (await service.GetSourcesForPackage(packageId)).Should().BeEmpty();
+        (await GetStats(packageId)).Should().BeEmpty();
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.TeamResults.CountAsync()).Should().Be(0);
+    }
+
+    #endregion
+
+    #region Своя гра (Google Sheets)
+
+    private const string SheetLink = "https://docs.google.com/spreadsheets/d/0123456789abcdefghijABCDEFGHIJ0123456789_-xy/edit#gid=286846599";
+
+    /// <summary>A Своя гра package whose themes and question texts are those of the fixture tab.</summary>
+    private async Task<int> SeedShvagerPackageFor(string fixture, Action<List<Tour>>? mutate = null)
+    {
+        var package = ShvagerStatsMapperTests.PackageFor(ShvagerSheetParser.Parse(ResultsFixtures.Read(fixture)), mutate);
+        foreach (var question in package.Tours.SelectMany(t => t.Questions))
+        {
+            question.Id = 0;
+        }
+
+        await using var db = _dbFactory.CreateDbContext();
+        db.Packages.Add(package);
+        await db.SaveChangesAsync();
+        return package.Id;
+    }
+
+    private static FakeResultsHandler SheetHandler(string fixture) =>
+        new FakeResultsHandler().Add("/export?format=csv&gid=286846599", ResultsFixtures.Read(fixture));
+
+    /// <summary>Question ids in theme order (tours by OrderIndex, questions by OrderIndex).</summary>
+    private async Task<List<int>> GetShvagerQuestionIds(int packageId)
+    {
+        await using var db = _dbFactory.CreateDbContext();
+        var tours = await db.Tours.Include(t => t.Questions).Where(t => t.PackageId == packageId).ToListAsync();
+        return tours.OrderBy(t => t.OrderIndex).SelectMany(t => t.Questions.OrderBy(q => q.OrderIndex)).Select(q => q.Id).ToList();
+    }
+
+    [Fact]
+    public async Task AttachSource_SheetsTabLinkOnShvager_IsLoadable_WithCanonicalDisplayUrl()
+    {
+        var packageId = await SeedShvagerPackageFor("shvager_osin2026_kolo1.csv");
+
+        var source = await CreateService(new FakeResultsHandler()).AttachSource(packageId, SheetLink);
+
+        source.Platform.Should().Be(ResultsPlatform.GoogleSheets);
+        source.ExternalId.Should().Be("0123456789abcdefghijABCDEFGHIJ0123456789_-xy:286846599");
+        source.DisplayUrl.Should().Be("https://docs.google.com/spreadsheets/d/0123456789abcdefghijABCDEFGHIJ0123456789_-xy/edit#gid=286846599");
+    }
+
+    [Fact]
+    public async Task AttachSource_SheetsLinkOnWww_StaysAPlainLink_AndOtherLinksWorkForShvager()
+    {
+        var wwwId = await SeedWwwPackage((TourType.Regular, "1", 3));
+        var shvagerId = await SeedShvagerPackageFor("shvager_osin2026_kolo1.csv");
+        var service = CreateService(new FakeResultsHandler());
+
+        (await service.AttachSource(wwwId, SheetLink)).Platform.Should().Be(ResultsPlatform.Other);
+        (await service.AttachSource(shvagerId, "https://example.com/results")).Platform.Should().Be(ResultsPlatform.Other);
+        await FluentActions.Awaiting(() => service.AttachSource(shvagerId, "https://www.open-quiz.com/results.html?who=res&quiz=1&token=abc"))
+            .Should().ThrowAsync<ResultsLoadException>().WithMessage("*Google Таблиці*");
+    }
+
+    [Fact]
+    public async Task LoadSource_ShvagerTab_StoresPlayersByBattle_AndBattleStats()
+    {
+        var packageId = await SeedShvagerPackageFor("shvager_osin2026_kolo1.csv");
+        var service = CreateService(SheetHandler("shvager_osin2026_kolo1.csv"));
+        var attached = await service.AttachSource(packageId, SheetLink);
+
+        var source = await service.LoadSource(attached.Id);
+
+        source.LoadError.Should().BeNull();
+        source.LoadedAt.Should().NotBeNull();
+        source.TeamsCount.Should().Be(104);
+        source.BattlesCount.Should().Be(26);
+        source.StatsMapped.Should().BeTrue();
+        source.WarningsJson.Should().Contain("Незвичні позначки");
+        JsonSerializer.Deserialize<string>(source.RawPayload!).Should().StartWith(",,кільк. плюсів");
+
+        var ids = await GetShvagerQuestionIds(packageId);
+        var stats = await GetStats(packageId);
+        stats.Should().HaveCount(40).And.OnlyContain(s => s.Value.TotalTeams == 26 && s.Value.WrongCount != null);
+        stats[ids[0]].Should().BeEquivalentTo(new { CorrectCount = 25, TotalTeams = 26, WrongCount = 4 });
+        stats[ids[^1]].Should().BeEquivalentTo(new { CorrectCount = 0, TotalTeams = 26, WrongCount = 4 });
+
+        await using var db = _dbFactory.CreateDbContext();
+        var rows = await db.TeamResults.OrderBy(t => t.Id).ToListAsync();
+        rows.Should().HaveCount(104);
+        rows.Sum(r => r.Points).Should().Be(7500);
+        rows[0].Should().BeEquivalentTo(new { Name = "Гравець 1", BattleNumber = 1, BattleLabel = "Ліга А, червоний", Division = "А", Position = (decimal?)null });
+        rows.Select(r => r.BattleNumber).Distinct().Should().HaveCount(26);
+        ResultsJson.ParseResultsByQuestion(rows[0].ResultsByQuestionJson)!.Should().HaveCount(40);
+    }
+
+    [Fact]
+    public async Task LoadSource_ShvagerTab_UnplayedBattleSlotIsNotStored()
+    {
+        var packageId = await SeedShvagerPackageFor("shvager_osin2026_kolo3.csv");
+        var service = CreateService(SheetHandler("shvager_osin2026_kolo3.csv"));
+
+        var source = await service.LoadSource((await service.AttachSource(packageId, SheetLink)).Id);
+
+        source.TeamsCount.Should().Be(102);
+        source.BattlesCount.Should().Be(26);
+    }
+
+    [Fact]
+    public async Task LoadSource_TabOfAnotherRound_FailsAndKeepsThePreviousResults()
+    {
+        var packageId = await SeedShvagerPackageFor("shvager_osin2026_kolo1.csv");
+        var source = await CreateService(SheetHandler("shvager_osin2026_kolo1.csv"))
+            .LoadSource((await CreateService(new FakeResultsHandler()).AttachSource(packageId, SheetLink)).Id);
+        var before = await GetStats(packageId);
+
+        var reloaded = await CreateService(SheetHandler("shvager_osin2026_kolo3.csv")).LoadSource(source.Id);
+
+        reloaded.LoadError.Should().Contain("не відповідає пакету");
+        reloaded.TeamsCount.Should().Be(104);
+        (await GetStats(packageId)).Should().BeEquivalentTo(before);
+        await using var db = _dbFactory.CreateDbContext();
+        (await db.TeamResults.CountAsync()).Should().Be(104);
+    }
+
+    [Fact]
+    public async Task LoadSource_EmptyTab_StoresTheParserMessage()
+    {
+        var packageId = await SeedShvagerPackageFor("shvager_osin2026_kolo1.csv");
+        var service = CreateService(SheetHandler("shvager_osin2026_final.csv"));
+
+        var source = await service.LoadSource((await service.AttachSource(packageId, SheetLink)).Id);
+
+        source.LoadedAt.Should().BeNull();
+        source.LoadError.Should().Contain("немає запитань");
+    }
+
+    [Fact]
+    public async Task DeleteSource_Shvager_RemovesPlayersAndStats()
+    {
+        var packageId = await SeedShvagerPackageFor("shvager_osin2026_kolo1.csv");
+        var service = CreateService(SheetHandler("shvager_osin2026_kolo1.csv"));
+        var source = await service.LoadSource((await service.AttachSource(packageId, SheetLink)).Id);
+
+        await service.DeleteSource(source.Id);
+
         (await GetStats(packageId)).Should().BeEmpty();
         await using var db = _dbFactory.CreateDbContext();
         (await db.TeamResults.CountAsync()).Should().Be(0);

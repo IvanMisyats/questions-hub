@@ -9,6 +9,7 @@ public static class ResultsDisplay
     {
         ResultsPlatform.Rating => "Рейтинг МАК",
         ResultsPlatform.OpenQuiz => "OpenQuiz",
+        ResultsPlatform.GoogleSheets => "Google Таблиці",
         _ => "Інше"
     };
 
@@ -16,6 +17,7 @@ public static class ResultsDisplay
     {
         ResultsPlatform.Rating => "bg-primary",
         ResultsPlatform.OpenQuiz => "bg-info text-dark",
+        ResultsPlatform.GoogleSheets => "bg-success",
         _ => "bg-secondary"
     };
 }

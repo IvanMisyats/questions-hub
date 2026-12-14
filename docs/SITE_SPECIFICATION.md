@@ -252,9 +252,14 @@ Telegram notification on package publish includes the package's game type.
 
 On startup: creates roles (Admin, Editor, User), creates admin user from environment variables, seeds sample packages if database is empty.
 
-### 18. Tournament Results & Question Statistics (ЩДК only)
+### 18. Tournament Results & Question Statistics
 
-See [RESULTS.md](RESULTS.md) for the full design; plan in [Stats_plan.md](Stats_plan.md).
+See [RESULTS.md](RESULTS.md) for the full design; plans in [Stats_plan.md](Stats_plan.md) (ЩДК) and
+[SHVAGER_RESULTS_PLAN.md](SHVAGER_RESULTS_PLAN.md) (Своя гра).
+
+- **Своя гра**: a source is one tab of a «Швагер-ліга» results Google Sheet (link with `gid`). Per-question stats
+  count battles: «Взяли в боях: 25/26 (96%) · мінусів: 4». The results page shows the battles/players/mean-score
+  summary, the board («табло», themes × 10…50 shaded by take rate) and a themes table — never player names.
 
 - **Results sources** attached per package (manage page card «Результати»): Рейтинг МАК
   (rating.chgk.info, official API), OpenQuiz (open-quiz.com, static results.json), «Інше»
@@ -348,7 +353,7 @@ See [FAVORITES_PLAN.md](FAVORITES_PLAN.md) for the design, indexes and performan
 | Public API | ✅ (`type` filter, `gameType` fields) | ✅ |
 | Author stats per type | ✅ | ✅ |
 | Authentication, roles, media, tags, admin | ✅ shared | ✅ shared |
-| Tournament results & question stats | ✅ (Rating, OpenQuiz, links) | ❌ (postponed) |
+| Tournament results & question stats | ✅ (Rating, OpenQuiz, links) | ✅ (Швагер-ліга Google Sheets, links) |
 | Interactive play mode | ❌ | ❌ |
 | Favorites (hearts, `/favorites`) | ✅ | ✅ |
 | Comments/ratings | ❌ | ❌ |
@@ -359,6 +364,7 @@ See [FAVORITES_PLAN.md](FAVORITES_PLAN.md) for the design, indexes and performan
 
 | Date | Version | Changes |
 |------|---------|---------|
+| Dec 14, 2026 | 2.3 | **Своя гра results**: «Швагер-ліга» Google Sheets tabs as a results platform — per-battle question stats («Взяли в боях», мінуси), the board («табло») and themes table on the results page, no player names shown |
 | Oct 11, 2026 | 2.2 | **Favorites**: private hearts on questions, tours/themes, blocks and packages; `/favorites` page with tabs, game-type and played-year filters |
 | Jul 6, 2026 | 2.1 | **Tournament results & question statistics** (ЩДК): results sources per package (Рейтинг МАК API, OpenQuiz, external links), per-question «Взяли: X/Y» stats, `/package/{id}/results` page with aggregated standings + difficulty SVG chart, management card with sync load/reload |
 | Jul 2, 2026 | 2.0 | **Dual game types**: Своя гра (Shvager) packages alongside Що?Де?Коли? — PackageType discriminator, themes (Tour.Title), question values, Форма field, typed home tabs, search type filter, split author stats, second importer, .qhub gameType, generic branding. Spec also caught up with shipped features: question permalinks, tags/18+, import pipeline, .qhub export, public API, admin API keys, dark theme |

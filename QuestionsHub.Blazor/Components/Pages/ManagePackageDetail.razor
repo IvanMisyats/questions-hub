@@ -224,7 +224,7 @@
             </div>
         </div>
 
-        @if (!IsShvager && Id != null)
+        @if (Id != null)
         {
             <!-- Results Sources Section -->
             <div class="card mb-4">
@@ -239,7 +239,8 @@
                         </div>
                     }
                     <div class="input-group mb-3">
-                        <input type="url" class="form-control" placeholder="Посилання на результати: rating.chgk.info, open-quiz.com або інший сайт"
+                        <input type="url" class="form-control"
+                               placeholder="@(IsShvager ? "Посилання на вкладку кола в Google Таблиці з результатами або на інший сайт" : "Посилання на результати: rating.chgk.info, open-quiz.com або інший сайт")"
                                @bind="_newSourceUrl" disabled="@_isAttachingSource"
                                @onkeydown="@(e => e.Key == "Enter" ? AttachSourceAsync() : Task.CompletedTask)" />
                         <button class="btn btn-success" @onclick="AttachSourceAsync" disabled="@_isAttachingSource">
@@ -258,6 +259,11 @@
                     {
                         <p class="text-muted mb-0">
                             Джерел результатів ще немає. Платформа визначається автоматично з посилання.
+                            @if (IsShvager)
+                            {
+                                <br />
+                                <span>Для таблиці Швагер-ліги («Аналіз кількості взятих») відкрийте вкладку цього кола й скопіюйте посилання з адресного рядка — воно має містити <code>gid=…</code>.</span>
+                            }
                         </p>
                     }
                     else
@@ -291,7 +297,7 @@
                                                 else if (source.LoadedAt != null)
                                                 {
                                                     <span class="text-success">
-                                                        <Icon Name="check-circle" Class="me-1" />Завантажено: @(source.TeamsCount ?? 0) команд@(source.StatsMapped ? ", зі статистикою запитань" : ", без статистики запитань")
+                                                        <Icon Name="check-circle" Class="me-1" />Завантажено: @(source.Platform == ResultsPlatform.GoogleSheets ? $"гравців — {source.TeamsCount ?? 0}, боїв — {source.BattlesCount ?? 0}" : $"{source.TeamsCount ?? 0} команд")@(source.StatsMapped ? ", зі статистикою запитань" : ", без статистики запитань")
                                                         <span class="text-muted">(@source.LoadedAt.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm"))</span>
                                                     </span>
                                                 }
@@ -723,7 +729,7 @@
                     {
                         <p class="text-danger mb-0">
                             <Icon Name="exclamation-triangle" Class="me-2" />
-                            Завантажені результати (@_sourceToDelete.TeamsCount команд) і відповідна статистика запитань будуть видалені.
+                            Завантажені результати (@(_sourceToDelete.Platform == ResultsPlatform.GoogleSheets ? $"гравців: {_sourceToDelete.TeamsCount}" : $"{_sourceToDelete.TeamsCount} команд")) і відповідна статистика запитань будуть видалені.
                         </p>
                     }
                 </div>
@@ -1856,10 +1862,8 @@
                     // Trigger sortable initialization on next render
                     _needsSortableInit = true;
 
-                    if (_package.Type == PackageType.Www)
-                    {
-                        _resultsSources = await PackageResults.GetSourcesForPackage(_package.Id);
-                    }
+                    // Results for both game types (ЩДК: Rating/OpenQuiz; Своя гра: Google Sheets tabs)
+                    _resultsSources = await PackageResults.GetSourcesForPackage(_package.Id);
                 }
             }
         }

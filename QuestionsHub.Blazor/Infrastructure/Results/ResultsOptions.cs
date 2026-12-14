@@ -16,4 +16,7 @@ public class ResultsOptions
 
     /// <summary>Base URL of the open-quiz.com platform.</summary>
     public string OpenQuizBaseUrl { get; set; } = "https://www.open-quiz.com";
+
+    /// <summary>Base URL of Google Sheets (tabs are exported from here as CSV).</summary>
+    public string GoogleSheetsBaseUrl { get; set; } = "https://docs.google.com";
 }

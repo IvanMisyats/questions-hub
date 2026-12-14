@@ -117,7 +117,7 @@ public class ResultsUrlParserTests
     [InlineData("https://rating.chgk.info/tournament/13098/tours", ResultsPlatform.Rating, "13098")]
     [InlineData("13098", ResultsPlatform.Rating, "13098")]
     [InlineData("https://www.open-quiz.com/results.html?who=res&quiz=25795&token=abcDEF-_1", ResultsPlatform.OpenQuiz, "25795")]
-    [InlineData("https://docs.google.com/spreadsheets/d/abc", ResultsPlatform.Other, null)]
+    [InlineData("https://docs.google.com/document/d/abc/edit", ResultsPlatform.Other, null)]
     public void Detect_RecognizesPlatformFromUrl(string url, ResultsPlatform expectedPlatform, string? expectedId)
     {
         var parsed = ResultsUrlParser.Detect(url);
@@ -135,6 +135,94 @@ public class ResultsUrlParserTests
         var act = () => ResultsUrlParser.Detect(url);
 
         act.Should().Throw<ResultsLoadException>();
+    }
+
+    #endregion
+
+    #region Google Sheets
+
+    private const string SheetId = "0123456789abcdefghijABCDEFGHIJ0123456789_-xy"; // obvious placeholder, not a real sheet
+
+    [Fact]
+    public void Detect_SheetsLink_IsLoadableForShvager_AndAPlainLinkForWww()
+    {
+        var url = $"https://docs.google.com/spreadsheets/d/{SheetId}/edit#gid=0";
+
+        ResultsUrlParser.Detect(url, PackageType.Shvager).Should().BeEquivalentTo(new { Platform = ResultsPlatform.GoogleSheets, ExternalId = $"{SheetId}:0" });
+        ResultsUrlParser.Detect(url, PackageType.Www).Should().BeEquivalentTo(new { Platform = ResultsPlatform.Other, ExternalId = (string?)null });
+    }
+
+    [Fact]
+    public void Detect_SheetsShareLinkWithoutTab_StaysAPlainLinkForWww_ButIsRejectedForShvager()
+    {
+        var url = $"https://docs.google.com/spreadsheets/d/{SheetId}/edit?usp=sharing";
+
+        ResultsUrlParser.Detect(url, PackageType.Www).Platform.Should().Be(ResultsPlatform.Other);
+        FluentActions.Invoking(() => ResultsUrlParser.Detect(url, PackageType.Shvager))
+            .Should().Throw<ResultsLoadException>().WithMessage("*gid=*");
+    }
+
+    [Fact]
+    public void Parse_GidInBothQueryAndFragment_TakesTheFragment_TheTabOnScreen()
+    {
+        var parsed = ResultsUrlParser.Parse(ResultsPlatform.GoogleSheets,
+            $"https://docs.google.com/spreadsheets/d/{SheetId}/edit?gid=286846599#gid=757934150");
+
+        parsed.ExternalId.Should().Be($"{SheetId}:757934150");
+    }
+
+    [Theory]
+    [InlineData("no-separator")]
+    [InlineData(":0")]
+    [InlineData("id:")]
+    [InlineData("x/../../foo?y:1")]
+    [InlineData(SheetId + ":1a")]
+    public void SplitGoogleSheetsId_Malformed_ThrowsUserFacingError(string externalId)
+    {
+        FluentActions.Invoking(() => ResultsUrlParser.SplitGoogleSheetsId(externalId)).Should().Throw<ResultsLoadException>();
+    }
+
+    [Fact]
+    public void Parse_SheetsIdLongerThanFitsTheColumn_IsRejected()
+    {
+        var url = $"https://docs.google.com/spreadsheets/d/{new string('a', 81)}/edit#gid=123456789012";
+
+        FluentActions.Invoking(() => ResultsUrlParser.Parse(ResultsPlatform.GoogleSheets, url)).Should().Throw<ResultsLoadException>();
+    }
+
+    [Theory]
+    [InlineData("https://docs.google.com/spreadsheets/d/" + SheetId + "/edit?gid=286846599#gid=286846599", "286846599")]
+    [InlineData("https://docs.google.com/spreadsheets/d/" + SheetId + "/edit#gid=757934150", "757934150")]
+    [InlineData("https://docs.google.com/spreadsheets/d/" + SheetId + "/edit?usp=sharing#gid=12&range=A1", "12")]
+    [InlineData("https://docs.google.com/spreadsheets/d/" + SheetId + "/htmlview?gid=0", "0")]
+    [InlineData("https://docs.google.com/spreadsheets/u/1/d/" + SheetId + "/edit#gid=5", "5")] // several signed-in accounts
+    public void Parse_GoogleSheetsTabLinks_ExtractIdAndGid(string url, string expectedGid)
+    {
+        var parsed = ResultsUrlParser.Parse(ResultsPlatform.GoogleSheets, url);
+
+        parsed.Platform.Should().Be(ResultsPlatform.GoogleSheets);
+        parsed.ExternalId.Should().Be($"{SheetId}:{expectedGid}");
+        parsed.Url.Should().Be(url);
+        ResultsUrlParser.SplitGoogleSheetsId(parsed.ExternalId!).Should().Be((SheetId, expectedGid));
+    }
+
+    [Fact]
+    public void Parse_GoogleSheetsLinkWithoutGid_AsksForTheTabLink()
+    {
+        FluentActions.Invoking(() => ResultsUrlParser.Parse(ResultsPlatform.GoogleSheets, $"https://docs.google.com/spreadsheets/d/{SheetId}/edit?usp=sharing"))
+            .Should().Throw<ResultsLoadException>().WithMessage("*gid=*");
+    }
+
+    [Theory]
+    [InlineData("https://docs.google.com/spreadsheets/d/e/2PACX-1vSomethingPublished/pubhtml", "*Опублікувати*")]
+    [InlineData("https://docs.google.com/spreadsheets/d/" + SheetId + "/edit#gid=12a", "*gid=*")]
+    [InlineData("https://docs.google.com/spreadsheets/d/" + SheetId + "/edit#gid=١٢", "*gid=*")] // non-ASCII digits
+    [InlineData("https://docs.google.com/spreadsheets/d/bad%2Fid/edit#gid=1", "*Google Таблицю*")]
+    [InlineData("https://evil.example/spreadsheets/d/" + SheetId + "/edit#gid=1", "*Google Таблицю*")]
+    public void Parse_BadGoogleSheetsLinks_Throw(string url, string message)
+    {
+        FluentActions.Invoking(() => ResultsUrlParser.Parse(ResultsPlatform.GoogleSheets, url))
+            .Should().Throw<ResultsLoadException>().WithMessage(message);
     }
 
     #endregion

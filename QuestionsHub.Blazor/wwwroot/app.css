@@ -664,6 +664,148 @@ h1:focus {
     font-weight: 600;
 }
 
+/* Своя гра results board («табло», package results page). Each cell: the take rate in % (one text color on every
+   step, so the numbers read evenly) and «✗N» wrong answers in red. The background is a soft one-hue tint of the take
+   rate in three bands (≤ 33 / 34–66 / > 66 %): dataviz ordinal checks pass for monotone lightness, step gaps ≥ 0.06
+   and a single hue in both modes. Three bands, not four: with four, no dark-mode ramp keeps a real red at 4.5:1.
+   Deliberate deviation: the palest step sits close to the page (< 2:1) — every cell prints its value and has a thin
+   border, so the tint is a secondary cue. Contrast: text ≥ 10:1 (light) / ≥ 8:1 (dark), ✗ ≥ 4.6:1 on every step.
+   Dark mode has its own navy steps (brighter = taken more), not an inversion. Step 0 = nobody took it. */
+.shvager-board {
+    --board-text: #0f172a;
+    --board-wrong: #991b1b;
+    --board-cell-border: rgba(15, 23, 42, 0.12);
+    border-collapse: separate;
+    border-spacing: 3px;
+    font-size: 0.875rem;
+}
+
+[data-bs-theme="dark"] .shvager-board {
+    --board-text: #f1f5f9;
+    --board-wrong: #fca5a5;
+    --board-cell-border: rgba(241, 245, 249, 0.14);
+}
+
+.shvager-board th {
+    padding: 0.25rem 0.5rem;
+    font-weight: 600;
+    text-align: center;
+    color: var(--bs-secondary-color);
+}
+
+.shvager-board th.theme {
+    max-width: 14rem;
+    font-weight: 500;
+    text-align: left;
+    color: var(--bs-body-color);
+}
+
+.shvager-board td {
+    min-width: 3.75rem;
+    padding: 0;
+    border-radius: 5px;
+    text-align: center;
+    vertical-align: middle;
+    color: var(--board-text);
+    box-shadow: inset 0 0 0 1px var(--board-cell-border);
+}
+
+.shvager-board td a {
+    display: block;
+    padding: 0.35rem 0.25rem;
+    line-height: 1.15;
+    color: inherit;
+    text-decoration: none;
+}
+
+.shvager-board td a:hover,
+.shvager-board td a:focus-visible {
+    outline: 2px solid var(--app-accent);
+    outline-offset: -2px;
+    border-radius: 4px;
+}
+
+.shvager-board .pct {
+    display: block;
+    font-size: 0.95rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.shvager-board .wrong,
+.shvager-board-legend .legend-wrong {
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--board-wrong);
+}
+
+.shvager-board-legend .legend-wrong {
+    display: inline;
+    margin-left: 0.25rem;
+    color: #991b1b;
+}
+
+[data-bs-theme="dark"] .shvager-board-legend .legend-wrong {
+    color: #fca5a5;
+}
+
+.shvager-board td.empty {
+    color: var(--bs-secondary-color);
+    box-shadow: none;
+}
+
+.shvager-board .step-0,
+.shvager-board-legend .step-0 {
+    background-color: var(--bs-body-bg);
+    box-shadow: inset 0 0 0 1px var(--bs-border-color);
+}
+
+.shvager-board .step-1, .shvager-board-legend .step-1 { background-color: #e8f1fd; }
+.shvager-board .step-2, .shvager-board-legend .step-2 { background-color: #c4dcfa; }
+.shvager-board .step-3, .shvager-board-legend .step-3 { background-color: #9fc7f5; }
+
+[data-bs-theme="dark"] .shvager-board .step-1, [data-bs-theme="dark"] .shvager-board-legend .step-1 { background-color: #1a2b44; }
+[data-bs-theme="dark"] .shvager-board .step-2, [data-bs-theme="dark"] .shvager-board-legend .step-2 { background-color: #1c3a63; }
+[data-bs-theme="dark"] .shvager-board .step-3, [data-bs-theme="dark"] .shvager-board-legend .step-3 { background-color: #1f4a83; }
+
+.shvager-board-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+}
+
+.shvager-board-legend .swatch {
+    display: inline-block;
+    width: 0.875rem;
+    height: 0.875rem;
+    margin-right: 0.25rem;
+    vertical-align: -2px;
+    border-radius: 3px;
+    box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.12);
+}
+
+[data-bs-theme="dark"] .shvager-board-legend .swatch {
+    box-shadow: inset 0 0 0 1px rgba(241, 245, 249, 0.14);
+}
+
+@media (max-width: 576px) {
+    .shvager-board {
+        font-size: 0.8rem;
+    }
+
+    .shvager-board th.theme {
+        max-width: 6rem;
+        padding: 0.25rem;
+        overflow-wrap: anywhere;
+    }
+
+    .shvager-board td {
+        min-width: 2.75rem;
+    }
+}
+
 .results-source-icon {
     display: inline-flex;
     align-items: center;

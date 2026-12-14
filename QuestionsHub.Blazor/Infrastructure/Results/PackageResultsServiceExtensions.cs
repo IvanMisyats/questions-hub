@@ -20,6 +20,7 @@ public static class PackageResultsServiceExtensions
 
         services.AddScoped<RatingResultsClient>();
         services.AddScoped<OpenQuizResultsClient>();
+        services.AddScoped<GoogleSheets.GoogleSheetsResultsClient>();
         services.AddScoped<PackageResultsService>();
 
         services.AddHttpClient(HttpClientName, client =>

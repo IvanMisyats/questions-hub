@@ -22,3 +22,6 @@ docker-compose.yml text eol=lf
 *.dll binary
 *.exe binary
 
+
+# Captured Google Sheets CSV fixtures: keep the exact bytes (mixed CRLF/LF/CR inside cells)
+QuestionsHub.UnitTests/TestData/Results/*.csv -text

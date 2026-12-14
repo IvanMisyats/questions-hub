@@ -88,7 +88,14 @@
         </div>
     }
 
-    @if (Stat is { TotalTeams: > 0 })
+    @if (Stat is { TotalTeams: > 0, WrongCount: not null })
+    {
+        @* Своя гра: battles, not teams; the label comes first so the numbers never need noun agreement *@
+        <div class="answer-field" title="Боїв, де запитання взяли: @Stat.CorrectCount із @Stat.TotalTeams. Неправильних відповідей: @Stat.WrongCount.">
+            <span class="answer-label">Взяли в боях:</span> @Stat.CorrectCount/@Stat.TotalTeams (@Stat.Percent%) · мінусів: @Stat.WrongCount
+        </div>
+    }
+    else if (Stat is { TotalTeams: > 0 })
     {
         <div class="answer-field" title="@Stat.CorrectCount з @Stat.TotalTeams команд відповіли правильно">
             <span class="answer-label">Взяли:</span> @Stat.CorrectCount/@Stat.TotalTeams (@Stat.Percent%)

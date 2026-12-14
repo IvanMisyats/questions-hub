@@ -120,13 +120,14 @@ public sealed partial class AgentResultsService(
 
     private static ManageResultsSourceDto Map(ResultsSource source) => Map(new ResultsSourceInfo(
         source.Id, source.Platform, source.Url, source.Title, source.DisplayUrl, source.LoadedAt,
-        source.LoadError, null, source.ResultsAvailableAfter, source.TeamsCount, source.StatsMapped, source.WarningsJson));
+        source.LoadError, null, source.ResultsAvailableAfter, source.TeamsCount, source.StatsMapped, source.WarningsJson,
+        source.BattlesCount));
 
     private static ManageResultsSourceDto Map(ResultsSourceInfo source) => new(
         source.Id, JsonNamingPolicy.CamelCase.ConvertName(source.Platform.ToString()), AgentVisibleUrl(source.Platform, source.Url),
         source.DisplayUrl, source.Title, source.LoadedAt, source.TeamsCount, source.StatsMapped,
         string.IsNullOrEmpty(source.WarningsJson) ? [] : JsonSerializer.Deserialize<List<string>>(source.WarningsJson) ?? [],
-        source.LoadError, source.ResultsAvailableAfter);
+        source.LoadError, source.ResultsAvailableAfter, source.BattlesCount);
 
     /// <summary>
     /// The stored link as an agent may see it. An OpenQuiz audience link carries a listen token, a credential

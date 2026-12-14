@@ -420,10 +420,16 @@ Errors are JSON `{ "error": "…" }`: **400** malformed/non-multipart form, miss
 
 ### Tournament results
 
-The Agent API exposes the same results operations as the package editor's «Результати» card (ЩДК packages only).
+The Agent API exposes the same results operations as the package editor's «Результати» card.
 Attach with `POST /api/v1/manage/packages/{id}/results` and body
-`{"url":"https://rating.chgk.info/tournament/13097"}`. Rating tournament links and OpenQuiz
-results/audience links load **synchronously** before the response. Other HTTP(S) links attach as display-only sources.
+`{"url":"https://rating.chgk.info/tournament/13097"}`. Which links load depends on the package's game type:
+
+- **Що?Де?Коли?**: Rating tournament links and OpenQuiz results/audience links.
+- **Своя гра**: one tab of a public «Швагер-ліга» results Google Sheet (the «Аналіз кількості взятих» template) —
+  `https://docs.google.com/spreadsheets/d/{id}/edit#gid={tab}`. **The `gid` is required** (copy the link with the
+  round's tab open; gids differ per document). A Google Sheets link on a ЩДК package is a display-only link.
+
+Supported links load **synchronously** before the response. Other HTTP(S) links attach as display-only sources.
 Attach returns **201**, reload returns **200**, both with a source DTO:
 
 ```json
@@ -431,11 +437,13 @@ Attach returns **201**, reload returns **200**, both with a source DTO:
   "id": 42, "platform": "rating",
   "url": "https://rating.chgk.info/tournament/13097", "displayUrl": "https://rating.chgk.info/tournament/13097",
   "title": "Назва турніру на платформі", "loadedAt": "2026-10-13T18:40:12Z", "teamsCount": 57, "statsMapped": true,
-  "warnings": [], "loadError": null, "resultsAvailableAfter": null
+  "warnings": [], "loadError": null, "resultsAvailableAfter": null, "battlesCount": null
 }
 ```
 
-`platform` is `rating`, `openQuiz`, or `other`; dates are UTC. `GET` returns **200** with
+`platform` is `rating`, `openQuiz`, `googleSheets`, or `other`; dates are UTC. For a `googleSheets` source
+`teamsCount` is the number of **players** and `battlesCount` the number of played battles (games of 2–4 players);
+`battlesCount` is `null` for other platforms. `GET` returns **200** with
 `{"sources":[…]}` in attachment order (oldest first); `warnings` is always a string array.
 Delete returns **204**. Raw platform payloads and technical exception details are never returned.
 For an OpenQuiz audience link the listen token in `url` is masked (`token=***`): it is a credential for open-quiz.com. Once loaded, `displayUrl` holds the public results link.
@@ -444,13 +452,18 @@ A failed load is **not an HTTP error**: the source remains attached, `loadError`
 and `resultsAvailableAfter` carries an embargo date when applicable. Reload failures preserve previously loaded data.
 Loading a Rating tournament into a package **without play dates** also sets `playedFrom`/`playedTo` from the tournament
 (Kyiv dates; also when the results are embargoed or not uploaded yet). Dates already set are never changed. The package `version` changes when that happens.
-Invalid/unsupported URLs, duplicate sources, non-ЩДК packages and reloading `other` return **422**
+Invalid/unsupported URLs (a Google Sheets link without `gid`, a Rating/OpenQuiz link on a Своя гра package),
+duplicate sources and reloading `other` return **422**
 `{"error":"…"}` with the results service's message. Missing packages, packages outside the user's rights
 or token allowlist, and sources outside the addressed package return **404** `{"error":"…"}`.
 Read-only writes return **403**; exhausted write budgets return **429** with `Retry-After: 60`.
 
-Per-question statistics map **positionally** in regular and shoot-out groups. When question counts
+ЩДК per-question statistics map **positionally** in regular and shoot-out groups. When question counts
 differ, the affected group degrades to standings-only with a warning. Review `warnings` and `statsMapped`.
+Своя гра statistics are per battle (taken / played / wrong answers): sheet theme *i* pairs with the package's
+*i*-th theme, questions by value, each pair confirmed by text. Reserve themes («Запас») are not paired. A tab that
+doesn't match the package (e.g. another round's) fails with `loadError` «Вкладка не відповідає пакету…» and keeps
+any previous data; per-question mismatches appear in `warnings`.
 Any attached source (including a failed load or display-only link) makes `hasResults` true and blocks
 structural changesets; field edits remain allowed. Deleting all sources removes that restriction.
 

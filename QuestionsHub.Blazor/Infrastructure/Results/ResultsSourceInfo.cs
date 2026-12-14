@@ -18,7 +18,8 @@ public sealed record ResultsSourceInfo(
     DateTime? ResultsAvailableAfter,
     int? TeamsCount,
     bool StatsMapped,
-    string? WarningsJson)
+    string? WarningsJson,
+    int? BattlesCount = null)
 {
     /// <summary>
     /// Whether the public link may be shown to site visitors: external-only links always;

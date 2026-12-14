@@ -109,7 +109,14 @@ else
                                 <a href="/package/@_package.Id/results" class="btn btn-primary btn-sm">
                                     <Icon Name="list-ul" Class="me-1" />Результати
                                 </a>
-                                <span class="text-muted small me-2">@loadedSources.Sum(s => s.TeamsCount ?? 0) команд</span>
+                                @if (_package.Type == PackageType.Shvager)
+                                {
+                                    <span class="text-muted small me-2">боїв: @loadedSources.Sum(s => s.BattlesCount ?? 0)</span>
+                                }
+                                else
+                                {
+                                    <span class="text-muted small me-2">@loadedSources.Sum(s => s.TeamsCount ?? 0) команд</span>
+                                }
                             }
                             @foreach (var source in externalResultLinks)
                             {
@@ -309,18 +316,14 @@ else
         // Hearts: one indexed query for a signed-in user, none for a visitor
         _favorites = await Favorites.GetLookupForPackage(accessContext, _package.Id);
 
-        // Tournament results: attached sources (header links) + precomputed per-question stats
-        if (_package.Type == PackageType.Www)
+        // Tournament results: attached sources (header links) + precomputed per-question stats (both game types)
+        _resultsSources = await PackageResults.GetSourcesForPackage(_package.Id);
+        if (_resultsSources.Any(s => s.StatsMapped))
         {
-            _resultsSources = await PackageResults.GetSourcesForPackage(_package.Id);
-
-            if (_resultsSources.Any(s => s.StatsMapped))
-            {
-                _questionStats = await DbContext.QuestionStats
-                    .AsNoTracking()
-                    .Where(s => s.Question.Tour.PackageId == Id)
-                    .ToDictionaryAsync(s => s.QuestionId);
-            }
+            _questionStats = await DbContext.QuestionStats
+                .AsNoTracking()
+                .Where(s => s.Question.Tour.PackageId == Id)
+                .ToDictionaryAsync(s => s.QuestionId);
         }
 
         // Sort tours by Number (ЩДК: warmup "0" first, shootout "П" last) or by OrderIndex (Своя гра),

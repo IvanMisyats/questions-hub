@@ -277,7 +277,7 @@ public class QuestionsHubDbContext(DbContextOptions<QuestionsHubDbContext> optio
             entity.HasKey(s => s.Id);
             entity.Property(s => s.Platform).HasDefaultValue(ResultsPlatform.Other);
             entity.Property(s => s.Url).IsRequired().HasMaxLength(2000);
-            entity.Property(s => s.ExternalId).HasMaxLength(50);
+            entity.Property(s => s.ExternalId).HasMaxLength(100);
             entity.Property(s => s.Title).HasMaxLength(500);
             entity.Property(s => s.DisplayUrl).HasMaxLength(2000);
             entity.Property(s => s.LoadError).HasMaxLength(1000);
@@ -304,6 +304,8 @@ public class QuestionsHubDbContext(DbContextOptions<QuestionsHubDbContext> optio
             entity.Property(t => t.Name).IsRequired().HasMaxLength(200);
             entity.Property(t => t.Town).HasMaxLength(200);
             entity.Property(t => t.ResultsByQuestionJson).HasColumnType("jsonb");
+            entity.Property(t => t.BattleLabel).HasMaxLength(200);
+            entity.Property(t => t.Division).HasMaxLength(50);
 
             entity.HasIndex(t => t.ResultsSourceId)
                 .HasDatabaseName("IX_TeamResults_ResultsSourceId");

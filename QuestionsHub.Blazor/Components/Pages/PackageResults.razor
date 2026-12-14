@@ -96,6 +96,17 @@ else
             {
                 <div class="alert alert-info">Оберіть хоча б одне джерело результатів.</div>
             }
+            else if (_isShvager)
+            {
+                @if (_board is { Rows.Count: > 0 })
+                {
+                    <ShvagerResultsView Board="_board" PackageId="Id" Battles="_battles" Players="_players" MeanScore="_meanScore" />
+                }
+                else
+                {
+                    <div class="alert alert-info">Статистики запитань для обраних джерел немає.</div>
+                }
+            }
             else
             {
                 @if (_chartModel != null)
@@ -181,6 +192,74 @@ else
     private bool _hasShootoutColumn;
     private DifficultyChartModel? _chartModel;
 
+    // Своя гра: player rows without names (the projection never selects TeamResult.Name)
+    private sealed record ShvagerRow(int SourceId, int? BattleNumber, decimal Points, string? ResultsByQuestionJson);
+
+    private bool _isShvager;
+    private List<(string Title, IReadOnlyList<(int Id, string Number)> Questions)> _shvagerTours = [];
+    private Dictionary<int, List<ShvagerRow>> _shvagerRowsBySource = [];
+    private ShvagerBoardModel? _board;
+    private int _battles;
+    private int _players;
+    private int _meanScore;
+
+    private async Task LoadShvager(QuestionsHubDbContext db)
+    {
+        var tours = await db.Tours
+            .AsNoTracking()
+            .Where(t => t.PackageId == Id)
+            .OrderBy(t => t.OrderIndex)
+            .Select(t => new
+            {
+                t.Number,
+                t.Title,
+                Questions = t.Questions.OrderBy(q => q.OrderIndex).Select(q => new { q.Id, q.Number }).ToList()
+            })
+            .ToListAsync();
+        _shvagerTours = tours
+            .Select(t => (string.IsNullOrWhiteSpace(t.Title) ? $"Тема {t.Number}" : t.Title,
+                (IReadOnlyList<(int Id, string Number)>)t.Questions.Select(q => (q.Id, q.Number)).ToList()))
+            .ToList();
+        _allQuestionIds = tours.SelectMany(t => t.Questions).Select(q => q.Id).ToHashSet();
+
+        _loadedSources = (await ResultsService.GetSourcesForPackage(Id))
+            .Where(s => s.LoadedAt != null && s.TeamsCount > 0)
+            .ToList();
+        if (_loadedSources.Count == 0)
+        {
+            return;
+        }
+
+        var sourceIds = _loadedSources.Select(s => s.Id).ToList();
+        var rows = await db.TeamResults
+            .AsNoTracking()
+            .Where(t => sourceIds.Contains(t.ResultsSourceId))
+            .Select(t => new ShvagerRow(t.ResultsSourceId, t.BattleNumber, t.Points, t.ResultsByQuestionJson))
+            .ToListAsync();
+        _shvagerRowsBySource = rows.GroupBy(r => r.SourceId).ToDictionary(g => g.Key, g => g.ToList());
+
+        SelectSources();
+
+        var selected = _selectedSourceIds.Where(_shvagerRowsBySource.ContainsKey).SelectMany(id => _shvagerRowsBySource[id]).ToList();
+        var aggregates = ShvagerStatsAggregator.Aggregate(
+            selected.Select(r => new ShvagerPlayerRow(r.SourceId, r.BattleNumber, r.ResultsByQuestionJson)), _allQuestionIds);
+        _board = ShvagerBoardModel.Build(_shvagerTours, aggregates);
+        // Same rule as the aggregator: a row without a battle number is a battle of its own
+        _battles = selected.Select((r, i) => (r.SourceId, r.BattleNumber ?? -1 - i)).Distinct().Count();
+        _players = selected.Count;
+        _meanScore = selected.Count > 0 ? (int)Math.Round(selected.Average(r => r.Points)) : 0;
+    }
+
+    /// <summary>All loaded sources by default (the aggregated view), the ticked ones once the checkboxes were submitted.</summary>
+    private void SelectSources()
+    {
+        var chosen = SourcesMode == "selected" ? (SourceIds ?? []).ToHashSet() : null;
+        foreach (var source in _loadedSources.Where(s => chosen == null || chosen.Contains(s.Id.ToString(CultureInfo.InvariantCulture))))
+        {
+            _selectedSourceIds.Add(source.Id);
+        }
+    }
+
     protected override async Task OnInitializedAsync()
     {
         await using var db = await DbContextFactory.CreateDbContextAsync();
@@ -200,6 +279,14 @@ else
         }
 
         _packageTitle = package.Title;
+
+        // Своя гра rows are players: they get their own view (board, battle stats) and never the ЩДК standings by name
+        if (package.Type == PackageType.Shvager)
+        {
+            _isShvager = true;
+            await LoadShvager(db);
+            return;
+        }
 
         // Slim projection — the page needs tour structure and question ids/numbers, not the texts
         var tourData = await db.Tours
@@ -245,13 +332,7 @@ else
                 .GroupBy(t => t.ResultsSourceId)
                 .ToDictionary(g => g.Key, g => g.ToList());
 
-            // All sources by default (the aggregated view), the ticked ones once the checkboxes were submitted
-            var chosen = SourcesMode == "selected" ? (SourceIds ?? []).ToHashSet() : null;
-            foreach (var source in _loadedSources.Where(s => chosen == null || chosen.Contains(s.Id.ToString(CultureInfo.InvariantCulture))))
-            {
-                _selectedSourceIds.Add(source.Id);
-            }
-
+            SelectSources();
             Recompute();
         }
     }

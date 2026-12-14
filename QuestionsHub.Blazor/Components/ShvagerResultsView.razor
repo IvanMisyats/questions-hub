@@ -1,0 +1,111 @@
+@* Своя гра results: summary, the board («табло», the game board shaded by take rate) and the themes table.
+   Built from battle aggregates only — player names never reach this component. Static SSR, no JS: every cell
+   prints its numbers (color is never the only channel) and carries a native tooltip. *@
+@using QuestionsHub.Blazor.Infrastructure.Results
+
+<p class="mb-3">
+    Боїв: <strong>@Battles</strong> · гравців: <strong>@Players</strong> ·
+    <span title="Середня сума очок гравця за пакет (у лізі цей показник називають «складністю» кола)">
+        середній результат гравця: <strong>@MeanScore</strong>
+    </span>
+</p>
+
+<h2 class="h4 mt-4">Табло</h2>
+<p class="text-muted small mb-2">
+    У клітинці — у скількох відсотках боїв запитання взяли (хтось відповів правильно); ✗ — кількість неправильних
+    відповідей. Що насиченіша клітинка, то частіше запитання брали. Натисніть, щоб перейти до запитання.
+</p>
+<div class="table-responsive">
+    <table class="shvager-board">
+        <thead>
+            <tr>
+                <th scope="col" class="theme">Тема</th>
+                @foreach (var value in ShvagerBoardModel.Values)
+                {
+                    <th scope="col">@value</th>
+                }
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var row in Board.Rows)
+            {
+                <tr>
+                    <th scope="row" class="theme">@row.Theme</th>
+                    @foreach (var cell in row.Cells)
+                    {
+                        @if (cell == null)
+                        {
+                            <td class="empty">—</td>
+                        }
+                        else
+                        {
+                            <td class="step-@cell.Step">
+                                <a href="/package/@PackageId#question-@cell.QuestionId"
+                                   title="@($"{row.Theme}, {cell.Value}: взяли в боях {cell.Taken} з {cell.Battles} ({cell.Percent}%), мінусів: {cell.Wrong}")">
+                                    @* One number per cell: the battle count is the same everywhere (it's in the summary);
+                                       the exact «25 з 26» is in the tooltip *@
+                                    <span class="pct">@cell.Percent%</span>
+                                    @if (cell.Wrong > 0)
+                                    {
+                                        <span class="wrong">✗@cell.Wrong</span>
+                                    }
+                                </a>
+                            </td>
+                        }
+                    }
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+<div class="shvager-board-legend text-muted small mt-2" aria-label="Легенда табло">
+    @* Each mark stays on one line with its label *@
+    <span>Взяли:</span>
+    <span class="text-nowrap"><span class="swatch step-0"></span>ніхто</span>
+    <span class="text-nowrap"><span class="swatch step-1"></span>до 33%</span>
+    <span class="text-nowrap"><span class="swatch step-2"></span>34–66%</span>
+    <span class="text-nowrap"><span class="swatch step-3"></span>понад 66%</span>
+    <span class="text-nowrap"><span class="legend-wrong">✗</span> неправильні відповіді</span>
+</div>
+
+<h2 class="h4 mt-4">Теми</h2>
+<div class="table-responsive">
+    <table class="table table-sm table-striped align-middle w-auto">
+        <thead>
+            <tr>
+                <th>Тема</th>
+                <th class="text-center" title="Скільки разів запитання теми взяли — з усіх зіграних запитань теми">Взяли</th>
+                <th class="text-center">Мінусів</th>
+                <th class="text-center" title="Скільки очок у середньому набрали на темі всі гравці бою разом (плюси мінус мінуси)">Баланс за бій</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var row in Board.Rows)
+            {
+                <tr>
+                    <td>@row.Theme</td>
+                    <td class="text-center">@row.Taken/@row.Played (@row.Percent%)</td>
+                    <td class="text-center">@row.Wrong</td>
+                    <td class="text-center">@row.Balance</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public required ShvagerBoardModel Board { get; set; }
+
+    [Parameter, EditorRequired]
+    public required int PackageId { get; set; }
+
+    [Parameter]
+    public int Battles { get; set; }
+
+    [Parameter]
+    public int Players { get; set; }
+
+    [Parameter]
+    public int MeanScore { get; set; }
+}
