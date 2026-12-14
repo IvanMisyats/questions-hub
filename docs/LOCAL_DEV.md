@@ -203,6 +203,53 @@ Captured 2026-11-09 (static public pages for iOS before 16.4).
   add a `DbTransactionInterceptor` whose `TransactionCommittedAsync` throws once, via the factory's
   `configureServices: services => services.AddDbContext<QuestionsHubDbContext>(o => o.AddInterceptors(…))`
   (`ImportCommitOutcomeTests`).
+- To **fake an external platform** (Rating, OpenQuiz, Google Sheets) in the real app, replace the named
+  client's handler through the same hook:
+  `configureServices: s => s.AddHttpClient(PackageResultsServiceExtensions.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => stub)`
+  (`ShvagerResultsPostgresTests`; the stub can change its answer between calls to test a reload).
+- **`IDbContextFactory<QuestionsHubDbContext>` is scoped** in this app: `factory.Services.GetRequiredService`
+  of it throws "Cannot resolve scoped service … from root provider". Use
+  `using var scope = factory.Services.CreateScope();` and `scope.ServiceProvider.GetRequiredService<QuestionsHubDbContext>()`.
+- **A test that's red on `main` locally may be red on CI too:** the workflow installs `dotnet-version: '10.0.x'`,
+  i.e. the newest servicing patch, so behavior can change with no code change. Before calling `main` green,
+  check the latest run (`gh run list --branch main`) and the runtime its "Setup .NET" step installed; compare
+  patches locally with `dotnet exec --fx-version <ver> <app.dll>` (any version from `dotnet --list-runtimes`).
+
+## End-to-end check with real production packages
+
+Captured 2026-12-14 (Своя гра results). Real content exercises what fixtures don't, without touching production:
+
+1. **Export** the packages from production with the read-only agent token:
+   `curl -H "Authorization: Bearer $TOKEN" -A qh-cli/1.0 -o p<ID>.qhub https://questions.com.ua/api/v1/manage/packages/<ID>/export`
+   (read the token into the variable from the secrets file; never print it).
+2. **A temporary local token** for the dev admin, straight into the dev DB — the app stores the SHA-256 hex
+   of the raw token (`qh_pat_` + 32 hex), `Scope` 1 = readWrite:
+   ```bash
+   RAW="qh_pat_$(python -I -c 'import secrets;print(secrets.token_hex(16))')"
+   HASH=$(printf '%s' "$RAW" | sha256sum | cut -d' ' -f1)
+   docker exec -i questions-hub-db psql -U questionshub -d questionshub -c "INSERT INTO \"PersonalAccessTokens\"
+     (\"UserId\",\"Name\",\"TokenHash\",\"TokenPrefix\",\"Scope\",\"CreatedAt\",\"ExpiresAt\")
+     VALUES ('<dev admin id>','e2e (temporary)','$HASH','${RAW:0:16}',1,now(),now()+interval '1 day') RETURNING \"Id\";"
+   ```
+   Delete the row afterwards.
+3. **Import** each file into the local app: `curl -H "Authorization: Bearer $RAW" -F "file=@p<ID>.qhub" -F gameType=shvager http://localhost:5018/api/v1/manage/imports`.
+   The job id is **`jobId`**; **at most 3 unfinished imports** per user (a 4th gets 429) — wait, then
+   upload the rest. `GET /api/v1/manage/imports` lists the jobs with their `packageId`.
+4. Imports are **drafts** (invisible to anonymous curl): publish them for the check with
+   `UPDATE "Packages" SET "Status"=1, "PublicationDate"=now() WHERE "Id" IN (…);` (`Status` 1 = Published).
+5. Attach results / exercise the feature through the same agent API, then curl the public pages
+   (`html.unescape` the HTML before searching — C# expressions are entity-encoded).
+
+**Running app code over real data offline** (no server): a scratch console project with
+`<ProjectReference Include="<repo>/QuestionsHub.Blazor/QuestionsHub.Blazor.csproj" />` can call parsers,
+mappers and aggregators directly on cached real inputs — e.g. every «Швагер-ліга» tab against every package
+(`tools/shvager/sheet_coverage.py` fills the cache). Add a **negative control** (every input against every
+*wrong* target must be refused), not just the happy path.
+
+**Looking at a server-rendered fragment** when no browser can reach localhost: curl the page, cut out the
+fragment, inline the matching section of `wwwroot/app.css` (and any Bootstrap utility it uses, e.g.
+`.text-nowrap`) into a standalone HTML file, and render it at desktop and 390 px widths, light and dark
+(wrap in `data-bs-theme="dark"`).
 
 ## Realistic query plans on the dev DB
 

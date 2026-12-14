@@ -1,8 +1,9 @@
 # Своя гра (Shvager) Results — Feature Plan
 
 Per-question statistics for Своя гра packages, loaded from the result sheets of «Швагер-ліга».
-Source of truth for this feature: request, research, decisions, phases. **Status: built and verified on branch
-`feature/shvager-results` (2026-12-14); awaiting squash-merge, deploy, and the backfill.**
+**Design record** (kept by Ivan's decision, 2026-12-14): request, research, decisions, phases, verification.
+**Status:** squash-merged into `main` as 4b400d5 (2026-12-14); deploy and the backfill of the 70 packages pending.
+Operational reference for the feature lives in [RESULTS.md](RESULTS.md#своя-гра-google-sheets).
 
 ## Request
 
