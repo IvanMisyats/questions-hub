@@ -127,7 +127,7 @@ public sealed class ShvagerResultsPostgresTests(PostgresFixture database)
         var package = await TestBrowser.GetDecodedHtml(visitor, $"/package/{packageId}");
         var question = await TestBrowser.GetDecodedHtml(visitor, $"/question/{firstQuestionId}");
 
-        results.Should().Contain("Табло").And.Contain("class=\"shvager-board\"")
+        results.Should().Contain("Статистика").And.Contain("Окремо по темах").And.Contain("Сер. очок за бій").And.Contain("class=\"shvager-board\"")
             .And.Contain("Боїв: <strong>2</strong>").And.Contain("гравців: <strong>7</strong>")
             .And.Contain($"href=\"/package/{packageId}#question-{firstQuestionId}\"")
             .And.Contain("<span class=\"pct\">50%</span>").And.Contain("<span class=\"wrong\">✗1</span>")

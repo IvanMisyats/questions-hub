@@ -790,6 +790,13 @@ h1:focus {
     box-shadow: inset 0 0 0 1px rgba(241, 245, 249, 0.14);
 }
 
+/* «Окремо по темах»: the taken count in green, wrong answers in red (the board's ✗ color); ≥ 6.3:1 on both row stripes,
+   light and dark. The column headers name what the colors mean. */
+.shvager-themes .taken { color: #166534; }
+.shvager-themes .wrong { color: #991b1b; }
+[data-bs-theme="dark"] .shvager-themes .taken { color: #4ade80; }
+[data-bs-theme="dark"] .shvager-themes .wrong { color: #fca5a5; }
+
 @media (max-width: 576px) {
     .shvager-board {
         font-size: 0.8rem;

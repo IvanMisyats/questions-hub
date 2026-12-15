@@ -2,7 +2,7 @@
 
 Per-question statistics for Своя гра packages, loaded from the result sheets of «Швагер-ліга».
 **Design record** (kept by Ivan's decision, 2026-12-14): request, research, decisions, phases, verification.
-**Status:** squash-merged into `main` as 4b400d5 (2026-12-14); deploy and the backfill of the 70 packages pending.
+**Status:** shipped — `main` 4b400d5 (2026-12-14), deployed 2026-12-15; results attached to all 70 packages.
 Operational reference for the feature lives in [RESULTS.md](RESULTS.md#своя-гра-google-sheets).
 
 ## Request
@@ -265,8 +265,13 @@ Deep, repeated adversarial review: Phases 2–3 (untrusted input, mapping, data 
   doubly-credited battle counted once). Mean scores 72/54/56 equal the organizers'; 88 vs their 86 on Весна 2026
   Коло 3 (their formula gap). 0 of 428 real player names on the results, package and question pages. Board looked
   at in light, dark and at 390 px: readable, no horizontal page scroll.
-- [ ] **Backfill (after deploy, read-write token)**: attach the reviewed links through the agent API, check every
+- [x] **Backfill (after deploy, read-write token)**: attach the reviewed links through the agent API, check every
   source's warnings, spot-check pages.
+  *Done 2026-12-15* (deployed with e0b278c). The pairing regenerated from fresh data was identical to the reviewed
+  table. 70/70 sources loaded (HTTP 201, no load error, stats mapped): 6 728 player rows, 1 708 battles; warnings
+  only the known sheet quirks. Live check of all 70 results pages: every one of the 2 800 board cells equals the
+  sheet's own C/D counts except the 3 known data errors; no player name on any page. Package page, question lines
+  and the home-page stats icon on Своя гра cards confirmed live.
 
 ## Pre-mortem
 

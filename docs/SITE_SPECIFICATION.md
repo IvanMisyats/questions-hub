@@ -259,7 +259,7 @@ See [RESULTS.md](RESULTS.md) for the full design; plans in [Stats_plan.md](Stats
 
 - **Своя гра**: a source is one tab of a «Швагер-ліга» results Google Sheet (link with `gid`). Per-question stats
   count battles: «Взяли в боях: 25/26 (96%) · мінусів: 4». The results page shows the battles/players/mean-score
-  summary, the board («табло», themes × 10…50 shaded by take rate) and a themes table — never player names.
+  summary, «Статистика» (the game board: themes × 10…50 shaded by take rate) and «Окремо по темах» (the number taken in green, wrong answers in red, «Сер. очок за бій») — never player names.
 
 - **Results sources** attached per package (manage page card «Результати»): Рейтинг МАК
   (rating.chgk.info, official API), OpenQuiz (open-quiz.com, static results.json), «Інше»

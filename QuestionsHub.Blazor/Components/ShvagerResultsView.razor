@@ -1,4 +1,4 @@
-@* Своя гра results: summary, the board («табло», the game board shaded by take rate) and the themes table.
+@* Своя гра results: summary, the statistics board (the game board shaded by take rate) and the per-theme table.
    Built from battle aggregates only — player names never reach this component. Static SSR, no JS: every cell
    prints its numbers (color is never the only channel) and carries a native tooltip. *@
 @using QuestionsHub.Blazor.Infrastructure.Results
@@ -10,7 +10,7 @@
     </span>
 </p>
 
-<h2 class="h4 mt-4">Табло</h2>
+<h2 class="h4 mt-4">Статистика</h2>
 <p class="text-muted small mb-2">
     У клітинці — у скількох відсотках боїв запитання взяли (хтось відповів правильно); ✗ — кількість неправильних
     відповідей. Що насиченіша клітинка, то частіше запитання брали. Натисніть, щоб перейти до запитання.
@@ -58,7 +58,7 @@
         </tbody>
     </table>
 </div>
-<div class="shvager-board-legend text-muted small mt-2" aria-label="Легенда табло">
+<div class="shvager-board-legend text-muted small mt-2" aria-label="Легенда статистики">
     @* Each mark stays on one line with its label *@
     <span>Взяли:</span>
     <span class="text-nowrap"><span class="swatch step-0"></span>ніхто</span>
@@ -68,15 +68,16 @@
     <span class="text-nowrap"><span class="legend-wrong">✗</span> неправильні відповіді</span>
 </div>
 
-<h2 class="h4 mt-4">Теми</h2>
+<h2 class="h4 mt-4">Окремо по темах</h2>
 <div class="table-responsive">
-    <table class="table table-sm table-striped align-middle w-auto">
+    @* Plus/minus colors: the taken count in green, wrong answers in red (as the ✗ on the board); the headers name them *@
+    <table class="table table-sm table-striped align-middle w-auto shvager-themes">
         <thead>
             <tr>
                 <th>Тема</th>
                 <th class="text-center" title="Скільки разів запитання теми взяли — з усіх зіграних запитань теми">Взяли</th>
                 <th class="text-center">Мінусів</th>
-                <th class="text-center" title="Скільки очок у середньому набрали на темі всі гравці бою разом (плюси мінус мінуси)">Баланс за бій</th>
+                <th class="text-center" title="Скільки очок у середньому набрали на темі всі гравці бою разом (плюси мінус мінуси)">Сер. очок за бій</th>
             </tr>
         </thead>
         <tbody>
@@ -84,8 +85,9 @@
             {
                 <tr>
                     <td>@row.Theme</td>
-                    <td class="text-center">@row.Taken/@row.Played (@row.Percent%)</td>
-                    <td class="text-center">@row.Wrong</td>
+                    @* Only the taken count is green; «/130 (46%)» keeps the default text color *@
+                    <td class="text-center"><span class="taken">@row.Taken</span>/@row.Played (@row.Percent%)</td>
+                    <td class="text-center wrong">@row.Wrong</td>
                     <td class="text-center">@row.Balance</td>
                 </tr>
             }
