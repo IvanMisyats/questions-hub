@@ -70,29 +70,54 @@ public sealed class ImportHardeningTests : IDisposable
         Directory.GetFiles(Assets).Should().BeEmpty();
     }
 
+    // Entry streams no longer yield more than an entry's declared length (see the runtime test below), so a
+    // forged archive cannot reach the actual-byte counters; they are tested directly. They still guard
+    // HTTP downloads, and archive entries on runtimes that do not truncate.
     [Theory]
-    [InlineData("json")]
-    [InlineData("asset")]
-    [InlineData("assets")]
-    [InlineData("expanded")]
-    public async Task Qhub_StoredEntriesWithLyingLengths_AreCounted_AndPartialFilesRemoved(string limit)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LimitedStream_CountsActualBytes_OnSyncAndAsyncReads(bool async)
     {
-        var options = new PackageImportOptions();
-        var name = limit == "json" ? "package.json" : limit == "expanded" ? "ignored.bin" : "assets/a.png";
-        var bytes = limit == "json" ? Manifest() : new byte[150_000];
-        using var zip = name == "package.json" ? Archive((name, bytes)) : Archive(("package.json", Manifest()), (name, bytes));
-        ForgeUncompressedLength(zip, name, 1);
-        switch (limit)
+        var budget = new ExtractionBudget(999, "test");
+        using var stream = new LimitedExtractionStream(new MemoryStream(new byte[1000]), CancellationToken.None, budget);
+        var act = async () =>
         {
-            case "json": options.MaxPackageJsonBytes = bytes.Length - 1; break;
-            case "asset": options.MaxAssetBytes = 140_000; break;
-            case "assets": options.MaxTotalAssetBytes = 140_000; break;
-            case "expanded": options.MaxExpandedBytes = 140_000; break;
-        }
-        using var client = new HttpClient(new Handler());
-        var act = () => Qhub(options, client).Extract(zip, Assets, CancellationToken.None);
-        await act.Should().ThrowAsync<ExtractionException>();
-        Directory.GetFiles(Assets).Should().BeEmpty();
+            if (async) await stream.CopyToAsync(Stream.Null);
+            else stream.CopyTo(Stream.Null);
+        };
+        (await act.Should().ThrowAsync<ExtractionLimitException>().WithMessage("*ліміт*")).Which.Budget.Should().BeSameAs(budget);
+    }
+
+    [Fact]
+    public async Task LimitedStream_ExactLimit_IsAccepted()
+    {
+        var budget = new ExtractionBudget(1000, "test");
+        using var stream = new LimitedExtractionStream(new MemoryStream(new byte[1000]), CancellationToken.None, budget);
+        await stream.CopyToAsync(Stream.Null);
+        budget.Used.Should().Be(1000);
+    }
+
+    [Fact]
+    public async Task LimitedStream_ChargesBudgetsInOrder_EarlierOnesKeepTheirCharge()
+    {
+        var total = new ExtractionBudget(2000, "total");
+        var perFile = new ExtractionBudget(500, "file");
+        using var stream = new LimitedExtractionStream(new MemoryStream(new byte[600]), CancellationToken.None, total, perFile);
+        var act = () => stream.CopyToAsync(Stream.Null);
+        (await act.Should().ThrowAsync<ExtractionLimitException>()).Which.Budget.Should().BeSameAs(perFile);
+        total.Used.Should().Be(600);
+    }
+
+    [Fact]
+    public async Task CopyToFile_OverTheLimit_RemovesThePartialFile()
+    {
+        // Larger than one CopyToAsync buffer, so a first chunk is on disk before the limit trips.
+        var path = Path.Combine(_temp, "a.png");
+        using var stream = new LimitedExtractionStream(new MemoryStream(new byte[150_000]), CancellationToken.None,
+            new ExtractionBudget(140_000, "a.png"));
+        var act = () => ExtractionLimits.CopyToFile(stream, path, CancellationToken.None);
+        await act.Should().ThrowAsync<ExtractionLimitException>();
+        File.Exists(path).Should().BeFalse();
     }
 
     [Fact]
@@ -120,15 +145,18 @@ public sealed class ImportHardeningTests : IDisposable
         File.ReadAllBytes(Path.Combine(Assets, "a.png")).Should().HaveCount(4);
     }
 
-    [Fact]
-    public async Task Qhub_ForgedDeflateLength_IsTruncatedByRuntime()
+    [Theory]
+    [InlineData(CompressionLevel.SmallestSize)]
+    [InlineData(CompressionLevel.NoCompression)]
+    public async Task Qhub_ForgedLength_IsTruncatedByRuntime(CompressionLevel compression)
     {
-        using var zip = Archive(CompressionLevel.SmallestSize, ("package.json", Manifest()), ("assets/a.png", new byte[10_000]));
+        using var zip = Archive(compression, ("package.json", Manifest()), ("assets/a.png", new byte[10_000]));
         ForgeUncompressedLength(zip, "assets/a.png", 1);
         using var client = new HttpClient(new Handler());
         await Qhub(new() { MaxAssetBytes = 2 }, client).Extract(zip, Assets, CancellationToken.None);
-        // DeflateStream is capped by ZipArchive's declared length. Stored entries, tested
-        // separately above, expose the compressed length and require actual-byte counters.
+        // ZipArchive caps an entry's stream at its declared length: deflated entries always have, stored
+        // ones since .NET 10.0.16 (before that they yielded all compressed bytes, and only the
+        // actual-byte counters stopped them).
         File.ReadAllBytes(Path.Combine(Assets, "a.png")).Should().HaveCount(1);
     }
 
@@ -422,27 +450,6 @@ public sealed class ImportHardeningTests : IDisposable
         using var zip = Archive(("word/document.xml", "<!DOCTYPE r [<!ENTITY x 'test'>]><r>&x;</r>"u8.ToArray()));
         var act = () => Docx(new()).Extract(Save(zip), Assets, CancellationToken.None);
         await act.Should().ThrowAsync<ExtractionException>().WithMessage("*DTD*");
-    }
-
-    [Theory]
-    [InlineData("xmlEntry")]
-    [InlineData("xmlTotal")]
-    [InlineData("expanded")]
-    public async Task Docx_LyingStoredLengths_UseActualBytes(string limit)
-    {
-        var xml = Encoding.UTF8.GetBytes("<r>" + new string('x', 1000) + "</r>");
-        var name = limit == "xmlEntry" ? "word/document.xml" : limit == "expanded" ? "ignored.bin" : "unused.xml";
-        using var zip = Archive((name, xml));
-        ForgeUncompressedLength(zip, name, 1);
-        var options = new PackageImportOptions();
-        switch (limit)
-        {
-            case "xmlEntry": options.MaxDocxMainXmlBytes = options.MaxDocxOtherXmlBytes = 999; break;
-            case "xmlTotal": options.MaxDocxTotalXmlBytes = 999; break;
-            case "expanded": options.MaxExpandedBytes = 999; break;
-        }
-        var act = () => Docx(options).Extract(Save(zip), Assets, CancellationToken.None);
-        await act.Should().ThrowAsync<ExtractionException>().WithMessage("*ліміт*");
     }
 
     [Fact]
