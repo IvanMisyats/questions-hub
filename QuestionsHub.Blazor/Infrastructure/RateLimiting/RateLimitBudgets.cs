@@ -25,6 +25,7 @@ public static class RateLimitBudgets
     public const string AgentExport = "agent.export";
     public const string AgentImport = "agent.import";
     public const string UserFavorites = "user.favorites";
+    public const string UserTraining = "user.training";
 
     /// <summary>Claim carrying the API client id (set by <c>ApiKeyAuthenticationHandler</c>).</summary>
     public const string ApiClientIdClaim = Api.ApiKeyAuthenticationOptions.ClientIdClaim;
@@ -49,6 +50,7 @@ public static class RateLimitBudgets
         (AgentExport, TokenIdClaim, s => s.AgentExportPerMinute, TimeSpan.FromMinutes(1)),
         (AgentImport, UserIdClaim, s => s.AgentImportPerHour, TimeSpan.FromHours(1)),
         (UserFavorites, UserIdClaim, s => s.UserFavoritesPerMinute, TimeSpan.FromMinutes(1)),
+        (UserTraining, UserIdClaim, s => s.UserTrainingPerMinute, TimeSpan.FromMinutes(1)),
     ];
 
     public static TimeSpan WindowFor(string budget) => All.Single(b => b.Name == budget).Window;

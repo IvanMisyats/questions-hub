@@ -14,6 +14,9 @@ public sealed record StandingsRow(
 {
     /// <summary>Place for display: «3» or «3–4» when tied.</summary>
     public string Place => RankFrom == RankTo ? RankFrom.ToString() : $"{RankFrom}–{RankTo}";
+
+    /// <summary>The signed-in user's training row (<c>TrainingComparison</c>), shown only to that user.</summary>
+    public bool IsTrainee { get; init; }
 }
 
 /// <summary>

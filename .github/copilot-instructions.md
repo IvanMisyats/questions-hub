@@ -146,6 +146,12 @@ A question contains:
 - Extract reusable JS to `/wwwroot/*.js` files
 - Public pages are static SSR and must work without `blazor.web.js` (older Safari can't parse it): use links/query strings, GET/POST forms (`@formname`) and `wwwroot/*.js`, never `[StreamRendering]`
 - Use `@rendermode InteractiveServer` only for editor/admin tools (`App.razor` loads Blazor's script only on `@rendermode` pages, and a static page with an interactive island renders `<BlazorScript />` next to it; enhanced navigation off — so `NavigateTo` always passes `forceLoad: true`, and state that must survive a navigation, such as a list filter, lives in the URL)
+- Razor compiler traps (hit while building training mode):
+  - A component can't share a name with one of its own members: `Training.razor` with `@inject TrainingService Training` fails with CS0542 (hence `TrainingPage.razor`).
+  - Markup written in a `@code` method (`void RenderX(RenderTreeBuilder __builder) { <div>…</div> }`) must be exposed as `private RenderFragment X => RenderX;` and used as `@X`. Calling `@{ RenderX(__builder); }` inside a child component's `ChildContent` passes the **outer** builder and overflows the stack at runtime.
+  - Inside an `@if` / `@foreach` block in markup you are already in C#: `@{ var x = …; }` there is RZ1010, write `var x = …;`.
+  - A pattern match with braces inside an attribute value (`title="@(x is { } o ? … : "")"`) doesn't compile (CS1003, "AddAttribute takes 4 arguments"): build the string in a helper method.
+- A page with a form gets `Cache-Control: no-cache, no-store` from antiforgery, which replaces the page's own `no-store, private`. Both keep it out of caches; tests can assert only `CacheControl.NoStore`.
 
 ### Icons
 

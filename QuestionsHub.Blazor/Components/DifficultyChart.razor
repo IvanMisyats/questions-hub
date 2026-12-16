@@ -29,6 +29,13 @@
                     <title>@bar.Tooltip</title>
                 </rect>
             </a>
+            @if (bar.Taken is { } taken)
+            {
+                <g class="chart-training-mark @(taken ? "taken" : "missed")">
+                    <title>Ваше тренування: @(taken ? "зараховано" : "не зараховано")</title>
+                    @SvgText("chart-training-mark-text", bar.X + bar.Width / 2, Model.MarkY, "middle", taken ? "✓" : "✗")
+                </g>
+            }
             @if (bar.ShowAxisLabel)
             {
                 @SvgText("chart-axis-label", bar.X + bar.Width / 2, Model.AxisLabelY, "middle", bar.Number)

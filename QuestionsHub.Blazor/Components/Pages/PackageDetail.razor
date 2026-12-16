@@ -3,11 +3,13 @@
 @using QuestionsHub.Blazor.Data
 @using QuestionsHub.Blazor.Domain
 @using QuestionsHub.Blazor.Infrastructure
+@using QuestionsHub.Blazor.Infrastructure.Training
 @using QuestionsHub.Blazor.Utils
 @inject QuestionsHubDbContext DbContext
 @inject AccessControlService AccessControl
 @inject PackageResultsService PackageResults
 @inject FavoriteService Favorites
+@inject TrainingService Training
 
 <PageTitle>@(_package?.Title ?? "Пакет не знайдено") - База українських запитань</PageTitle>
 
@@ -130,10 +132,15 @@ else
                     }
                 </div>
 
-                <div class="d-flex gap-2 mb-3">
+                <div class="d-flex flex-wrap gap-2 mb-3">
                     <button class="btn btn-outline-secondary btn-sm" onclick="toggleAllAnswers(this)">
                         <Icon Name="eye" Class="toggle-all-icon me-1" /><span class="toggle-all-label">Показати всі відповіді</span>
                     </button>
+                    @* Anonymous visitors follow it to the login page, which brings them back *@
+                    <a href="/package/@_package.Id/training" class="btn btn-outline-primary btn-sm"
+                       title="Зіграйте пакет самостійно: таймер, ваші відповіді, порівняння з турніром">
+                        <Icon Name="stopwatch" Class="me-1" />@(_trainingFinished ? "Моє тренування" : _trainingStarted ? "Продовжити тренування" : "Режим тренування")
+                    </a>
                 </div>
 
                 @if (_isAdult)
@@ -275,6 +282,8 @@ else
     private List<ResultsSourceInfo> _resultsSources = [];
     private Dictionary<int, QuestionStat> _questionStats = new();
     private FavoriteLookup? _favorites;
+    private bool _trainingStarted;
+    private bool _trainingFinished;
 
     protected override async Task OnInitializedAsync()
     {
@@ -315,6 +324,11 @@ else
 
         // Hearts: one indexed query for a signed-in user, none for a visitor
         _favorites = await Favorites.GetLookupForPackage(accessContext, _package.Id);
+        // The user's verdicts (one indexed query); the order of play comes from the structure already loaded
+        var trainingOutcomes = await Training.GetOutcomes(accessContext, _package.Id);
+        _trainingStarted = trainingOutcomes.Count > 0;
+        _trainingFinished = _trainingStarted
+            && TrainingScore.Compute(TrainingOrder.Build(_package.Type, _package.Tours), trainingOutcomes).Finished;
 
         // Tournament results: attached sources (header links) + precomputed per-question stats (both game types)
         _resultsSources = await PackageResults.GetSourcesForPackage(_package.Id);

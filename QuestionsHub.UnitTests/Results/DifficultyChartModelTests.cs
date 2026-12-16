@@ -76,6 +76,23 @@ public class DifficultyChartModelTests
     }
 
     [Fact]
+    public void Build_TrainingMarks_UnderTheirBars_AndARowForThem()
+    {
+        var plain = DifficultyChartModel.Build([Group("Тур 1", (1, 1, 2), (2, 1, 2), (3, 1, 2))]);
+        var marked = DifficultyChartModel.Build([Group("Тур 1", (1, 1, 2), (2, 1, 2), (3, 1, 2))],
+            new Dictionary<int, bool> { [1] = true, [3] = false });
+
+        plain.Bars.Should().OnlyContain(b => b.Taken == null);
+        plain.MarkRow.Should().Be(0);
+
+        marked.Bars.Select(b => b.Taken).Should().Equal(true, null, false);
+        marked.MarkRow.Should().BePositive();
+        marked.Height.Should().Be(plain.Height + marked.MarkRow);
+        marked.AxisLabelY.Should().Be(plain.AxisLabelY + marked.MarkRow, "the question numbers move below the marks");
+        marked.MarkY.Should().BeGreaterThan(marked.PlotBottom).And.BeLessThan(marked.AxisLabelY);
+    }
+
+    [Fact]
     public void Build_GridLines_CoverPercentScale()
     {
         var model = DifficultyChartModel.Build([Group("Тур 1", (1, 1, 2))]);

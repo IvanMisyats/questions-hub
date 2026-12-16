@@ -15,7 +15,13 @@ public sealed record ShvagerBoardCell(int QuestionId, int Value, int Taken, int 
 }
 
 /// <summary>A theme row: cells for 10…50 (null where the package has no such question or no stats) and its totals.</summary>
-public sealed record ShvagerBoardRow(string Theme, IReadOnlyList<ShvagerBoardCell?> Cells)
+/// <param name="Mine">
+/// The signed-in user's own training, per column: 1 right, −1 wrong, 0 pass, null not played or no such question.
+/// Null for everyone else — another user's training never reaches the board.
+/// </param>
+/// <param name="QuestionCount">Columns the theme has a question for (with or without stats).</param>
+public sealed record ShvagerBoardRow(
+    string Theme, IReadOnlyList<ShvagerBoardCell?> Cells, IReadOnlyList<int?>? Mine = null, int QuestionCount = 0)
 {
     public int Taken => Cells.Sum(c => c?.Taken ?? 0);
 
@@ -30,7 +36,24 @@ public sealed record ShvagerBoardRow(string Theme, IReadOnlyList<ShvagerBoardCel
     /// High = an easy theme that gave points, negative = a theme that took them. A battle counts one correct answer
     /// per question even when a sheet credits two players (only one can take it — the second plus is a data error).
     /// </summary>
-    public int Balance => (int)Math.Round(Cells.Where(c => c is { Battles: > 0 })
+    public int Balance => BalanceOf(Cells);
+
+    /// <summary>Questions of the theme the user played in training.</summary>
+    public int MinePlayed => Mine?.Count(m => m != null) ?? 0;
+
+    /// <summary>The user's points on the theme: +value right, −value wrong, 0 pass; null when they played none of it.</summary>
+    public int? MinePoints => MinePlayed == 0
+        ? null
+        : Mine!.Select((outcome, i) => Math.Sign(outcome ?? 0) * ShvagerBoardModel.Values[i]).Sum();
+
+    /// <summary>
+    /// <see cref="Balance"/> over only the questions the user played, so a partly played theme compares like with
+    /// like; null when they played none of it.
+    /// </summary>
+    public int? MineBalance => MinePlayed == 0 ? null : BalanceOf(Cells.Where((_, i) => Mine![i] != null));
+
+    private static int BalanceOf(IEnumerable<ShvagerBoardCell?> cells) => (int)Math.Round(cells
+        .Where(c => c is { Battles: > 0 })
         .Sum(c => (double)c!.Value * (c.Taken - c.Wrong) / c.Battles));
 }
 
@@ -45,25 +68,34 @@ public sealed class ShvagerBoardModel
     public required IReadOnlyList<ShvagerBoardRow> Rows { get; init; }
 
     /// <param name="tours">Themes in package order (by OrderIndex): title and questions (id, number).</param>
+    /// <param name="trainingOutcomes">
+    /// The signed-in user's own training (QuestionId → 1 | −1 | 0), only on that user's own page; null for everyone else.
+    /// </param>
     public static ShvagerBoardModel Build(
         IEnumerable<(string Title, IReadOnlyList<(int Id, string Number)> Questions)> tours,
-        IReadOnlyDictionary<int, ShvagerQuestionAggregate> aggregates)
+        IReadOnlyDictionary<int, ShvagerQuestionAggregate> aggregates,
+        IReadOnlyDictionary<int, int>? trainingOutcomes = null)
     {
         var rows = new List<ShvagerBoardRow>();
         foreach (var (title, questions) in tours)
         {
-            var cells = Values
-                .Select(value =>
-                {
-                    var question = questions.FirstOrDefault(q => q.Number.Trim() == value.ToString());
-                    return question.Number != null && aggregates.TryGetValue(question.Id, out var a) && a.Battles > 0
-                        ? new ShvagerBoardCell(question.Id, value, a.Taken, a.Battles, a.Wrong)
-                        : null;
-                })
+            var columns = Values
+                .Select(value => questions.FirstOrDefault(q => q.Number.Trim() == value.ToString()))
+                .ToList();
+            var cells = columns
+                .Select((question, i) =>
+                    question.Number != null && aggregates.TryGetValue(question.Id, out var a) && a.Battles > 0
+                        ? new ShvagerBoardCell(question.Id, Values[i], a.Taken, a.Battles, a.Wrong)
+                        : null)
                 .ToList();
             if (cells.Any(c => c != null))
             {
-                rows.Add(new ShvagerBoardRow(title, cells));
+                var mine = trainingOutcomes == null
+                    ? null
+                    : columns
+                        .Select(q => q.Number != null && trainingOutcomes.TryGetValue(q.Id, out var outcome) ? (int?)outcome : null)
+                        .ToList();
+                rows.Add(new ShvagerBoardRow(title, cells, mine, columns.Count(q => q.Number != null)));
             }
         }
 

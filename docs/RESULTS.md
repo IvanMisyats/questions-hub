@@ -146,6 +146,15 @@ Positional, in two independent groups:
   counts, «П» shoot-out column; city not shown). Use case: the same package played in two
   languages is two Rating tournaments = two distinct sources, so an editor can compare
   per-language question difficulty by toggling.
+- **Training comparison** on the results page (design: [TRAINING_PLAN.md](TRAINING_PLAN.md) §6, §7, §11): when the
+  signed-in user has a training of the package, and only on that user's own page. ЩДК: a summary box, the trainee row
+  «Мої результати (тренування)» in the standings (`TrainingComparison`; an unfinished run re-scores each team on the
+  played questions its row holds, a finished one keeps the ordinary standings and slots the trainee in by points) and
+  ✓/✗ marks under the chart (`DifficultyChartModel.Build(groups, marks)`). Своя гра: statistics only — the total next
+  to the mean player score (re-scored on the same questions while unfinished, `ShvagerTrainingComparison`), a chip
+  per played board cell and «Ваші очки» per theme (`ShvagerBoardRow.Mine`). `?mine=0` hides the row, marks and chips
+  (the summary stays). The page is `no-store` for signed-in users; integration tests check that another user and an
+  anonymous visitor get none of it.
 - **Manage page** (`ManagePackageDetail.razor`, «Результати» card): a single URL field — the
   platform is auto-detected from the link (`ResultsUrlParser.Detect`); different URL forms of
   one tournament (…/13098, …/13098/statistics, …/13098/tours) dedupe by external id.

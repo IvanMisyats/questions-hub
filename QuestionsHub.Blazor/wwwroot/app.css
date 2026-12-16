@@ -664,6 +664,26 @@ h1:focus {
     font-weight: 600;
 }
 
+/* The signed-in user's training verdicts under the bars (only they see them) */
+.difficulty-chart .chart-training-mark-text {
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.difficulty-chart .chart-training-mark.taken .chart-training-mark-text {
+    fill: var(--bs-success);
+}
+
+.difficulty-chart .chart-training-mark.missed .chart-training-mark-text {
+    fill: var(--bs-secondary-color);
+}
+
+/* The trainee's row in the standings */
+.standings-trainee > td {
+    font-weight: 600;
+    box-shadow: inset 0 0 0 9999px var(--bs-primary-bg-subtle);
+}
+
 /* Своя гра results board («табло», package results page). Each cell: the take rate in % (one text color on every
    step, so the numbers read evenly) and «✗N» wrong answers in red. The background is a soft one-hue tint of the take
    rate in three bands (≤ 33 / 34–66 / > 66 %): dataviz ordinal checks pass for monotone lightness, step gaps ≥ 0.06
@@ -788,6 +808,31 @@ h1:focus {
 
 [data-bs-theme="dark"] .shvager-board-legend .swatch {
     box-shadow: inset 0 0 0 1px rgba(241, 245, 249, 0.14);
+}
+
+/* The signed-in user's own training on the board (only on their page): a solid chip, so «−30» never reads as the
+   battles' red «✗N» count. White on both fills is ≥ 4.5:1 */
+.shvager-board .board-mine,
+.shvager-board-legend .board-mine {
+    display: inline-block;
+    margin-top: 0.15rem;
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+    color: #fff;
+}
+
+.shvager-board .board-mine.plus, .shvager-board-legend .board-mine.plus { background-color: #157347; }
+.shvager-board .board-mine.minus, .shvager-board-legend .board-mine.minus { background-color: #b02a37; }
+
+.shvager-board .board-mine.pass,
+.shvager-board-legend .board-mine.pass {
+    color: var(--board-text, var(--bs-body-color));
+    background-color: var(--bs-body-bg);
+    box-shadow: inset 0 0 0 1px var(--bs-secondary-color);
 }
 
 /* «Окремо по темах»: the taken count in green, wrong answers in red (the board's ✗ color); ≥ 6.3:1 on both row stripes,

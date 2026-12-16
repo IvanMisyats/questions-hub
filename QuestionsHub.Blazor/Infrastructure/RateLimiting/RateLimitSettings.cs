@@ -41,4 +41,7 @@ public class RateLimitSettings
 
     /// <summary>Adding/removing favorites (<c>/api/favorites</c>), per signed-in user.</summary>
     public int UserFavoritesPerMinute { get; set; } = 60;
+
+    /// <summary>Training answers and verdicts (<c>/package/{id}/training/…</c>), per signed-in user.</summary>
+    public int UserTrainingPerMinute { get; set; } = 60;
 }

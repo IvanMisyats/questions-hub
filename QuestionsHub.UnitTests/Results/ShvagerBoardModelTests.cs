@@ -46,6 +46,47 @@ public class ShvagerBoardModelTests
     }
 
     [Fact]
+    public void Build_WithoutATraining_RowsCarryNoMarks()
+    {
+        var aggregates = new Dictionary<int, ShvagerQuestionAggregate> { [1] = new(1, 2, 0) };
+
+        var row = ShvagerBoardModel.Build([Theme("Т", 1)], aggregates).Rows.Single();
+
+        row.Mine.Should().BeNull();
+        row.MinePoints.Should().BeNull();
+        row.MineBalance.Should().BeNull();
+    }
+
+    [Fact]
+    public void Build_TrainingMarks_PerColumn_PointsAndBalanceOverThePlayedQuestions()
+    {
+        // Theme 1: every question has stats over 10 battles; theme 2: the user played it, the battles have no stats
+        var aggregates = new Dictionary<int, ShvagerQuestionAggregate>
+        {
+            [1] = new(8, 10, 1), [2] = new(6, 10, 2), [3] = new(5, 10, 5), [4] = new(2, 10, 0), [5] = new(1, 10, 3),
+            [101] = new(1, 1, 0)
+        };
+        // 10 right, 20 pass, 40 wrong; 30 and 50 not played. Theme 2's 20 (no stats) played wrong.
+        var outcomes = new Dictionary<int, int> { [1] = 1, [2] = 0, [4] = -1, [102] = -1 };
+
+        var model = ShvagerBoardModel.Build([Theme("Перша", 1), Theme("Друга", 101)], aggregates, outcomes);
+
+        var first = model.Rows[0];
+        first.Mine.Should().Equal(1, 0, null, -1, null);
+        first.QuestionCount.Should().Be(5);
+        first.MinePlayed.Should().Be(3);
+        first.MinePoints.Should().Be(10 + 0 - 40);
+        // The battles over the same three questions: 10·7/10 + 20·4/10 + 40·2/10 = 7 + 8 + 8
+        first.MineBalance.Should().Be(23);
+
+        var second = model.Rows[1];
+        second.Cells[1].Should().BeNull("theme 2's 20 has no stats");
+        second.Mine.Should().Equal(null, -1, null, null, null);
+        second.MinePoints.Should().Be(-20);
+        second.MineBalance.Should().Be(0, "no stats on the played question");
+    }
+
+    [Fact]
     public void Build_AMissingOrMergedValue_LeavesAnEmptyCell()
     {
         var aggregates = new Dictionary<int, ShvagerQuestionAggregate> { [1] = new(1, 2, 0), [2] = new(1, 2, 0) };

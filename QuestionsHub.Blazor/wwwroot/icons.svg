@@ -295,4 +295,29 @@
   <symbol id="i-jar" viewBox="0 0 256 256">
     <path d="M184,48.81V32a16,16,0,0,0-16-16H88A16,16,0,0,0,72,32V48.81A40.05,40.05,0,0,0,40,88V200a40,40,0,0,0,40,40h96a40,40,0,0,0,40-40V88A40.05,40.05,0,0,0,184,48.81ZM168,48H152V32h16Zm-48,0V32h16V48ZM104,32V48H88V32Zm96,168a24,24,0,0,1-24,24H80a24,24,0,0,1-24-24V88A24,24,0,0,1,80,64h96a24,24,0,0,1,24,24Z"/>
   </symbol>
+
+  <!-- Training mode (drawn for this sprite): stopwatch, play, pause, sound on/off -->
+  <symbol id="i-stopwatch" viewBox="0 0 16 16">
+    <path d="M6.25 0.75h3.5v1.5h-3.5z"/>
+    <circle cx="8" cy="9" r="5.75" fill="none" stroke="currentColor" stroke-width="1.5"/>
+    <path d="M8 5.75v3.5l2.25 1.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+
+  <symbol id="i-play" viewBox="0 0 16 16">
+    <path d="M4.5 2.6v10.8a.6.6 0 0 0 .92.5l8.3-5.4a.6.6 0 0 0 0-1L5.42 2.1a.6.6 0 0 0-.92.5"/>
+  </symbol>
+
+  <symbol id="i-pause" viewBox="0 0 16 16">
+    <path d="M4 2.5h2.75v11H4zM9.25 2.5H12v11H9.25z"/>
+  </symbol>
+
+  <symbol id="i-volume-up" viewBox="0 0 16 16">
+    <path d="M1.5 5.75h2.75L8 2.5v11L4.25 10.25H1.5z"/>
+    <path d="M10.25 5.5a3.5 3.5 0 0 1 0 5M12.25 3.5a6.3 6.3 0 0 1 0 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+  </symbol>
+
+  <symbol id="i-volume-mute" viewBox="0 0 16 16">
+    <path d="M1.5 5.75h2.75L8 2.5v11L4.25 10.25H1.5z"/>
+    <path d="M10.5 6l4 4M14.5 6l-4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+  </symbol>
 </svg>

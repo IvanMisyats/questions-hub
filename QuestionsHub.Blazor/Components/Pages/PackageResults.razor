@@ -5,10 +5,13 @@
 @using QuestionsHub.Blazor.Domain
 @using QuestionsHub.Blazor.Infrastructure
 @using QuestionsHub.Blazor.Infrastructure.Results
+@using QuestionsHub.Blazor.Infrastructure.Training
 @using QuestionsHub.Blazor.Utils
 @inject IDbContextFactory<QuestionsHubDbContext> DbContextFactory
 @inject AccessControlService AccessControl
 @inject PackageResultsService ResultsService
+@inject TrainingService Training
+@inject NavigationManager Navigation
 
 <PageTitle>Результати: @(_packageTitle ?? "Пакет не знайдено") - База українських запитань</PageTitle>
 
@@ -47,6 +50,10 @@ else
                 @* A plain GET form: the choice lives in the URL (?sources=…&source=1&source=3); forms.js submits on change *@
                 <form method="get" class="mb-3" data-autosubmit>
                     <input type="hidden" name="sources" value="selected" />
+                    @if (HideMine)
+                    {
+                        <input type="hidden" name="mine" value="0" />
+                    }
                     <div class="text-muted small mb-1">Джерела результатів</div>
                     <div class="d-flex flex-wrap align-items-center gap-3">
                         @foreach (var source in _loadedSources)
@@ -100,6 +107,43 @@ else
             {
                 @if (_board is { Rows.Count: > 0 })
                 {
+                    @if (_shvagerTraining is { } mine)
+                    {
+                        var score = mine.Score;
+                        <section class="alert alert-primary d-flex flex-wrap align-items-center gap-2 mt-3" id="my-training" aria-label="Ваш результат тренування">
+                            <Icon Name="stopwatch" Size="20" />
+                            <div class="me-auto">
+                                <div class="fw-semibold">Ваш результат тренування</div>
+                                <div>
+                                    <span class="text-success">+@score.PlusPoints</span> (@score.Taken)
+                                    · <span class="text-danger">−@score.MinusPoints</span> (@score.Minuses)
+                                    · разом <strong>@TrainingTimerLabels.Points(score.Points)</strong>
+                                    @if (mine.MeanScore is { } mean)
+                                    {
+                                        <span class="ms-1">
+                                            · середній результат гравця: <strong>@TrainingTimerLabels.Points(mean)</strong>
+                                        </span>
+                                    }
+                                </div>
+                                @if (mine.Partial)
+                                {
+                                    <div class="small text-muted">
+                                        Зіграно @score.Played з @score.Total запитань — середній результат гравця пораховано лише за ними.
+                                    </div>
+                                }
+                                <div class="small text-muted">Ваші позначки на табло й очки за темами бачите лише ви.</div>
+                            </div>
+                            <div class="d-flex flex-wrap gap-2">
+                                @if (mine.Partial)
+                                {
+                                    <a href="/package/@Id/training" class="btn btn-primary btn-sm">Продовжити тренування</a>
+                                }
+                                <a href="@MineToggleUrl(hide: !HideMine)" class="btn btn-outline-primary btn-sm">
+                                    @(HideMine ? "Показати мене на табло" : "Табло без мене")
+                                </a>
+                            </div>
+                        </section>
+                    }
                     <ShvagerResultsView Board="_board" PackageId="Id" Battles="_battles" Players="_players" MeanScore="_meanScore" />
                 }
                 else
@@ -109,6 +153,35 @@ else
             }
             else
             {
+                @if (_comparison != null)
+                {
+                    var trainee = _comparison.Trainee;
+                    <section class="alert alert-primary d-flex flex-wrap align-items-center gap-2 mt-3" aria-label="Ваш результат тренування">
+                        <Icon Name="stopwatch" Size="20" />
+                        <div class="me-auto">
+                            <div class="fw-semibold">Ваш результат тренування</div>
+                            <div>
+                                Взято <strong>@trainee.Points.ToString("0.##")</strong> з @_comparison.QuestionCount
+                                · місце <strong>@trainee.Place</strong> з @_comparison.Rows.Count
+                                @if (_comparison.Partial)
+                                {
+                                    <span class="text-muted ms-1">(за @_comparison.QuestionCount зіграними запитаннями — так само пораховано й команди)</span>
+                                }
+                            </div>
+                            <div class="small text-muted">Ваш рядок і позначки ✓/✗ під діаграмою бачите лише ви.</div>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2">
+                            @if (_comparison.Partial)
+                            {
+                                <a href="/package/@Id/training" class="btn btn-primary btn-sm">Продовжити тренування</a>
+                            }
+                            <a href="@MineToggleUrl(hide: !HideMine)" class="btn btn-outline-primary btn-sm">
+                                @(HideMine ? "Показати мене в таблиці" : "Таблиця без мене")
+                            </a>
+                        </div>
+                    </section>
+                }
+
                 @if (_chartModel != null)
                 {
                     <h2 class="h4 mt-4">Складність запитань</h2>
@@ -118,9 +191,19 @@ else
                     <DifficultyChart Model="_chartModel" PackageId="Id" />
                 }
 
-                @if (_standings.Count > 0)
+                var showComparison = _comparison != null && !HideMine;
+                IReadOnlyList<StandingsRow> rows = showComparison ? _comparison!.Rows : _standings;
+                // A partial comparison re-scores the regular questions only; a finished one is the ordinary table
+                var shootoutColumn = _hasShootoutColumn && !(showComparison && _comparison!.Partial);
+                @if (rows.Count > 0)
                 {
                     <h2 class="h4 mt-4">Підсумкова таблиця</h2>
+                    @if (showComparison && _comparison!.Partial)
+                    {
+                        <p class="text-muted small mb-2">
+                            За @_comparison.QuestionCount зіграними вами запитаннями: команди пораховано лише за ними.
+                        </p>
+                    }
                     <div class="table-responsive">
                         <table class="table table-sm table-striped align-middle w-auto">
                             <thead>
@@ -131,7 +214,7 @@ else
                                     {
                                         <th class="text-center" title="Тур @tour.Number">@tour.Number</th>
                                     }
-                                    @if (_hasShootoutColumn)
+                                    @if (shootoutColumn)
                                     {
                                         <th class="text-center" title="Перестрілка">П</th>
                                     }
@@ -139,16 +222,16 @@ else
                                 </tr>
                             </thead>
                             <tbody>
-                                @foreach (var row in _standings)
+                                @foreach (var row in rows)
                                 {
-                                    <tr>
+                                    <tr class="@(row.IsTrainee ? "standings-trainee" : null)" id="@(row.IsTrainee ? "my-training" : null)">
                                         <td class="text-center">@row.Place</td>
                                         <td>@row.Name</td>
                                         @foreach (var cell in row.TourCells)
                                         {
                                             <td class="text-center">@(cell?.ToString() ?? "—")</td>
                                         }
-                                        @if (_hasShootoutColumn)
+                                        @if (shootoutColumn)
                                         {
                                             <td class="text-center">@(row.ShootoutCell?.ToString() ?? "—")</td>
                                         }
@@ -192,6 +275,21 @@ else
     private bool _hasShootoutColumn;
     private DifficultyChartModel? _chartModel;
 
+    /// <summary>«mine=0» shows the ordinary table without the user's training row (a string: a typo must not crash the page).</summary>
+    [SupplyParameterFromQuery(Name = "mine")]
+    public string? Mine { get; set; }
+
+    private bool HideMine => Mine == "0";
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = null!;
+
+    // The signed-in user's training (theirs only): verdicts on regular questions, and the comparison
+    private TrainingSession? _trainingSession;
+    private Dictionary<int, int>? _trainingOutcomes;
+    private bool _trainingFinished;
+    private TrainingComparisonResult? _comparison;
+
     // Своя гра: player rows without names (the projection never selects TeamResult.Name)
     private sealed record ShvagerRow(int SourceId, int? BattleNumber, decimal Points, string? ResultsByQuestionJson);
 
@@ -203,7 +301,12 @@ else
     private int _players;
     private int _meanScore;
 
-    private async Task LoadShvager(QuestionsHubDbContext db)
+    /// <summary>The signed-in user's Своя гра training next to the players: their score and the mean over the same questions.</summary>
+    private sealed record ShvagerTrainingSummary(TrainingScore Score, int? MeanScore, bool Partial);
+
+    private ShvagerTrainingSummary? _shvagerTraining;
+
+    private async Task LoadShvager(QuestionsHubDbContext db, PackageAccessContext access)
     {
         var tours = await db.Tours
             .AsNoTracking()
@@ -239,15 +342,32 @@ else
         _shvagerRowsBySource = rows.GroupBy(r => r.SourceId).ToDictionary(g => g.Key, g => g.ToList());
 
         SelectSources();
+        await LoadTraining(access);
 
         var selected = _selectedSourceIds.Where(_shvagerRowsBySource.ContainsKey).SelectMany(id => _shvagerRowsBySource[id]).ToList();
         var aggregates = ShvagerStatsAggregator.Aggregate(
             selected.Select(r => new ShvagerPlayerRow(r.SourceId, r.BattleNumber, r.ResultsByQuestionJson)), _allQuestionIds);
-        _board = ShvagerBoardModel.Build(_shvagerTours, aggregates);
+        // The user's own marks only on their own page, and not when they asked for the board without them
+        _board = ShvagerBoardModel.Build(_shvagerTours, aggregates, HideMine || _trainingOutcomes is not { Count: > 0 } ? null : _trainingOutcomes);
         // Same rule as the aggregator: a row without a battle number is a battle of its own
         _battles = selected.Select((r, i) => (r.SourceId, r.BattleNumber ?? -1 - i)).Distinct().Count();
         _players = selected.Count;
         _meanScore = selected.Count > 0 ? (int)Math.Round(selected.Average(r => r.Points)) : 0;
+
+        if (_trainingSession != null && _trainingOutcomes is { Count: > 0 })
+        {
+            // A finished run stands next to the ordinary mean (the number everyone sees); an unfinished one next to
+            // the players re-scored on the same questions
+            var played = _trainingSession.Order
+                .Where(q => q.Value != null && _trainingOutcomes.ContainsKey(q.QuestionId))
+                .ToDictionary(q => q.QuestionId, q => q.Value!.Value);
+            int? mean = _trainingFinished
+                ? _meanScore
+                : ShvagerTrainingComparison.MeanPlayerScore(selected.Select(r => r.ResultsByQuestionJson), played) is { } m
+                    ? (int)Math.Round(m)
+                    : null;
+            _shvagerTraining = new ShvagerTrainingSummary(_trainingSession.Score, selected.Count > 0 ? mean : null, !_trainingFinished);
+        }
     }
 
     /// <summary>All loaded sources by default (the aggregated view), the ticked ones once the checkboxes were submitted.</summary>
@@ -278,13 +398,17 @@ else
             return;
         }
 
+        // Signed-in pages already carry no-store (antiforgery); said here too, as this one may show the user's training
+        if (!string.IsNullOrEmpty(accessContext.UserId))
+            HttpContext.Response.Headers.CacheControl = "no-store, private";
+
         _packageTitle = package.Title;
 
         // Своя гра rows are players: they get their own view (board, battle stats) and never the ЩДК standings by name
         if (package.Type == PackageType.Shvager)
         {
             _isShvager = true;
-            await LoadShvager(db);
+            await LoadShvager(db, accessContext);
             return;
         }
 
@@ -333,9 +457,33 @@ else
                 .ToDictionary(g => g.Key, g => g.ToList());
 
             SelectSources();
+            await LoadTraining(accessContext);
             Recompute();
         }
     }
+
+    /// <summary>The signed-in user's own training of this package, if any — never anyone else's.</summary>
+    private async Task LoadTraining(PackageAccessContext access)
+    {
+        if (!await Training.HasStarted(access, Id))
+            return;
+
+        var session = await Training.GetSession(access, Id);
+        if (session == null)
+            return;
+
+        _trainingSession = session;
+        _trainingOutcomes = session.Answers.Values
+            .Where(a => session.Order.Any(q => q.QuestionId == a.QuestionId && q.Scored))
+            .ToDictionary(a => a.QuestionId, a => a.Outcome);
+        _trainingFinished = session.Score.Finished;
+    }
+
+    /// <summary>This page's URL with «mine=0» (hide) or without it (show), keeping the source selection.</summary>
+    private string MineToggleUrl(bool hide) =>
+        hide
+            ? Navigation.GetUriWithQueryParameter("mine", "0")
+            : Navigation.GetUriWithQueryParameter("mine", (string?)null) + "#my-training";
 
     private void Recompute()
     {
@@ -346,6 +494,9 @@ else
 
         _standings = StandingsBuilder.Build(_regularTours, _shootoutTours, teams);
         _hasShootoutColumn = _standings.Any(r => r.ShootoutCell != null);
+
+        if (_trainingOutcomes is { Count: > 0 })
+            _comparison = TrainingComparison.Build(_regularTours, teams, _standings, _trainingOutcomes, _trainingFinished);
 
         var aggregates = QuestionStatsAggregator.Aggregate(teams.Select(t => t.ResultsByQuestionJson), _allQuestionIds);
         if (aggregates.Count > 0)
@@ -366,7 +517,8 @@ else
                 groups.Add(new ChartGroup("Перестрілка", shootoutQuestions));
             }
 
-            _chartModel = DifficultyChartModel.Build(groups);
+            var marks = _trainingOutcomes?.ToDictionary(o => o.Key, o => o.Value == TrainingAnswer.Correct);
+            _chartModel = DifficultyChartModel.Build(groups, marks);
         }
     }
 

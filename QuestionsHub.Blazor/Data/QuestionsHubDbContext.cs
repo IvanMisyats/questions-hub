@@ -21,6 +21,7 @@ public class QuestionsHubDbContext(DbContextOptions<QuestionsHubDbContext> optio
     public DbSet<PersonalAccessToken> PersonalAccessTokens => Set<PersonalAccessToken>();
     public DbSet<PackageChangeset> PackageChangesets => Set<PackageChangeset>();
     public DbSet<Favorite> Favorites => Set<Favorite>();
+    public DbSet<TrainingAnswer> TrainingAnswers => Set<TrainingAnswer>();
 
     /// <summary>Unique index that makes changeset requests idempotent (violations mean "already applied").</summary>
     public const string PackageChangesetRequestIndex = "IX_PackageChangesets_TokenId_RequestId";
@@ -356,6 +357,27 @@ public class QuestionsHubDbContext(DbContextOptions<QuestionsHubDbContext> optio
             // The favorites page, newest first; also serves the user cascade
             entity.HasIndex(f => new { f.UserId, f.CreatedAt }, "IX_Favorites_UserId_CreatedAt")
                 .IsDescending(false, true);
+        });
+
+        builder.Entity<TrainingAnswer>(entity =>
+        {
+            entity.HasKey(a => a.Id);
+            entity.Property(a => a.UserId).IsRequired();
+            entity.Property(a => a.Answer).IsRequired().HasMaxLength(TrainingAnswer.MaxAnswerLength);
+
+            // Package and tour deletes rely on database cascades (the graph is not loaded)
+            entity.HasOne(a => a.User).WithMany().HasForeignKey(a => a.UserId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(a => a.Package).WithMany().HasForeignKey(a => a.PackageId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(a => a.Question).WithMany().HasForeignKey(a => a.QuestionId).OnDelete(DeleteBehavior.Cascade);
+
+            // One answer per user and question, written once: the lock rule. Also serves the question cascade.
+            entity.HasIndex(a => new { a.QuestionId, a.UserId }, "IX_TrainingAnswers_QuestionId_UserId").IsUnique();
+
+            // A user's training of a package, «Мої тренування»; also serves the user cascade
+            entity.HasIndex(a => new { a.UserId, a.PackageId }, "IX_TrainingAnswers_UserId_PackageId");
+
+            // The package cascade
+            entity.HasIndex(a => a.PackageId, "IX_TrainingAnswers_PackageId");
         });
     }
 }

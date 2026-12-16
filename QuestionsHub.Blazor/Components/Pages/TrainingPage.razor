@@ -1,0 +1,511 @@
+@page "/package/{Id:int}/training"
+@page "/package/{Id:int}/training/{QuestionId:int}"
+@attribute [Authorize]
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Rendering
+@using Microsoft.EntityFrameworkCore
+@using QuestionsHub.Blazor.Data
+@using QuestionsHub.Blazor.Domain
+@using QuestionsHub.Blazor.Infrastructure
+@using QuestionsHub.Blazor.Infrastructure.Training
+@using QuestionsHub.Blazor.Utils
+@inject TrainingService Training
+@inject AccessControlService AccessControl
+@inject PackageResultsService PackageResults
+@inject FavoriteService Favorites
+@inject IDbContextFactory<QuestionsHubDbContext> DbContextFactory
+@inject NavigationManager Navigation
+
+<PageTitle>Тренування: @(_session?.Title ?? "пакет не знайдено") - База українських запитань</PageTitle>
+
+@if (_notVerified)
+{
+    <div class="container mt-4">
+        <div class="alert alert-info">Режим тренування доступний після підтвердження електронної пошти.</div>
+    </div>
+}
+else if (_session == null || (QuestionId != null && _question == null))
+{
+    <div class="container mt-4">
+        <div class="alert alert-warning">
+            <h4>Запитання не знайдено</h4>
+            <p>Пакет або запитання не існує чи недоступне.</p>
+            <a href="/" class="btn btn-primary">Повернутися на головну</a>
+        </div>
+    </div>
+}
+else
+{
+    var score = _session.Score;
+    var isShvager = _session.Type == PackageType.Shvager;
+
+    <div class="container-fluid mt-4 training-page">
+        <nav aria-label="breadcrumb">
+            <ol class="breadcrumb mb-2">
+                <li class="breadcrumb-item"><a href="/package/@Id">@_session.Title</a></li>
+                <li class="breadcrumb-item active" aria-current="page">Тренування</li>
+            </ol>
+        </nav>
+
+        @* Grid items in phone order (timer, question, score, list); the desktop grid moves score and list left.
+           The timer is a direct child so it can stay sticky over the whole page on a phone. *@
+        <div class="training-layout">
+            @if (_question != null && _answer == null)
+            {
+                <section class="training-timer" id="training-timer"
+                         data-question-id="@_question.Id" data-user="@_userKey" data-preset="@_timer" data-game="@(isShvager ? "shvager" : "www")"
+                         data-phases="@PhasesJson(_session.Type)">
+                    <div class="training-ring">
+                        <svg viewBox="0 0 120 120" aria-hidden="true">
+                            <circle class="training-ring-track" cx="60" cy="60" r="54" />
+                            <circle class="training-ring-progress" cx="60" cy="60" r="54" />
+                        </svg>
+                        <div class="training-seconds" data-role="seconds" aria-live="off">@TrainingTimerLabels.FirstSeconds(_timer)</div>
+                    </div>
+                    <div class="training-timer-body">
+                        <div class="training-phase" data-role="phase" aria-live="polite">Натисніть «Старт», коли прочитаєте запитання</div>
+                        @if (!isShvager)
+                        {
+                            <div class="btn-group btn-group-sm training-presets" role="group" aria-label="Тип запитання">
+                                @foreach (var preset in TrainingTimers.For(_session.Type))
+                                {
+                                    <button type="button" class="btn btn-outline-primary @(preset == _timer ? "active" : "")"
+                                            data-preset="@preset" aria-pressed="@(preset == _timer ? "true" : "false")"
+                                            title="@TrainingTimerLabels.Hint(preset)">
+                                        @TrainingTimerLabels.Name(preset)
+                                    </button>
+                                }
+                            </div>
+                        }
+                        <div class="training-controls">
+                            <button type="button" class="btn btn-primary btn-sm" data-action="start">
+                                <Icon Name="play" Class="me-1" />Старт
+                            </button>
+                            @if (isShvager)
+                            {
+                                @* The game's button: 7 s to press it, then 10 s to type; «Пас» or no press scores 0 *@
+                                <button type="button" class="btn btn-success" data-action="press" hidden>Відповідаю</button>
+                                <button type="button" class="btn btn-outline-secondary btn-sm" data-action="pass" hidden>Пас</button>
+                            }
+                            <button type="button" class="btn btn-outline-secondary btn-sm" data-action="pause" hidden>
+                                <span data-role="pause-label"><Icon Name="pause" Class="me-1" />Пауза</span>
+                                <span data-role="resume-label" hidden><Icon Name="play" Class="me-1" />Продовжити</span>
+                            </button>
+                            <button type="button" class="btn btn-link btn-sm training-mute" data-action="mute"
+                                    title="Вимкнути звук" aria-label="Вимкнути звук" aria-pressed="false">
+                                <span data-role="sound-on"><Icon Name="volume-up" Size="20" /></span>
+                                <span data-role="sound-off" hidden><Icon Name="volume-mute" Size="20" /></span>
+                            </button>
+                        </div>
+                    </div>
+                </section>
+            }
+
+            <main class="training-main">
+                @if (_question == null)
+                {
+                    <section class="training-card">
+                        @if (score.Finished)
+                        {
+                            <h1 class="h4">Тренування завершено</h1>
+                            @if (isShvager)
+                            {
+                                <p class="mb-2">
+                                    Разом <strong>@TrainingTimerLabels.Points(score.Points)</strong>:
+                                    <span class="text-success">+@score.PlusPoints</span> (@score.Taken),
+                                    <span class="text-danger">−@score.MinusPoints</span> (@score.Minuses).
+                                </p>
+                            }
+                            else
+                            {
+                                <p class="mb-2">Взято <strong>@score.Taken</strong> з @score.Total запитань.</p>
+                            }
+                        }
+                        else
+                        {
+                            <h1 class="h4">Тренування</h1>
+                            <p class="mb-2">У цьому пакеті немає запитань, що зараховуються.</p>
+                        }
+                        @if (_session.Order.Any(_session.IsUnplayed))
+                        {
+                            <p class="text-muted small mb-0">Незіграні запитання позначені у списку — їх можна відкрити будь-коли.</p>
+                        }
+                    </section>
+                }
+                else
+                {
+                    <section class="training-card">
+                        <div class="training-heading">
+                            <span class="training-tour">@PackageLabels.TourName(_question.Tour, _session.Type)</span>
+                            @if (_question.Block != null)
+                            {
+                                <span class="text-muted">· @_question.Block.GetDisplayName(_blockNumber)</span>
+                            }
+                            @if (!_current!.Scored)
+                            {
+                                <span class="badge text-bg-light border ms-1" title="Як і на турнірі, це запитання не зараховується">не зараховується</span>
+                            }
+                        </div>
+                        <div class="training-number-row">
+                            <h1 class="h5 training-number">@(isShvager ? _question.Number : $"Запитання {_question.Number}")</h1>
+                            @* As on every question card: a link to the question's own page, and the heart *@
+                            <button type="button" class="btn btn-sm copy-link-btn"
+                                    onclick="copyQuestionLink(this, @_question.Id)"
+                                    title="Скопіювати посилання на запитання" aria-label="Скопіювати посилання на запитання">
+                                <Icon Name="link" Class="copy-icon" />
+                            </button>
+                            <FavoriteButton Kind="FavoriteKind.Question" Id="_question.Id" Lookup="_favorites" />
+                        </div>
+
+                        @if (!string.IsNullOrWhiteSpace(_preamble) && isShvager)
+                        {
+                            @* A theme's preamble is part of the theme, read before its questions *@
+                            <p class="training-theme-preamble small mb-2">@_preamble</p>
+                        }
+                        else if (!string.IsNullOrWhiteSpace(_preamble))
+                        {
+                            <details class="training-preamble mb-2">
+                                <summary class="small text-muted">Преамбула</summary>
+                                <p class="small mb-0" style="white-space: pre-line;">@_preamble</p>
+                            </details>
+                        }
+
+                        @if (_isAdult)
+                        {
+                            <div class="adult-blur-wrapper blurred" data-package-id="@Id">
+                                <div class="adult-reveal-overlay" onclick="revealAdultContent(this)">
+                                    <span>🔞 Вміст 18+. Натисніть, щоб показати.</span>
+                                </div>
+                                <QuestionContent Question="_question" Type="_session.Type" IncludeAnswer="_answer != null" ShowHostInstructions="_answer != null" Stat="_stat" />
+                            </div>
+                            @* Outside the blur: the timer may focus the answer field, and the overlay must not cover it *@
+                            @AnswerBlock
+                        }
+                        else
+                        {
+                            <QuestionContent Question="_question" Type="_session.Type" IncludeAnswer="_answer != null" ShowHostInstructions="_answer != null" Stat="_stat">@AnswerBlock</QuestionContent>
+                        }
+
+                    </section>
+
+                    <div class="d-flex justify-content-end mt-3">
+                        @if (_next != null)
+                        {
+                            <a href="/package/@Id/training/@_next.QuestionId" class="btn @(_answer != null ? "btn-primary" : "btn-outline-secondary")">
+                                @(_answer != null ? "Далі" : "Пропустити") <Icon Name="chevron-right" />
+                            </a>
+                        }
+                        else if (score.Finished)
+                        {
+                            <a href="/package/@Id/training" class="btn @(_answer != null ? "btn-primary" : "btn-outline-secondary")">
+                                Підсумок <Icon Name="chevron-right" />
+                            </a>
+                        }
+                        else if (_firstOtherUnplayed != null)
+                        {
+                            @* Not /training: it resumes after the last played question, which may be this very one *@
+                            <a href="/package/@Id/training/@_firstOtherUnplayed.QuestionId" class="btn @(_answer != null ? "btn-primary" : "btn-outline-secondary")">
+                                До незіграних <Icon Name="chevron-right" />
+                            </a>
+                        }
+                    </div>
+                }
+            </main>
+
+            <section class="training-score">
+                @if (score.Finished)
+                {
+                    <div class="fw-semibold">Тренування завершено</div>
+                }
+                @if (isShvager)
+                {
+                    <div>
+                        <span class="text-success">+@score.PlusPoints</span> (@score.Taken)
+                        · <span class="text-danger">−@score.MinusPoints</span> (@score.Minuses)
+                        · разом <strong>@TrainingTimerLabels.Points(score.Points)</strong>
+                    </div>
+                }
+                else if (score.Played > 0)
+                {
+                    <div>Взято <strong>@score.Taken</strong> з @score.Played</div>
+                }
+                <div class="text-muted small">Зіграно @score.Played з @score.Total запитань</div>
+                <div class="d-flex flex-wrap gap-2 mt-2">
+                    @if (_hasResults)
+                    {
+                        <a href="/package/@Id/results" class="btn btn-outline-primary btn-sm">
+                            <Icon Name="bar-chart" Class="me-1" />Порівняти з турніром
+                        </a>
+                    }
+                    <a href="/package/@Id" class="btn btn-outline-secondary btn-sm">
+                        <Icon Name="arrow-left" Class="me-1" />Вийти з тренування
+                    </a>
+                </div>
+            </section>
+
+            <aside class="training-side training-side-list">
+                <nav class="training-list" aria-label="Запитання пакета">
+                    @foreach (var tour in _session.Tours)
+                    {
+                        var questions = _session.Order.Where(q => q.TourId == tour.Id).ToList();
+                        <div class="training-list-tour">
+                            @PackageLabels.TourName(tour, _session.Type)
+                            @if (questions.Count > 0 && !questions[0].Scored)
+                            {
+                                <span class="text-muted small">· не зараховується</span>
+                            }
+                        </div>
+                        <div class="training-list-questions">
+                            @foreach (var q in questions)
+                            {
+                                var state = !_session.Answers.TryGetValue(q.QuestionId, out var a) ? "unplayed"
+                                    : a.Outcome == TrainingAnswer.Correct ? "taken"
+                                    : a.Outcome == TrainingAnswer.Wrong ? "wrong"
+                                    : IsPass(a) ? "pass"
+                                    : "missed";
+                                var isCurrent = q.QuestionId == QuestionId;
+                                <a href="/package/@Id/training/@q.QuestionId"
+                                   class="training-dot @state @(isCurrent ? "current" : "")"
+                                   aria-current="@(isCurrent ? "page" : null)"
+                                   title="@StateTitle(state)">@q.Number</a>
+                            }
+                        </div>
+                    }
+                </nav>
+            </aside>
+        </div>
+    </div>
+
+    <script src="@Assets["training.js"]" defer></script>
+}
+
+@code {
+    private const int MaxParts = 3;
+
+    [Parameter]
+    public int Id { get; set; }
+
+    [Parameter]
+    public int? QuestionId { get; set; }
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = null!;
+
+    private bool _notVerified;
+    private string _userKey = "";
+    private TrainingSession? _session;
+    private TrainingQuestion? _current;
+    private TrainingQuestion? _next;
+    private TrainingQuestion? _firstOtherUnplayed;
+    private Question? _question;
+    private TrainingAnswer? _answer;
+    private QuestionStat? _stat;
+    private TrainingTimer _timer;
+    private string? _preamble;
+    private int _blockNumber;
+    private bool _isAdult;
+    private bool _hasResults;
+    private FavoriteLookup? _favorites;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Personal: the page shows the user's own answers and must never be cached for anyone else
+        HttpContext.Response.Headers.CacheControl = "no-store, private";
+
+        var access = await AccessControl.GetPackageAccessContext();
+        if (!TrainingService.CanTrain(access))
+        {
+            _notVerified = true;
+            return;
+        }
+
+        _userKey = UserStorageKey(access.UserId!);
+        _session = await Training.GetSession(access, Id);
+        if (_session == null)
+        {
+            HttpContext.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        if (QuestionId == null)
+        {
+            if (_session.ResumeAt is { } resume)
+            {
+                Navigation.NavigateTo($"/package/{Id}/training/{resume.QuestionId}", forceLoad: true);
+                return;
+            }
+        }
+        else if (!await LoadQuestion(access, QuestionId.Value))
+        {
+            HttpContext.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        _hasResults = (await PackageResults.GetSourcesForPackage(Id)).Any(s => s.LoadedAt != null && s.TeamsCount > 0);
+    }
+
+    /// <summary>The question with what its card shows; false when training doesn't offer it in this package.</summary>
+    private async Task<bool> LoadQuestion(PackageAccessContext access, int questionId)
+    {
+        var position = _session!.Order.ToList().FindIndex(q => q.QuestionId == questionId);
+        if (position < 0)
+            return false;
+
+        _current = _session.Order[position];
+        _next = position + 1 < _session.Order.Count ? _session.Order[position + 1] : null;
+        _firstOtherUnplayed = _session.Order.FirstOrDefault(q => q.Scored && _session.IsUnplayed(q) && q.QuestionId != questionId);
+
+        await using var db = await DbContextFactory.CreateDbContextAsync();
+        _question = await db.Questions.AsNoTracking()
+            .Include(q => q.Authors)
+            .Include(q => q.Tour)
+            .Include(q => q.Block)
+            .FirstOrDefaultAsync(q => q.Id == questionId && q.Tour.PackageId == Id);
+        if (_question == null)
+            return false;
+
+        _answer = _session.Answers.GetValueOrDefault(questionId);
+        _timer = _answer?.Timer ?? TrainingTimers.Detect(_session.Type, _question.Text);
+
+        // The tournament stat is part of the answer: only after the lock
+        if (_answer != null)
+            _stat = await db.QuestionStats.AsNoTracking().FirstOrDefaultAsync(s => s.QuestionId == questionId);
+
+        // Both, like the package page: the tour's (often its rules or testers) and the block's
+        _preamble = string.Join("\n\n", new[] { _question.Tour.Preamble, _question.Block?.Preamble }
+            .Where(p => !string.IsNullOrWhiteSpace(p)));
+        if (_question.Block != null)
+            _blockNumber = _session.BlockNumbers.GetValueOrDefault(_question.Block.Id);
+
+        var tags = await db.Packages.AsNoTracking().Where(p => p.Id == Id).SelectMany(p => p.Tags).ToListAsync();
+        _isAdult = TagService.IsAdultContent(tags);
+        _favorites = await Favorites.GetLookupForQuestions(access, [questionId]);
+        return true;
+    }
+
+    /// <summary>
+    /// A short, stable token for the signed-in user in <c>training.js</c>'s storage keys, so on a shared browser one
+    /// user's running timer and draft are never resumed (and submitted) as another's. Not the id itself.
+    /// </summary>
+    private static string UserStorageKey(string userId) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(userId)))[..12];
+
+    /// <summary>{"Regular":[60,10],"Duplet":[30,30,10],…} for the presets the game type offers.</summary>
+    private static string PhasesJson(PackageType type) =>
+        System.Text.Json.JsonSerializer.Serialize(
+            TrainingTimers.For(type).ToDictionary(t => t.ToString(), TrainingTimers.PhaseSeconds));
+
+    /// <summary>
+    /// The answer form (unplayed) or the user's locked answer and verdict, shown between the question and its answer
+    /// as <see cref="QuestionContent"/>'s child content. A fragment of its own: inside child content, <c>__builder</c>
+    /// would be the page's builder, not the child content's.
+    /// </summary>
+    private RenderFragment AnswerBlock => RenderAnswerBlock;
+
+    private void RenderAnswerBlock(RenderTreeBuilder __builder)
+    {
+        var question = _question!;
+        if (_answer == null)
+        {
+            var partCount = TrainingTimers.PartCount(_timer);
+            <form id="training-form" method="post" action="/package/@Id/training/@question.Id/answer"
+                  class="training-answer" data-parts="@partCount">
+                <AntiforgeryToken />
+                <input type="hidden" name="timer" value="@_timer" />
+                @* Своя гра: training.js sets it to false for «Пас» or no press in time; without the script it is an answer *@
+                <input type="hidden" name="pressed" value="true" />
+                @for (var i = 0; i < MaxParts; i++)
+                {
+                    var index = i;
+                    <div class="training-part" data-part="@index" hidden="@(index >= partCount)">
+                        <label class="training-part-number" for="training-part-@index">@(index + 1).</label>
+                        <input type="text" id="training-part-@index" name="part" class="form-control"
+                               maxlength="@TrainingAnswer.MaxPartLength" autocomplete="off" autocapitalize="off"
+                               spellcheck="false" placeholder="Ваша відповідь" aria-label="Ваша відповідь"
+                               disabled="@(index >= partCount)" />
+                    </div>
+                }
+                <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+                    <button type="submit" class="btn btn-outline-primary">Здати відповідь</button>
+                    <span class="text-muted small">Після здачі відповідь змінити не можна.</span>
+                </div>
+            </form>
+        }
+        else
+        {
+            var taken = _answer.Outcome == TrainingAnswer.Correct;
+            var value = _current?.Value ?? 0;
+            <section id="answer" class="training-result @(taken ? "taken" : _answer.Outcome == TrainingAnswer.Wrong ? "wrong" : "missed")" data-locked-question="@question.Id" data-user="@_userKey">
+                <div class="mb-1">
+                    <span class="answer-label me-1">Ваша відповідь:</span>
+                    @if (IsPass(_answer))
+                    {
+                        <span class="text-muted">пас</span>
+                    }
+                    else if (_answer.Parts.All(string.IsNullOrEmpty))
+                    {
+                        <span class="text-muted">без відповіді</span>
+                    }
+                    else if (_answer.Parts.Count == 1)
+                    {
+                        <strong>@_answer.Parts[0]</strong>
+                    }
+                    else
+                    {
+                        @for (var i = 0; i < _answer.Parts.Count; i++)
+                        {
+                            <span class="me-2">@(i + 1). <strong>@(_answer.Parts[i].Length > 0 ? _answer.Parts[i] : "—")</strong></span>
+                        }
+                    }
+                </div>
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    @if (IsPass(_answer))
+                    {
+                        <span class="badge text-bg-secondary">Пас · 0</span>
+                    }
+                    else if (_answer.Timer == TrainingTimer.Shvager)
+                    {
+                        <span class="badge @(taken ? "text-bg-success" : "text-bg-danger")">
+                            <Icon Name="@(taken ? "check" : "close")" Class="me-1" />@(taken ? $"+{value}" : $"−{value}")
+                        </span>
+                    }
+                    else if (taken)
+                    {
+                        <span class="badge text-bg-success"><Icon Name="check" Class="me-1" />Зараховано</span>
+                    }
+                    else
+                    {
+                        <span class="badge text-bg-secondary"><Icon Name="close" Class="me-1" />Не зараховано</span>
+                    }
+                    @if (!IsPass(_answer))
+                    {
+                        <span class="text-muted small">@(_answer.Outcome == _answer.SystemOutcome ? "рішення системи" : "ваше рішення")</span>
+                    }
+                    @if (!IsPass(_answer))
+                    {
+                        <form method="post" action="/package/@Id/training/@question.Id/verdict" class="d-inline">
+                            <AntiforgeryToken />
+                            <input type="hidden" name="correct" value="@(taken ? "false" : "true")" />
+                            <button type="submit" class="btn btn-sm btn-outline-secondary">
+                                @(taken ? "Не зараховувати" : "Зарахувати")@(_answer.Timer == TrainingTimer.Shvager ? $" ({(taken ? "−" : "+")}{value})" : "")
+                            </button>
+                        </form>
+                    }
+                </div>
+            </section>
+        }
+    }
+
+    /// <summary>A Своя гра pass: no answer was given, so there is no verdict to change.</summary>
+    private static bool IsPass(TrainingAnswer answer) =>
+        answer.Timer == TrainingTimer.Shvager && answer.SystemOutcome == TrainingAnswer.NotTaken;
+
+    private static string StateTitle(string state) => state switch
+    {
+        "taken" => "Зараховано",
+        "missed" => "Не зараховано",
+        "wrong" => "Неправильна відповідь",
+        "pass" => "Пас",
+        _ => "Ще не зіграно"
+    };
+}

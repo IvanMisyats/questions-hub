@@ -19,6 +19,7 @@ using QuestionsHub.Blazor.Infrastructure.RateLimiting;
 using QuestionsHub.Blazor.Infrastructure.Results;
 using QuestionsHub.Blazor.Infrastructure.Search;
 using QuestionsHub.Blazor.Infrastructure.Telegram;
+using QuestionsHub.Blazor.Infrastructure.Training;
 
 // Set Ukrainian culture as default for the entire application
 var ukrainianCulture = new CultureInfo("uk-UA");
@@ -109,6 +110,8 @@ internal static class ServiceCollectionExtensions
         services.AddScoped<AccessControlService>();
         services.AddScoped<PackageListService>();
         services.AddScoped<FavoriteService>();
+        services.AddScoped<TrainingService>();
+        services.AddScoped<TrainingOverviewService>();
 
         return services;
     }

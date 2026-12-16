@@ -293,6 +293,38 @@ See [FAVORITES_PLAN.md](FAVORITES_PLAN.md) for the design, indexes and performan
 - Endpoints: `PUT`/`DELETE /api/favorites/{question|tour|block|package}/{id}` — site cookie + antiforgery
   header only (agent tokens and API keys are rejected), per-user rate limit.
 
+### 20. Training mode (Режим тренування)
+
+See [TRAINING_PLAN.md](TRAINING_PLAN.md) for the rules, design and decisions.
+
+- A signed-in user with a verified e-mail plays a package alone, one question per page
+  (`/package/{id}/training/{questionId}`), each question **once**: the first locked answer is final. «Режим
+  тренування» on the package page (anonymous visitors go through login), «Продовжити тренування» once started,
+  «Моє тренування» when done; `/package/{id}/training` resumes at the next unplayed question.
+- **ЩДК:** the question is readable before «Старт»; then 60 s + 10 s to write (duplet 30 + 30 + 10, blitz
+  20 + 20 + 20 + 10, detected from the text, switchable before the start). A duplet or blitz counts the minute down
+  from 60 and stops after each mini-question's time (at 30; at 40 and 20) until «Старт» for the next one. The answer
+  field is open the whole time; when time runs out the typed answer is locked. Warm-up and shoot-out are played but
+  not scored.
+- **Своя гра:** after «Старт», 7 s to press «Відповідаю», then 10 s to type; «Пас» or no press is a pass (0).
+  Right +value, wrong or blank −value. A running «+X (n) · −Y (m) · разом Z». Reserve themes are not played.
+- Like every question card, the question has «Скопіювати посилання» (its `/question/{id}` page) and the heart
+  (Обране); neither stops the clock.
+- Pause, early hand-in (Enter, never a blank answer), sound signals with a mute switch. The clock runs on wall time
+  and survives a reload, a background tab and a second tab of the same question.
+- **Judging:** the site marks an answer «Зараховано» only on an exact match with the answer or a Залік variant
+  (case, stress marks, ґ/г, ё/е, punctuation and [optional] parts ignored); the user can always override. A pass has no
+  verdict.
+- **Comparison** on `/package/{id}/results`: ЩДК — the user's row in the standings (an unfinished run re-scores
+  the teams on the played questions), the place, ✓/✗ under the difficulty chart; Своя гра — statistics only: the
+  total next to the mean player score, a chip per played cell of the board, «Ваші очки» per theme. «Таблиця /
+  Табло без мене» hides it.
+- **«Мої тренування»** (`/training`, sidebar): the user's trainings with progress, score and the ЩДК place.
+- **Private:** answers, verdicts and comparisons are shown to their owner only, never to another user or a visitor;
+  the pages are `no-store`. Forms are plain POSTs (`TrainingController`, antiforgery, `user.training` rate budget);
+  `wwwroot/training.js` drives the timer. Nothing is sent before the lock, and the answer never reaches the browser
+  before it.
+
 ---
 
 ## UI/UX Features
@@ -313,6 +345,7 @@ See [FAVORITES_PLAN.md](FAVORITES_PLAN.md) for the design, indexes and performan
 │   ├── Account/           # Authentication pages
 │   ├── Layout/            # MainLayout, NavMenu, TopSearchBar, ThemeToggle
 │   ├── Pages/             # Home, PackageDetail, QuestionDetail, Search, Authors, Favorites,
+│   │   │                  # TrainingPage, MyTrainings, PackageResults,
 │   │   │                  # EditorProfile, Disclaimer, ManagePackages, ManagePackageDetail
 │   │   └── Admin/         # Editors, Users, ApiKeys
 │   ├── PackageTypeBadge.razor  # Game-type badge (ЩДК / Своя гра)
@@ -322,7 +355,7 @@ See [FAVORITES_PLAN.md](FAVORITES_PLAN.md) for the design, indexes and performan
 │   ├── PackageImportSection.razor / ImportWarnings.razor
 │   └── AuthorSelector.razor, TagSelector.razor, Icon.razor, MediaDisplay.razor
 ├── Controllers/           # AuthController, MediaController, PackageListController,
-│   │                      # PackageExportController
+│   │                      # PackageExportController, TrainingController
 │   └── Api/V1/            # PackagesController, SearchController, MetadataController
 ├── Data/                  # DbContext, seeding, migrations
 ├── Domain/                # Package (Type), Tour (Title), Block, Question (AnswerForm),
@@ -332,6 +365,8 @@ See [FAVORITES_PLAN.md](FAVORITES_PLAN.md) for the design, indexes and performan
 │   ├── Import/            # Job pipeline, DocxExtractor, PackageParser (ЩДК),
 │   │                      # ShvagerParser (Своя гра), QhubExtractor, PackageDbImporter
 │   ├── Export/            # QhubExporter
+│   ├── Training/          # TrainingService, AnswerMatcher, TrainingTimers, TrainingOrder,
+│   │                      # TrainingComparison (ЩДК), ShvagerTrainingComparison, TrainingOverviewService
 │   └── ...                # PackageListService, PackageManagementService,
 │                          # PackageRenumberingService, AuthorService, TagService, MediaService
 └── wwwroot/               # app.css, icons.svg, question-card.js, home-filters.js, ...
@@ -354,7 +389,7 @@ See [FAVORITES_PLAN.md](FAVORITES_PLAN.md) for the design, indexes and performan
 | Author stats per type | ✅ | ✅ |
 | Authentication, roles, media, tags, admin | ✅ shared | ✅ shared |
 | Tournament results & question stats | ✅ (Rating, OpenQuiz, links) | ✅ (Швагер-ліга Google Sheets, links) |
-| Interactive play mode | ❌ | ❌ |
+| Training mode (solo, timer, comparison with the tournament) | ✅ | ✅ |
 | Favorites (hearts, `/favorites`) | ✅ | ✅ |
 | Comments/ratings | ❌ | ❌ |
 
@@ -364,6 +399,7 @@ See [FAVORITES_PLAN.md](FAVORITES_PLAN.md) for the design, indexes and performan
 
 | Date | Version | Changes |
 |------|---------|---------|
+| Dec 16, 2026 | 2.4 | **Training mode**: a signed-in user plays a package alone with the game's timer (ЩДК 60 + 10, duplets, blitzes; Своя гра 7 + 10 with «Відповідаю» / «Пас»), one locked answer per question judged by the site and the user, a private comparison with the tournament on the results page, «Мої тренування» |
 | Dec 14, 2026 | 2.3 | **Своя гра results**: «Швагер-ліга» Google Sheets tabs as a results platform — per-battle question stats («Взяли в боях», мінуси), the board («табло») and themes table on the results page, no player names shown |
 | Oct 11, 2026 | 2.2 | **Favorites**: private hearts on questions, tours/themes, blocks and packages; `/favorites` page with tabs, game-type and played-year filters |
 | Jul 6, 2026 | 2.1 | **Tournament results & question statistics** (ЩДК): results sources per package (Рейтинг МАК API, OpenQuiz, external links), per-question «Взяли: X/Y» stats, `/package/{id}/results` page with aggregated standings + difficulty SVG chart, management card with sync load/reload |

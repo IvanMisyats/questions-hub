@@ -1,7 +1,10 @@
 @* Своя гра results: summary, the statistics board (the game board shaded by take rate) and the per-theme table.
    Built from battle aggregates only — player names never reach this component. Static SSR, no JS: every cell
-   prints its numbers (color is never the only channel) and carries a native tooltip. *@
+   prints its numbers (color is never the only channel) and carries a native tooltip.
+   On the signed-in user's own page the rows may carry that user's training (ShvagerBoardRow.Mine): a chip in each
+   played cell and a «Ваші очки» column. Nobody else's page ever gets them. *@
 @using QuestionsHub.Blazor.Infrastructure.Results
+@using QuestionsHub.Blazor.Utils
 
 <p class="mb-3">
     Боїв: <strong>@Battles</strong> · гравців: <strong>@Players</strong> ·
@@ -31,23 +34,35 @@
             {
                 <tr>
                     <th scope="row" class="theme">@row.Theme</th>
-                    @foreach (var cell in row.Cells)
+                    @for (var i = 0; i < row.Cells.Count; i++)
                     {
+                        var cell = row.Cells[i];
+                        var mine = row.Mine?[i];
                         @if (cell == null)
                         {
-                            <td class="empty">—</td>
+                            <td class="empty">
+                                —
+                                @if (mine is { } outcome)
+                                {
+                                    <span class="board-mine @MineClass(outcome)" title="Ваше тренування: @MineText(outcome, ShvagerBoardModel.Values[i])">@MineText(outcome, ShvagerBoardModel.Values[i])</span>
+                                }
+                            </td>
                         }
                         else
                         {
                             <td class="step-@cell.Step">
                                 <a href="/package/@PackageId#question-@cell.QuestionId"
-                                   title="@($"{row.Theme}, {cell.Value}: взяли в боях {cell.Taken} з {cell.Battles} ({cell.Percent}%), мінусів: {cell.Wrong}")">
+                                   title="@CellTitle(row.Theme, cell, mine)">
                                     @* One number per cell: the battle count is the same everywhere (it's in the summary);
                                        the exact «25 з 26» is in the tooltip *@
                                     <span class="pct">@cell.Percent%</span>
                                     @if (cell.Wrong > 0)
                                     {
                                         <span class="wrong">✗@cell.Wrong</span>
+                                    }
+                                    @if (mine is { } outcome)
+                                    {
+                                        <span class="board-mine @MineClass(outcome)">@MineText(outcome, cell.Value)</span>
                                     }
                                 </a>
                             </td>
@@ -66,6 +81,13 @@
     <span class="text-nowrap"><span class="swatch step-2"></span>34–66%</span>
     <span class="text-nowrap"><span class="swatch step-3"></span>понад 66%</span>
     <span class="text-nowrap"><span class="legend-wrong">✗</span> неправильні відповіді</span>
+    @if (ShowMine)
+    {
+        <span class="text-nowrap">
+            Ваше тренування:
+            <span class="board-mine plus">+30</span> <span class="board-mine minus">−30</span> <span class="board-mine pass">пас</span>
+        </span>
+    }
 </div>
 
 <h2 class="h4 mt-4">Окремо по темах</h2>
@@ -78,6 +100,10 @@
                 <th class="text-center" title="Скільки разів запитання теми взяли — з усіх зіграних запитань теми">Взяли</th>
                 <th class="text-center">Мінусів</th>
                 <th class="text-center" title="Скільки очок у середньому набрали на темі всі гравці бою разом (плюси мінус мінуси)">Сер. очок за бій</th>
+                @if (ShowMine)
+                {
+                    <th class="text-center" title="Ваші очки на темі в тренуванні: +значення за правильну відповідь, −значення за неправильну, пас — 0">Ваші очки</th>
+                }
             </tr>
         </thead>
         <tbody>
@@ -89,6 +115,24 @@
                     <td class="text-center"><span class="taken">@row.Taken</span>/@row.Played (@row.Percent%)</td>
                     <td class="text-center wrong">@row.Wrong</td>
                     <td class="text-center">@row.Balance</td>
+                    @if (ShowMine)
+                    {
+                        <td class="text-center board-mine-points">
+                            @if (row.MinePoints is { } points)
+                            {
+                                <strong>@TrainingTimerLabels.Signed(points)</strong>
+                                @if (row.MinePlayed < row.QuestionCount)
+                                {
+                                    @* A partly played theme: the battles over the same questions, like with like *@
+                                    <span class="d-block small text-muted"><span class="text-nowrap">за @row.MinePlayed з @row.QuestionCount</span> · <span class="text-nowrap">бій: @row.MineBalance</span></span>
+                                }
+                            }
+                            else
+                            {
+                                <span class="text-muted">—</span>
+                            }
+                        </td>
+                    }
                 </tr>
             }
         </tbody>
@@ -110,4 +154,16 @@
 
     [Parameter]
     public int MeanScore { get; set; }
+
+    /// <summary>The board carries the signed-in user's own training.</summary>
+    private bool ShowMine => Board.Rows.Any(r => r.Mine != null);
+
+    private static string CellTitle(string theme, ShvagerBoardCell cell, int? mine) =>
+        $"{theme}, {cell.Value}: взяли в боях {cell.Taken} з {cell.Battles} ({cell.Percent}%), мінусів: {cell.Wrong}"
+        + (mine is int outcome ? $"; ваше тренування: {MineText(outcome, cell.Value)}" : "");
+
+    private static string MineClass(int outcome) => outcome > 0 ? "plus" : outcome < 0 ? "minus" : "pass";
+
+    private static string MineText(int outcome, int value) =>
+        outcome == 0 ? "пас" : TrainingTimerLabels.Signed(Math.Sign(outcome) * value);
 }

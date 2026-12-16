@@ -1,0 +1,125 @@
+@page "/training"
+@page "/training/{Page:int}"
+@attribute [Authorize]
+@using Microsoft.AspNetCore.Authorization
+@using QuestionsHub.Blazor.Domain
+@using QuestionsHub.Blazor.Infrastructure
+@using QuestionsHub.Blazor.Infrastructure.Training
+@using QuestionsHub.Blazor.Utils
+@inject TrainingOverviewService Overview
+@inject AccessControlService AccessControl
+
+<PageTitle>Мої тренування - База українських запитань</PageTitle>
+
+<div class="container-fluid mt-4 my-trainings">
+    <h1 class="h3 mb-1 d-flex align-items-center gap-2">
+        <Icon Name="stopwatch" Size="22" /> Мої тренування
+    </h1>
+    <p class="text-muted small mb-3">Ваші тренування й відповіді бачите лише ви.</p>
+
+    @if (_notVerified)
+    {
+        <div class="alert alert-info">Режим тренування доступний після підтвердження електронної пошти.</div>
+    }
+    else if (_page is { Items.Count: 0 })
+    {
+        <div class="alert alert-light border">
+            Тут з'являться пакети, які ви тренуєте. Відкрийте пакет і натисніть «Режим тренування».
+        </div>
+    }
+    else if (_page != null)
+    {
+        <ul class="list-unstyled mb-3">
+            @foreach (var item in _page.Items)
+            {
+                var score = item.Score;
+                <li class="training-item">
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                        <a href="/package/@item.PackageId/training" class="fw-semibold">@item.Title</a>
+                        <PackageTypeBadge Type="item.Type" />
+                        @if (score.Finished)
+                        {
+                            <span class="badge text-bg-success">Завершено</span>
+                        }
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center gap-3 small">
+                        <span>Зіграно @score.Played з @score.Total</span>
+                        @if (item.Type == PackageType.Shvager)
+                        {
+                            <span>
+                                <span class="text-success">+@score.PlusPoints</span>
+                                · <span class="text-danger">−@score.MinusPoints</span>
+                                · разом <strong>@TrainingTimerLabels.Points(score.Points)</strong>
+                            </span>
+                            @if (item.HasResults)
+                            {
+                                <a href="/package/@item.PackageId/results#my-training">порівняти з турніром</a>
+                            }
+                        }
+                        else
+                        {
+                            <span>Взято <strong>@score.Taken</strong></span>
+                            @if (item.Comparison is { } comparison)
+                            {
+                                <a href="/package/@item.PackageId/results#my-training">
+                                    місце <strong>@comparison.Trainee.Place</strong> з @comparison.Rows.Count
+                                </a>
+                                @if (comparison.Partial)
+                                {
+                                    <span class="text-muted">за @comparison.QuestionCount зіграними</span>
+                                }
+                            }
+                        }
+                        <span class="text-muted">
+                            останнє: <span data-utc="@DateTime.SpecifyKind(item.LastPlayedAt, DateTimeKind.Utc).ToString("o")"></span>
+                        </span>
+                    </div>
+                    @if (score.Total > 0)
+                    {
+                        <div class="progress mt-2" role="progressbar" aria-label="Зіграно"
+                             aria-valuenow="@score.Played" aria-valuemin="0" aria-valuemax="@score.Total">
+                            <div class="progress-bar" style="width: @Percent(score)%"></div>
+                        </div>
+                    }
+                </li>
+            }
+        </ul>
+
+        <Pagination CurrentPage="CurrentPage" TotalPages="TotalPages" BaseUrl="/training" />
+    }
+</div>
+
+@code {
+    [Parameter]
+    public int Page { get; set; } = 1;
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = null!;
+
+    private bool _notVerified;
+    private TrainingOverviewPage? _page;
+
+    /// <summary>A hand-typed page past the end shows the last page (the service clamps the same way).</summary>
+    private int CurrentPage => Math.Clamp(Page, 1, TotalPages);
+
+    private int TotalPages => Math.Max(1, (int)Math.Ceiling((double)(_page?.TotalCount ?? 0) / TrainingOverviewService.PageSize));
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Personal: never cached for anyone else
+        HttpContext.Response.Headers.CacheControl = "no-store, private";
+
+        var access = await AccessControl.GetPackageAccessContext();
+        if (!TrainingService.CanTrain(access))
+        {
+            _notVerified = true;
+            return;
+        }
+
+        // The requested page, not CurrentPage: that one is clamped to the page count, known only after this load
+        _page = await Overview.GetPage(access, Math.Max(1, Page));
+    }
+
+    private static string Percent(TrainingScore score) =>
+        (100.0 * score.Played / score.Total).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+}

@@ -33,6 +33,8 @@
 
 @ChildContent
 
+@if (IncludeAnswer)
+{
 <div class="answer-section @(ShowAnswer ? "" : "answer-hidden")">
     <div class="answer-field">
         <span class="answer-label">Відповідь:</span> @Question.Answer
@@ -102,6 +104,7 @@
         </div>
     }
 </div>
+}
 
 @code {
     [Parameter, EditorRequired]
@@ -123,6 +126,13 @@
 
     [Parameter]
     public bool ShowAnswer { get; set; } = true;
+
+    /// <summary>
+    /// False leaves the answer section out of the HTML altogether — not merely hidden, as <see cref="ShowAnswer"/>
+    /// does. Training mode uses it so an unplayed question's answer never reaches the browser.
+    /// </summary>
+    [Parameter]
+    public bool IncludeAnswer { get; set; } = true;
 
     /// <summary>
     /// Optional content to render between question text and answer section (e.g., answer toggle button).

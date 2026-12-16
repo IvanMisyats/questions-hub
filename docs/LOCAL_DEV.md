@@ -74,6 +74,17 @@ ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://127.0.0.1:5019 \
 - Different port = different origin = **separate auth cookie**; log in again on `:5019`.
 - Cleanup: kill only the `:5019` PID (`netstat -ano | grep 127.0.0.1:5019` → `taskkill //PID <pid> //F`;
   never the user's `:5018`), then `git worktree remove /tmp/qh-verify --force`.
+- **Leaving the app up for Ivan to test by hand:** a Bash-tool `run_in_background` server is stopped at the
+  task's timeout (30 min by default), so it is gone by the time he tests. Start it detached instead, from a
+  scratch `start-app.ps1` run with `powershell -NoProfile -ExecutionPolicy Bypass -File start-app.ps1`:
+  ```powershell
+  $env:ASPNETCORE_ENVIRONMENT = 'Development'; $env:ASPNETCORE_URLS = 'http://127.0.0.1:5019'
+  Start-Process -FilePath 'dotnet' -ArgumentList 'run','--no-build','--no-launch-profile' `
+    -WorkingDirectory 'C:\Projects\questions-hub\QuestionsHub.Blazor' -WindowStyle Hidden `
+    -RedirectStandardOutput "$PSScriptRoot\app.log" -RedirectStandardError "$PSScriptRoot\app.err"
+  ```
+  Build first (`--no-build` runs whatever is in `bin/`), curl it once it returns, and tell him the stop command
+  (`taskkill /IM QuestionsHub.Blazor.exe /F`). Rebuilding later needs that process stopped (it locks `bin/`).
 - The interactive admin merge uses a native `confirm()` — browser automation freezes on it. Override
   `window.confirm = () => true` via the JS tool *before* clicking, so the Blazor `JS.InvokeAsync<bool>("confirm", …)` returns true and proceeds.
 
@@ -181,6 +192,21 @@ Captured 2026-11-09 (static public pages for iOS before 16.4).
     banner instead of dead buttons:
     `page.route('**/_framework/blazor.web.js', r => r.fulfill({ contentType: 'text/javascript', body: 'class A { static {' }))`.
   - **After deploy:** check on a real iPhone running iOS 15 or 16.1.
+- **Timers, tabs and the clipboard** (training mode, 2026-12-16; scripts kept no longer than the session):
+  - `await page.clock.install()` before the first `goto`. The fake clock survives reloads and navigations and
+    is shared by every page of the context, so a second tab runs on the same time, and `localStorage`
+    `storage` events reach it as in a real browser.
+  - `clock.fastForward(ms)` moves time **and** fires the due timers (the page's ticks). `clock.setSystemTime(t)`
+    moves `Date.now()` **without** firing them: that is how to hit "the deadline has passed, the next tick hasn't
+    run yet" races. Then `clock.runFor(ms)` lets the ticks run.
+  - A form the page posts by itself: `await Promise.all([page.waitForURL(/#answer$/), page.clock.fastForward(12000)])`.
+  - A page that may reload twice (a `storage`-driven reload): `page.content()` throws "page is navigating", so
+    poll `page.locator('[data-locked-question]').count()` inside a try/catch.
+  - Clipboard: `context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE })`, click, then
+    `page.evaluate(() => navigator.clipboard.readText())`.
+  - Dark theme: `localStorage.setItem('theme', 'dark')` and reload.
+  - A fake clock in headless Chromium **cannot** show real background-tab throttling or iOS's tap-to-unlock audio:
+    leave those to a real device and say so.
 - **Check what JS rebuilds, not only the server HTML.** `home-filters.js` redraws the home pagination
   after a filter change. Its links once pointed to `/2`, which returns 404, while the server-rendered
   links were fine. After clicking a filter, check the links again.
@@ -207,6 +233,14 @@ Captured 2026-11-09 (static public pages for iOS before 16.4).
   client's handler through the same hook:
   `configureServices: s => s.AddHttpClient(PackageResultsServiceExtensions.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => stub)`
   (`ShvagerResultsPostgresTests`; the stub can change its answer between calls to test a reload).
+- **Results without a platform stub:** when the test is about what the site does with loaded results (not about
+  loading them), write the `ResultsSource` (`LoadedAt` set, `TeamsCount > 0`) and its `TeamResults` straight to the
+  DB. Своя гра rows also need `BattleNumber` and a `ResultsByQuestionJson` of `QuestionId → 1 | -1 | 0`
+  (`TrainingResultsTests.SeedShvagerWithResults`).
+- **Assert on a marker only that element has.** `Contain("+20")` passed on a page whose badge was broken, because
+  the score panel also printed «+20»; `Contain("training-dot wrong")` matched another question's dot. Pin the
+  element: its class (`class="training-result taken"`), the exact chip (`board-mine minus">−20<`), a `current`
+  suffix, or a regex anchored on the surrounding label.
 - **`IDbContextFactory<QuestionsHubDbContext>` is scoped** in this app: `factory.Services.GetRequiredService`
   of it throws "Cannot resolve scoped service … from root provider". Use
   `using var scope = factory.Services.CreateScope();` and `scope.ServiceProvider.GetRequiredService<QuestionsHubDbContext>()`.

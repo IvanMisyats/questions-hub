@@ -1052,6 +1052,53 @@ namespace QuestionsHub.Blazor.Data.Migrations
                     b.ToTable("Tours");
                 });
 
+            modelBuilder.Entity("QuestionsHub.Blazor.Domain.TrainingAnswer", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Answer")
+                        .IsRequired()
+                        .HasMaxLength(1502)
+                        .HasColumnType("character varying(1502)");
+
+                    b.Property<DateTime>("AnsweredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Outcome")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("PackageId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("QuestionId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SystemOutcome")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Timer")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex(new[] { "PackageId" }, "IX_TrainingAnswers_PackageId");
+
+                    b.HasIndex(new[] { "QuestionId", "UserId" }, "IX_TrainingAnswers_QuestionId_UserId")
+                        .IsUnique();
+
+                    b.HasIndex(new[] { "UserId", "PackageId" }, "IX_TrainingAnswers_UserId_PackageId");
+
+                    b.ToTable("TrainingAnswers");
+                });
+
             modelBuilder.Entity("TourEditors", b =>
                 {
                     b.Property<int>("EditorsId")
@@ -1363,6 +1410,33 @@ namespace QuestionsHub.Blazor.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Package");
+                });
+
+            modelBuilder.Entity("QuestionsHub.Blazor.Domain.TrainingAnswer", b =>
+                {
+                    b.HasOne("QuestionsHub.Blazor.Domain.Package", "Package")
+                        .WithMany()
+                        .HasForeignKey("PackageId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("QuestionsHub.Blazor.Domain.Question", "Question")
+                        .WithMany()
+                        .HasForeignKey("QuestionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("QuestionsHub.Blazor.Domain.ApplicationUser", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Package");
+
+                    b.Navigation("Question");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("TourEditors", b =>
