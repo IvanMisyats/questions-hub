@@ -125,8 +125,8 @@ _This file contains critical rules and patterns that AI agents must follow when 
 **Git**
 - **Always squash-merge.** No merge commits in `main`.
 - **Never amend a commit that has been pushed to origin.** Add a new commit instead.
-- **Do not push branches to remote** unless the user explicitly asks.
-- **Commit only on explicit command.** Do not auto-commit after each successful task.
+- **Never push** (no `git push`, no remote branches): Ivan pushes from his own terminal.
+- **Commit without asking**, on a feature branch or directly on `main` (Ivan, 2026-12-16).
 - Stage files by name (`git add path/to/file`) — avoid `git add -A` / `git add .` (uploads/ and notes/ folders are full of generated artifacts).
 - Branch naming is informal; no enforced prefix. PRs go against `main`.
 

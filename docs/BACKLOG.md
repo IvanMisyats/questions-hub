@@ -24,7 +24,6 @@ Security findings are **not** listed here: this repository is public, so open vu
    - Auto-polling of embargoed tournaments.
 4. **Своя гра** (`SHVAGER_PLAN.md`)
    - Full-text search over theme titles and Форма (needs a denormalized column).
-   - Play mode.
    - Remember the home-tab choice on the client.
    - One representation of the game type in the public API: the list returns a numeric `type`, the detail a string `gameType`.
 5. **Import pipeline** (`PACKAGE_IMPORT.md` → "Future Improvements")

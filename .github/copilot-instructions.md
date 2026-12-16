@@ -127,8 +127,8 @@ A question contains:
 ### Git Workflow
 
 - **Always merge using `--squash` option**
-- Do not push branches to remote
-- Commit changes only on explicit command
+- Commit without asking, on a feature branch or directly on `main`
+- Never push (no `git push`, no remote branches): Ivan pushes himself
 
 ### Code Style
 

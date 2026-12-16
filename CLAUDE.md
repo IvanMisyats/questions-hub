@@ -46,8 +46,8 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 ## Git Workflow
 
 - **Always squash-merge**
-- Do not push branches to remote
-- Commit only on explicit command
+- **Commit without asking**, on a feature branch or directly on `main`
+- **Never push** (no `git push`, no remote branches): Ivan pushes himself
 - **Never amend commits that have been pushed to origin** — create a new commit instead
 
 ## Key Docs (read when needed)
