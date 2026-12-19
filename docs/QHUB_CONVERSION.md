@@ -1,6 +1,6 @@
 # Converting external packages to `.qhub` offline
 
-Use this when you get a batch of third-party packages (DOCX, TXT, SIGame-style JSON) and need
+Use this when you get a batch of third-party packages (DOCX, TXT, SIGame-style JSON, old DOC or PDF) and need
 ready-to-upload `.qhub` files instead of uploading each DOCX through the site. Reasons to go
 offline: merging several files into one package, fixing a layout the parser can't read, or
 adding metadata the source lacks (author, round structure).
@@ -24,8 +24,7 @@ Use a small console app that references the Blazor project, so the conversion ru
 </Project>
 ```
 
-The working copy (not in the repo) is in Ivan's OneDrive at `www/_toImport_si/qhub/_converter/harness`,
-next to the converted files and their `README.md`. Its modes:
+Keep the working copy outside the repo, next to the converted files and their `README.md`. Its modes:
 
 | Mode | Does |
 |---|---|
@@ -103,7 +102,8 @@ indexes stay stable.
   the source doesn't name.** Ask, even when earlier years of the same tournament had one.
 - **File names**: full name + year with no spaces, e.g. `БорисфенЛайт2026.qhub` or
   `ШвагерЛігаВесна2026.qhub`, not abbreviations like `БорЛайт2026`.
-- **Where outputs go**: the OneDrive `www/_toImport_si/qhub/` folder, with a section in its `README.md` per batch.
+- **Where outputs go**: a folder outside the repo, next to the sources, with a `README.md` per batch (what was
+  changed in the sources and why).
 
 ## Source-specific notes
 
@@ -120,3 +120,25 @@ indexes stay stable.
   - **ibb.co** returns 503 under parallel fetches, so use about 2 workers and retry with backoff.
   - **Private Google Drive files** return a sign-in page. Keep any unrecoverable handout visible
     as `[Роздатковий матеріал: URL]`.
+
+### Old ЩДК packages (DOC, PDF, unusual numbering)
+
+For ЩДК the harness calls `PackageParser.Parse(blocks, assets)` instead of `ShvagerParser`; the rest is the same.
+
+- **Legacy `.doc`**: convert in Word through COM: `Documents.Open`, then `doc.Convert()`, then `SaveAs2(path, 16)`.
+  Without `Convert()` the pictures stay VML (`v:imagedata`), and `DocxExtractor` skips them **without a warning**.
+  Never open a PDF through Word COM: a headless Word waits forever on its "convert PDF" dialog.
+- **PDF-only packages**: PyMuPDF, with paragraphs rebuilt from the text lines. For pictures, **render the
+  image's box on the page** at the image's native dpi. Don't save the raw embedded bitmap: shapes drawn over a
+  picture (a cover hiding letters of the answer) are not part of it, so the raw image can give the answer away.
+- **Picture formats**: `QhubExtractor` accepts only `MediaSecurityOptions.AllowedMediaExtensions` (JPG, PNG, GIF,
+  WebP), so convert TIFF, BMP and the like to PNG.
+- **Several handout images in one question**: the parser keeps one («extra handout asset ignored»), so composite
+  them into one PNG.
+- **Non-decimal numbers** (hex `0x1F`, a bonus question «++»): the parser starts questions only on decimal numbers,
+  and a missed start silently absorbs the following questions (numbering cascade,
+  [IMPORT_DEBUGGING.md](IMPORT_DEBUGGING.md)). Rewrite the labels to positional decimals before parsing, put the
+  original labels back afterwards, and write `numberingMode: "Manual"`: it keeps `number` verbatim (≤ 20 chars).
+- **Team authors** («Автор: команда «…»») are dropped by the importer without a warning. Ask Ivan what to do.
+- **Count check**: compare the per-tour question counts and the number of «Відповідь:» lines between the source
+  and the result. It catches the silent losses above that the parser doesn't report.

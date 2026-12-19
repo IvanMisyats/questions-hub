@@ -9,7 +9,7 @@ Write-Host ""
 # Check if we're in the right directory
 if (-not (Test-Path "docker-compose.yml")) {
     Write-Host "❌ Error: docker-compose.yml not found!" -ForegroundColor Red
-    Write-Host "Please run this script from C:\Projects\questions-hub\" -ForegroundColor Yellow
+    Write-Host "Please run this script from the repository root (the folder with docker-compose.yml)" -ForegroundColor Yellow
     exit 1
 }
 

@@ -40,7 +40,7 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 - **Public pages are static SSR without `blazor.web.js`** (it needs Safari 16.4+): links/query strings, GET/POST forms, `wwwroot/*.js`; no `[StreamRendering]`. `@rendermode InteractiveServer` only for editor/admin tools — `App.razor` loads the script only on `@rendermode` pages (a static page with an interactive island renders `<BlazorScript />` next to it), with enhanced navigation off, so **`NavigateTo` always needs `forceLoad: true`** and state that must survive a navigation (filters, page) lives in the URL (details: `docs/PROJECT_CONTEXT.md`)
 - Icons: `<Icon Name="check" Class="text-success" />` (SVG sprite in `wwwroot/icons.svg`)
 - **Browser JS calling a cookie-auth JSON endpoint:** follow the favorites pattern (`docs/FAVORITES_PLAN.md` → "Authentication & CSRF": cookie-only policy, `[ValidateAntiForgeryToken]`, token from the layout's logout form sent as the `RequestVerificationToken` header)
-- **Never hard-code the developer's real OS username in files** (paths, examples, comments) — use `/tmp`, an env var, or a placeholder like `<user>`
+- **No local paths in tracked files** (code, docs, comments): no OS username, no local folder (`C:\…`, OneDrive, the checkout path) — use `<repo>`, `/tmp`, an env var or a placeholder like `<user>`, or just say "kept outside the repo"
 - **No realistic-looking secrets in docs examples** — write `qh_pat_…` / `<token>`. A random 32-hex example token in `docs/API.md` was reported by a secret scanner as a leaked bearer token (2026-10). Test fixtures use obvious patterns (`qh_pat_000…`, `0123…`)
 
 ## Git Workflow
@@ -49,6 +49,7 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 - **Commit without asking**, on a feature branch or directly on `main`
 - **Never push** (no `git push`, no remote branches): Ivan pushes himself
 - **Never amend commits that have been pushed to origin** — create a new commit instead
+- **One-off jobs leave nothing in git** (a batch import, a backfill, a data fix): their plans and notes stay next to the job's files outside the repo. Commit only generic, reusable knowledge (how to search a site, a converter pitfall)
 
 ## Key Docs (read when needed)
 
@@ -62,7 +63,7 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 | `docs/PACKAGE_FORMAT.md` | `.qhub` interchange format schema |
 | `docs/PACKAGE_IMPORT.md` | DOCX import pipeline |
 | `docs/IMPORT_DEBUGGING.md` | Debugging imports: job artifacts, replaying the parser offline, numbering-cascade failure mode |
-| `docs/QHUB_CONVERSION.md` | Converting external packages (DOCX/TXT/SIGame JSON) to `.qhub` offline: harness, "bot" layout normalization, 3-way verification, Ivan's conventions (merging rounds, authors, file names) |
+| `docs/QHUB_CONVERSION.md` | Converting external packages (DOCX/TXT/SIGame JSON, old DOC/PDF ЩДК packages) to `.qhub` offline: harness, "bot" layout normalization, 3-way verification, Ivan's conventions (merging rounds, authors, file names) |
 | `docs/LOCAL_DEV.md` | Headless run/verification: ports, dev DB via bash, curl smoke-testing (Cyrillic URLs, SSR encoding), bin locks, Playwright + old-iOS checks, faking external platforms in integration tests, CI's floating .NET patch, end-to-end with real production packages (`.qhub` export + temporary dev token), running app code over real data offline |
 | `docs/RESULTS.md` | Tournament results & question statistics: platform loaders (Rating/OpenQuiz; Своя гра: «Швагер-ліга» Google Sheets tabs), mapping rules, debugging |
 | `docs/SHVAGER_RESULTS_PLAN.md` | Своя гра results (design record): «Швагер-ліга» sheet template research, calibration on all 70 tabs, decisions, phased plan, backfill (`tools/shvager/`) |

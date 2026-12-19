@@ -80,7 +80,7 @@ ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://127.0.0.1:5019 \
   ```powershell
   $env:ASPNETCORE_ENVIRONMENT = 'Development'; $env:ASPNETCORE_URLS = 'http://127.0.0.1:5019'
   Start-Process -FilePath 'dotnet' -ArgumentList 'run','--no-build','--no-launch-profile' `
-    -WorkingDirectory 'C:\Projects\questions-hub\QuestionsHub.Blazor' -WindowStyle Hidden `
+    -WorkingDirectory '<repo>\QuestionsHub.Blazor' -WindowStyle Hidden `
     -RedirectStandardOutput "$PSScriptRoot\app.log" -RedirectStandardError "$PSScriptRoot\app.err"
   ```
   Build first (`--no-build` runs whatever is in `bin/`), curl it once it returns, and tell him the stop command

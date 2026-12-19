@@ -150,7 +150,7 @@ Things that cost time when doing this:
 
 The corpus replay above starts from `extracted.json`, so it never exercises `DocxExtractor`. For a
 change to extraction (archive limits, image handling, numbering), compare the whole DOCX → parse path
-of two builds over a folder of real packages (Ivan's OneDrive `www` folder holds ~280 DOCX). Used in
+of two builds over a folder of real packages (~280 DOCX, kept outside the repo). Used in
 2026-10 for the import hardening: 0 differences confirmed the limits reject no real package, and a later
 run caught warnings whose asset names a new label cap had cut.
 
