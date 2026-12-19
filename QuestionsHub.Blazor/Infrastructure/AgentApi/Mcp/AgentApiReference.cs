@@ -23,7 +23,7 @@ public static class AgentApiReference
         questions-hub edits packages of Ukrainian quiz questions on questions.com.ua on behalf of the token's user.
         Game types: «Що? Де? Коли?» (ЩДК, gameType "www") — tours of numbered questions; «Своя гра» (gameType "shvager") — every tour is a theme (title = theme name) and a question's number is its value by position (normally 10, 20, 30, 40, 50).
         Structure: package → tours → optional blocks → questions. People name questions by tour and displayed number ("тур 2, питання 17"); look the ids up with get_package, never guess them.
-        Question fields (editor label → field): Текст text, Відповідь answer, Залік acceptedAnswers, Незалік rejectedAnswers, Коментар comment, Джерело source, Автори authors, Роздатка handoutText, Вказівка ведучому hostInstructions, Форма answerForm. Media cannot be changed here. Keep the Ukrainian wording exactly as given.
+        Question fields (editor label → field): Текст text, Відповідь answer, Залік acceptedAnswers, Незалік rejectedAnswers, Коментар comment, Джерело source, Автори authors, Роздатка handoutText (its file: handoutUrl), Вказівка ведучому hostInstructions, Форма answerForm, Ілюстрація до коментаря commentAttachmentUrl. Media: set handoutUrl / commentAttachmentUrl to null to remove a file, or to a media URL already used in this package to move or copy it; upload a new file (multipart 'file', optional expectedVersion) over REST with the same token: PUT /api/v1/manage/packages/{id}/questions/{questionId}/media/handout (or …/media/comment) — see get_api_reference. Keep the Ukrainian wording exactly as given.
 
         Workflow:
         1. whoami — the token's scope (read / readWrite) and the packages it may touch.
@@ -37,10 +37,10 @@ public static class AgentApiReference
         A preview warns when an author or tag will be created (no exact name match) — check the spelling, or use search_authors (a full name works) to reference an existing person by id.
         'set' replaces a field's whole value: to add to Залік or a comment, send the current text plus the addition. Stress marks (о́) are kept exactly as sent.
         In ЩДК the warmup restarts its numbering at 1, so identify a question by its tour and number together.
-        Adding, deleting or moving questions and tours is refused when the package has tournament results (hasResults). Ask the user to close the package's editor tab while you work.
+        Adding, deleting or moving questions, tours and blocks is refused when the package has tournament results (hasResults). Ask the user to close the package's editor tab while you work.
 
-        Files (a DOCX or .qhub to import, a .qhub to download) cannot go through these tools: use the REST API with the same token (curl), as get_api_reference shows.
-        Importing: list_packages with 'search' first (is it already on the site?); upload with POST /api/v1/manage/imports (file + gameType www/shvager; not idempotent — after a lost response check list_imports before uploading again); poll get_import until succeeded or failed. The result is a Draft owned by the user: compare get_package with the source, report the job's warnings, fix with changesets. Changesets cannot add images or blocks — for those, convert to .qhub (get_qhub_format), upload that, and ask the user to delete the broken draft. Fix the structure before attaching results.
+        Files (a DOCX or .qhub to import, a question's image, audio or video to upload, a .qhub to download) cannot go through these tools: use the REST API with the same token (curl), as get_api_reference shows.
+        Importing: list_packages with 'search' first (is it already on the site?); upload with POST /api/v1/manage/imports (file + gameType www/shvager; not idempotent — after a lost response check list_imports before uploading again); poll get_import until succeeded or failed. The result is a Draft owned by the user: compare get_package with the source, report the job's warnings, fix with changesets. A missing image is added with the media upload above, and missing blocks with addBlock — not by re-importing. If an import is too broken to fix and a corrected file was imported again, delete the broken draft with delete_package (drafts only, permanent; only a draft you are sure is the broken one). Fix the structure before attaching results.
         Every operation, field, rule, limit, the response and the errors: call get_api_reference (also the resource questions-hub://docs/agent-api).
         """;
 

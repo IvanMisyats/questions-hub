@@ -116,6 +116,33 @@ public static class PackageGraph
         });
     }
 
+    /// <summary>
+    /// Saves an edited graph. Blocks are unique by (tour, position) and PostgreSQL checks that index row by row,
+    /// so EF cannot order a reordering of blocks (any permutation is a cycle: it throws). Blocks that are new or
+    /// changed position are therefore first saved at distinct negative positions, then at their final ones —
+    /// two saves, inside the caller's transaction when it has one.
+    /// </summary>
+    public static async Task Save(QuestionsHubDbContext context, CancellationToken ct)
+    {
+        var moved = context.ChangeTracker.Entries<Block>()
+            .Where(e => e.State == EntityState.Added
+                || (e.State == EntityState.Modified && e.Property(b => b.OrderIndex).IsModified))
+            .Select(e => (Block: e.Entity, e.Entity.OrderIndex))
+            .ToList();
+
+        if (moved.Count > 0)
+        {
+            for (var i = 0; i < moved.Count; i++)
+                moved[i].Block.OrderIndex = -1 - i;
+            await context.SaveChangesAsync(ct);
+
+            foreach (var (block, orderIndex) in moved)
+                block.OrderIndex = orderIndex;
+        }
+
+        await context.SaveChangesAsync(ct);
+    }
+
     /// <summary>Questions of <paramref name="tour"/> that are not in a block, in order.</summary>
     public static IEnumerable<Question> RootQuestions(Tour tour) =>
         tour.Questions.Where(q => q.BlockId == null).OrderBy(q => q.OrderIndex);

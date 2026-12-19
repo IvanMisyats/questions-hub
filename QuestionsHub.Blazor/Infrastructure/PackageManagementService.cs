@@ -2,6 +2,7 @@
 using Microsoft.EntityFrameworkCore;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
+using QuestionsHub.Blazor.Infrastructure.AgentApi;
 
 namespace QuestionsHub.Blazor.Infrastructure;
 
@@ -531,7 +532,10 @@ public class PackageManagementService(
     }
 
     /// <summary>
-    /// Reorders blocks within a tour.
+    /// Reorders blocks within a tour: the listed blocks first, in the given order, then any the list leaves
+    /// out, in their current order (unknown ids are ignored). Blocks are unique by (tour, position), so a
+    /// reorder saved in one step is a cycle EF refuses; <see cref="PackageGraph.Save"/> saves it in two steps,
+    /// inside one transaction here.
     /// </summary>
     public async Task<OperationResult> ReorderBlocks(int tourId, int[] blockIds)
     {
@@ -539,20 +543,32 @@ public class PackageManagementService(
         {
             await using var context = await dbContextFactory.CreateDbContextAsync();
 
-            var blocks = await context.Blocks
-                .Where(b => b.TourId == tourId)
-                .ToListAsync();
-
-            for (int i = 0; i < blockIds.Length; i++)
+            // EnableRetryOnFailure forbids a bare user-initiated transaction; Clear() keeps a retry clean.
+            var strategy = context.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
             {
-                var block = blocks.FirstOrDefault(b => b.Id == blockIds[i]);
-                if (block != null)
-                {
-                    block.OrderIndex = i;
-                }
-            }
+                context.ChangeTracker.Clear();
+                await using var transaction = await context.Database.BeginTransactionAsync();
 
-            await context.SaveChangesAsync();
+                var blocks = await context.Blocks
+                    .Where(b => b.TourId == tourId)
+                    .ToListAsync();
+
+                int Rank(Block block)
+                {
+                    var index = Array.IndexOf(blockIds, block.Id);
+                    return index >= 0 ? index : int.MaxValue;
+                }
+
+                var ordered = blocks.OrderBy(Rank).ThenBy(b => b.OrderIndex).ToList();
+                for (var i = 0; i < ordered.Count; i++)
+                {
+                    ordered[i].OrderIndex = i;
+                }
+
+                await PackageGraph.Save(context, CancellationToken.None);
+                await transaction.CommitAsync();
+            });
 
             return OperationResult.Ok();
         }

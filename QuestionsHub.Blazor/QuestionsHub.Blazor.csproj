@@ -10,6 +10,7 @@
 
     <ItemGroup>
       <InternalsVisibleTo Include="QuestionsHub.UnitTests" />
+      <InternalsVisibleTo Include="QuestionsHub.IntegrationTests" />
     </ItemGroup>
 
     <ItemGroup>

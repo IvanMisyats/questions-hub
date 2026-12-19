@@ -242,7 +242,7 @@ API-key authenticated, CORS-restricted, rate-limited. See [API.md](API.md).
 | GET | `/api/v1/editors` | Authors list |
 | GET | `/api/v1/tags/popular` | Popular tags |
 
-Internal (cookie-auth) endpoints: `/api/packages/search` (home filters, incl. `type`), `/api/packages/{id}/export`, `/api/media/*`, `/api/Auth/*`, `/api/favorites/*` (heart buttons).
+Internal (cookie-auth) endpoints: `/api/packages/search` (home filters, incl. `type`), `/api/packages/{id}/export`, `/api/Auth/*`, `/api/favorites/*` (heart buttons).
 
 ### 16. Notifications
 
@@ -354,7 +354,7 @@ See [TRAINING_PLAN.md](TRAINING_PLAN.md) for the rules, design and decisions.
 │   ├── TourNavigation.razor    # Sidebar navigation (tours or themes)
 │   ├── PackageImportSection.razor / ImportWarnings.razor
 │   └── AuthorSelector.razor, TagSelector.razor, Icon.razor, MediaDisplay.razor
-├── Controllers/           # AuthController, MediaController, PackageListController,
+├── Controllers/           # AuthController, PackageListController,
 │   │                      # PackageExportController, TrainingController
 │   └── Api/V1/            # PackagesController, SearchController, MetadataController
 ├── Data/                  # DbContext, seeding, migrations

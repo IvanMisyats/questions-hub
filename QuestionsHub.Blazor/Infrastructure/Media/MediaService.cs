@@ -68,8 +68,13 @@ public class MediaService
         return (true, null);
     }
 
+    /// <summary>
+    /// Saves the content under a new random name in the handouts folder. Never throws: a failure is logged and
+    /// returned, and a partly written file is removed.
+    /// </summary>
     public async Task<MediaUploadResult> UploadAsync(Stream fileStream, string originalFileName)
     {
+        string? createdPath = null;
         try
         {
             var extension = Path.GetExtension(originalFileName).ToLowerInvariant();
@@ -78,8 +83,11 @@ public class MediaService
             var filePath = Path.Combine(_handoutsPath, newFileName);
 
             // Write file to disk
-            await using var outputStream = new FileStream(filePath, FileMode.Create, FileAccess.Write);
-            await fileStream.CopyToAsync(outputStream);
+            await using (var outputStream = new FileStream(filePath, FileMode.CreateNew, FileAccess.Write))
+            {
+                createdPath = filePath;
+                await fileStream.CopyToAsync(outputStream);
+            }
 
             var relativeUrl = $"/media/{newFileName}";
 
@@ -90,6 +98,18 @@ public class MediaService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to upload file: {FileName}", originalFileName);
+            if (createdPath != null)
+            {
+                try
+                {
+                    File.Delete(createdPath);
+                }
+                catch (Exception deleteEx)
+                {
+                    _logger.LogWarning(deleteEx, "Could not remove the partly written file {Path}", createdPath);
+                }
+            }
+
             return new MediaUploadResult(false, null, null, "Помилка завантаження файлу");
         }
     }

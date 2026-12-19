@@ -8,6 +8,7 @@ using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure.AgentApi;
 using QuestionsHub.Blazor.Infrastructure.AgentApi.Changesets;
+using QuestionsHub.Blazor.Infrastructure.Media;
 using QuestionsHub.IntegrationTests.Infrastructure;
 using Xunit;
 
@@ -20,13 +21,18 @@ namespace QuestionsHub.IntegrationTests;
 [Collection(IntegrationCollection.Name)]
 public sealed class ChangesetServiceTests(PostgresFixture database)
 {
-    private QuestionsHubAppFactory CreateFactory(params (string Key, int Value)[] limits)
+    private QuestionsHubAppFactory CreateFactory(params (string Key, int Value)[] limits) => CreateFactory(null, limits);
+
+    /// <param name="uploads">Media folder for this host (null: the shared Development folder).</param>
+    private QuestionsHubAppFactory CreateFactory(TempUploads? uploads, params (string Key, int Value)[] limits)
     {
         database.SkipIfUnavailable();
         var settings = limits.ToDictionary(
             l => $"RateLimits:{l.Key}",
             l => (string?)l.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        return new QuestionsHubAppFactory(database, settings);
+        return new QuestionsHubAppFactory(database, settings, uploads == null
+            ? null
+            : services => services.PostConfigure<MediaUploadOptions>(o => o.UploadsPath = uploads.Root));
     }
 
     /// <summary>A principal exactly as the token authentication handler builds it.</summary>
@@ -623,4 +629,549 @@ public sealed class ChangesetServiceTests(PostgresFixture database)
             return base.SavingChangesAsync(eventData, result, cancellationToken);
         }
     }
+
+    #region Media fields
+
+    /// <summary>A temporary uploads folder for one host, with real media files in its handouts folder.</summary>
+    private sealed class TempUploads : IDisposable
+    {
+        public string Root { get; } = Path.Combine(Path.GetTempPath(), "qh-changeset-media-" + Guid.NewGuid().ToString("N"));
+
+        private string Handouts => Path.Combine(Root, "handouts");
+
+        public TempUploads() => Directory.CreateDirectory(Handouts);
+
+        /// <summary>Writes a file under a fresh name and returns its stored URL (<c>/media/&lt;name&gt;</c>).</summary>
+        public async Task<string> NewFile()
+        {
+            var name = $"{Guid.NewGuid():N}.png";
+            await File.WriteAllBytesAsync(Path.Combine(Handouts, name), [0x89, 0x50, 0x4E, 0x47]);
+            return "/media/" + name;
+        }
+
+        public Task Recreate(string url) => File.WriteAllBytesAsync(PathOf(url), [0x89, 0x50, 0x4E, 0x47]);
+
+        public bool Exists(string url) => File.Exists(PathOf(url));
+
+        private string PathOf(string url) => Path.Combine(Handouts, url["/media/".Length..]);
+
+        public void Dispose()
+        {
+            if (Directory.Exists(Root))
+                Directory.Delete(Root, true);
+        }
+    }
+
+    /// <summary>Question ids of a <see cref="TestData.CreatePackage"/> package: tour 1's two, then the block question.</summary>
+    private static async Task<List<int>> QuestionIds(QuestionsHubAppFactory factory, int packageId) =>
+        await Query(factory, db => db.Questions.AsNoTracking().Where(q => q.Tour.PackageId == packageId)
+            .OrderBy(q => q.Tour.OrderIndex).ThenBy(q => q.OrderIndex).Select(q => q.Id).ToListAsync());
+
+    private static async Task SetMedia(QuestionsHubAppFactory factory, int questionId, string? handout, string? comment = null) =>
+        await Query(factory, async db =>
+        {
+            var question = await db.Questions.FirstAsync(q => q.Id == questionId);
+            question.HandoutUrl = handout;
+            question.CommentAttachmentUrl = comment;
+            return await db.SaveChangesAsync();
+        });
+
+    private static async Task<Question> LoadQuestion(QuestionsHubAppFactory factory, int questionId) =>
+        await Query(factory, db => db.Questions.AsNoTracking().FirstAsync(q => q.Id == questionId));
+
+    private static async Task<ChangesetResult> ExecutePrecharged(QuestionsHubAppFactory factory, ClaimsPrincipal agent, int packageId,
+        ChangesetRequest request, params string[] allowedNewMedia)
+    {
+        using var scope = factory.Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<PackageChangesetService>()
+            .ExecutePrecharged(agent, packageId, request, allowedNewMedia);
+    }
+
+    [SkippableFact]
+    public async Task AppliedChangeset_DeletesReleasedMedia_UnlessAQuestionStillUsesIt()
+    {
+        using var uploads = new TempUploads();
+        await using var factory = CreateFactory(uploads);
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var package = await TestData.CreatePackage(factory, editor.Id);
+        var otherPackage = await TestData.CreatePackage(factory, editor.Id);
+        var agent = await Agent(factory, editor.Id);
+        var ids = await QuestionIds(factory, package.Id);
+        var (q1, q2, q3) = (ids[0], ids[1], ids[2]);
+        var (cleared, replaced, moved, shared) = (await uploads.NewFile(), await uploads.NewFile(), await uploads.NewFile(), await uploads.NewFile());
+        await SetMedia(factory, q1, handout: cleared, comment: replaced);
+        await SetMedia(factory, q2, handout: moved, comment: shared);
+        await SetMedia(factory, q3, handout: moved);
+        await SetMedia(factory, (await QuestionIds(factory, otherPackage.Id))[0], handout: shared);
+
+        var result = await Execute(factory, agent, package.Id, Request($$"""
+            [ { "op": "updateQuestion", "questionId": {{q1}}, "set": { "handoutUrl": null, "commentAttachmentUrl": "https://questions.com.ua{{moved}}" } },
+              { "op": "updateQuestion", "questionId": {{q2}}, "set": { "handoutUrl": null, "commentAttachmentUrl": null } } ]
+            """));
+
+        result.Status.Should().Be(ChangesetStatus.Ok, result.Error);
+        uploads.Exists(cleared).Should().BeFalse("a cleared file that nothing uses is deleted after the commit");
+        uploads.Exists(replaced).Should().BeFalse("a replaced file that nothing uses is deleted after the commit");
+        uploads.Exists(moved).Should().BeTrue("questions 1 and 3 still use it");
+        uploads.Exists(shared).Should().BeTrue("a question of another package still uses it");
+
+        var first = await LoadQuestion(factory, q1);
+        first.HandoutUrl.Should().BeNull();
+        first.CommentAttachmentUrl.Should().Be(moved, "stored as the relative path");
+        var second = await LoadQuestion(factory, q2);
+        second.HandoutUrl.Should().BeNull();
+        second.CommentAttachmentUrl.Should().BeNull();
+        result.Response!.Changes.Single(c => c.Id == q1 && c.Field == "commentAttachmentUrl").After!.GetValue<string>().Should().Be(moved);
+    }
+
+    [SkippableFact]
+    public async Task ReleasedMedia_IsKept_OnDryRun_Failure_Conflict_AndReplay()
+    {
+        using var uploads = new TempUploads();
+        await using var factory = CreateFactory(uploads);
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var package = await TestData.CreatePackage(factory, editor.Id);
+        var agent = await Agent(factory, editor.Id);
+        var q1 = (await QuestionIds(factory, package.Id))[0];
+        var file = await uploads.NewFile();
+        await SetMedia(factory, q1, handout: file);
+        var clear = $$"""[ { "op": "updateQuestion", "questionId": {{q1}}, "set": { "handoutUrl": null } } ]""";
+
+        var dryRun = await Execute(factory, agent, package.Id, Request(clear, dryRun: true));
+        dryRun.Status.Should().Be(ChangesetStatus.Ok, dryRun.Error);
+        dryRun.Response!.Changes.Should().ContainSingle(c => c.Field == "handoutUrl");
+        uploads.Exists(file).Should().BeTrue("a dry run deletes nothing");
+
+        var invalid = await Execute(factory, agent, package.Id, Request($$"""
+            [ { "op": "updateQuestion", "questionId": {{q1}}, "set": { "handoutUrl": null } },
+              { "op": "updateQuestion", "questionId": {{q1}}, "set": { "answer": null } } ]
+            """));
+        invalid.Status.Should().Be(ChangesetStatus.Invalid);
+        uploads.Exists(file).Should().BeTrue("a failed changeset deletes nothing");
+
+        var staleVersion = await CurrentVersion(factory, package.Id);
+        await Query(factory, async db =>
+        {
+            (await db.Questions.FirstAsync(q => q.Id == q1)).Comment = "Зміна з редактора";
+            return await db.SaveChangesAsync();
+        });
+        var conflict = await Execute(factory, agent, package.Id, Request(clear, expectedVersion: staleVersion));
+        conflict.Status.Should().Be(ChangesetStatus.Conflict);
+        uploads.Exists(file).Should().BeTrue("a conflicting changeset deletes nothing");
+        (await LoadQuestion(factory, q1)).HandoutUrl.Should().Be(file);
+
+        var requestId = Guid.NewGuid();
+        var applied = await Execute(factory, agent, package.Id, Request(clear, requestId));
+        applied.Status.Should().Be(ChangesetStatus.Ok, applied.Error);
+        uploads.Exists(file).Should().BeFalse();
+
+        await uploads.Recreate(file);
+        var replay = await Execute(factory, agent, package.Id, Request(clear, requestId));
+        replay.Response!.Replayed.Should().BeTrue();
+        uploads.Exists(file).Should().BeTrue("a replay applies nothing, so it deletes nothing");
+    }
+
+    [SkippableFact]
+    public async Task ExecutePrecharged_AcceptsTheAllowedNewUrl_WithoutChargingTheWriteBudget()
+    {
+        using var uploads = new TempUploads();
+        await using var factory = CreateFactory(uploads, ("AgentWritePerMinute", 1));
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var package = await TestData.CreatePackage(factory, editor.Id);
+        var agent = await Agent(factory, editor.Id);
+        var questions = await QuestionIds(factory, package.Id);
+        var old = await uploads.NewFile();
+        await SetMedia(factory, questions[0], handout: old);
+        var (upload, secondUpload) = (await uploads.NewFile(), await uploads.NewFile());
+
+        var first = await ExecutePrecharged(factory, agent, package.Id, Request(
+            $$"""[ { "op": "updateQuestion", "questionId": {{questions[0]}}, "set": { "handoutUrl": "{{upload}}" } } ]"""), upload);
+        var second = await ExecutePrecharged(factory, agent, package.Id, Request(
+            $$"""[ { "op": "updateQuestion", "questionId": {{questions[1]}}, "set": { "commentAttachmentUrl": "{{secondUpload}}" } } ]"""), secondUpload);
+
+        first.Status.Should().Be(ChangesetStatus.Ok, first.Error);
+        second.Status.Should().Be(ChangesetStatus.Ok, second.Error);
+        (await LoadQuestion(factory, questions[0])).HandoutUrl.Should().Be(upload);
+        (await LoadQuestion(factory, questions[1])).CommentAttachmentUrl.Should().Be(secondUpload);
+        uploads.Exists(upload).Should().BeTrue();
+        uploads.Exists(old).Should().BeFalse("the replaced file is released and deleted");
+        (await Query(factory, db => db.PackageChangesets.CountAsync(c => c.PackageId == package.Id))).Should().Be(2);
+
+        // The budget of one call per minute is still unused: the public path is charged (and rejects a URL it was not given).
+        var notAllowed = await Execute(factory, agent, package.Id, Request(
+            $$"""[ { "op": "updateQuestion", "questionId": {{questions[2]}}, "set": { "handoutUrl": "/media/{{Guid.NewGuid():N}}.png" } } ]"""));
+        notAllowed.Status.Should().Be(ChangesetStatus.Invalid);
+        notAllowed.Error.Should().Contain($"PUT /api/v1/manage/packages/{package.Id}/questions/{questions[2]}/media/handout");
+
+        var limited = await Execute(factory, agent, package.Id, Request("""[ { "op": "updatePackage", "set": { "description": "Опис" } } ]"""));
+        limited.Status.Should().Be(ChangesetStatus.RateLimited);
+    }
+
+    #endregion
+
+    #region Blocks
+
+    /// <summary>The seeded package's ids: tours in order, tour 1's two questions, tour 2's block and its question.</summary>
+    private sealed record SeededIds(int Tour1, int Tour2, int Q1, int Q2, int Q3, int BlockA);
+
+    private static async Task<SeededIds> Ids(QuestionsHubAppFactory factory, int packageId) =>
+        await Query(factory, async db =>
+        {
+            var tours = await db.Tours.AsNoTracking().Where(t => t.PackageId == packageId)
+                .Include(t => t.Questions).Include(t => t.Blocks).OrderBy(t => t.OrderIndex).ToListAsync();
+            var tour1 = tours[0].Questions.OrderBy(q => q.OrderIndex).ToList();
+            return new SeededIds(tours[0].Id, tours[1].Id, tour1[0].Id, tour1[1].Id, tours[1].Questions.Single().Id, tours[1].Blocks.Single().Id);
+        });
+
+    /// <summary>A tour's blocks in order with their questions' ids (by <c>BlockId</c> in the database) in order.</summary>
+    private static async Task<List<(int Id, string? Name, int OrderIndex, List<int> Questions)>> SavedBlocks(
+        QuestionsHubAppFactory factory, int tourId) =>
+        await Query(factory, async db =>
+        {
+            var blocks = await db.Blocks.AsNoTracking().Where(b => b.TourId == tourId).OrderBy(b => b.OrderIndex).ToListAsync();
+            var questions = await db.Questions.AsNoTracking().Where(q => q.TourId == tourId).OrderBy(q => q.OrderIndex).ToListAsync();
+            return blocks.Select(b => (b.Id, b.Name, b.OrderIndex, questions.Where(q => q.BlockId == b.Id).Select(q => q.Id).ToList())).ToList();
+        });
+
+    private static async Task<Dictionary<int, (int? BlockId, string Number)>> SavedQuestions(QuestionsHubAppFactory factory, int packageId) =>
+        await Query(factory, db => db.Questions.AsNoTracking().Where(q => q.Tour.PackageId == packageId)
+            .ToDictionaryAsync(q => q.Id, q => (q.BlockId, q.Number)));
+
+    /// <summary>Saves a block in a tour, with one question (numbered <paramref name="number"/>) when given.</summary>
+    private static async Task<(int Block, int? Question)> AddSavedBlock(
+        QuestionsHubAppFactory factory, int tourId, int orderIndex, string name, string? number = null) =>
+        await Query(factory, async db =>
+        {
+            var block = new Block { TourId = tourId, OrderIndex = orderIndex, Name = name };
+            var question = number == null
+                ? null
+                : new Question { TourId = tourId, OrderIndex = 9, Number = number, Text = $"Питання {number}", Answer = "В" };
+            if (question != null)
+                block.Questions.Add(question);
+            db.Blocks.Add(block);
+            await db.SaveChangesAsync();
+            return (block.Id, question?.Id);
+        });
+
+    private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
+
+    private static List<ChangeDto> StoredChanges(PackageChangeset audit) =>
+        JsonSerializer.Deserialize<List<ChangeDto>>(audit.ChangesJson, WebJson)!;
+
+    [SkippableFact]
+    public async Task TwoNewBlocksInOneTour_AreSavedWithTheRightBlockIds_AndRealIdsInTheResponseAndAudit()
+    {
+        // Unsaved blocks all have id 0 under Npgsql: questions must reach the right one by reference.
+        await using var factory = CreateFactory();
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var package = await TestData.CreatePackage(factory, editor.Id);
+        var agent = await Agent(factory, editor.Id);
+        var ids = await Ids(factory, package.Id);
+        var operations = $$"""
+            [ { "op": "addQuestion", "tourId": {{ids.Tour1}}, "set": { "text": "Нове в турі 1", "answer": "Н" } },
+              { "op": "addBlock", "tourId": {{ids.Tour1}}, "set": { "name": "Перший" } },
+              { "op": "addBlock", "tourId": {{ids.Tour1}}, "position": 0, "set": { "name": "Другий" }, "questionIds": [ {{ids.Q2}} ] } ]
+            """;
+        var versionBefore = await CurrentVersion(factory, package.Id);
+
+        var preview = await Execute(factory, agent, package.Id, Request(operations, dryRun: true));
+
+        preview.Status.Should().Be(ChangesetStatus.Ok, preview.Error);
+        preview.Response!.Created.Select(c => (c.OperationIndex, c.Entity, c.Id)).Should().Equal(
+            (0, "question", null), (1, "block", null), (2, "block", null));
+        preview.Response.Changes.Where(c => c.Field == "location" && c.OperationIndex == 2)
+            .Should().ContainSingle().Which.After!["blockId"].Should().BeNull("a new block has no id in a dry run");
+        (await SavedBlocks(factory, ids.Tour1)).Should().BeEmpty();
+        (await CurrentVersion(factory, package.Id)).Should().Be(versionBefore);
+
+        var result = await Execute(factory, agent, package.Id, Request(operations));
+
+        result.Status.Should().Be(ChangesetStatus.Ok, result.Error);
+        var response = result.Response!;
+        var blocks = await SavedBlocks(factory, ids.Tour1);
+        blocks.Select(b => (b.Name, b.OrderIndex)).Should().Equal(("Другий", 0), ("Перший", 1));
+        var newQuestion = response.Created.Single(c => c.Entity == "question").Id!.Value;
+        blocks[0].Questions.Should().Equal(ids.Q2);
+        blocks[1].Questions.Should().Equal(ids.Q1, newQuestion);
+
+        var questions = await SavedQuestions(factory, package.Id);
+        questions[ids.Q2].Should().Be(((int?)blocks[0].Id, "1"));
+        questions[ids.Q1].Should().Be(((int?)blocks[1].Id, "2"));
+        questions[newQuestion].Should().Be(((int?)blocks[1].Id, "3"));
+        questions[ids.Q3].Should().Be(((int?)ids.BlockA, "4"));
+
+        response.Created.Select(c => (c.OperationIndex, c.Entity)).Should().Equal((0, "question"), (1, "block"), (2, "block"));
+        response.Created.Where(c => c.Entity == "block").Select(c => c.Id).Should().Equal(blocks[1].Id, blocks[0].Id);
+        response.VersionAfter.Should().Be(await CurrentVersion(factory, package.Id), "the tracked graph's block ids were fixed up on save");
+
+        var audit = await Query(factory, db => db.PackageChangesets.AsNoTracking().SingleAsync(c => c.Id == response.ChangesetId));
+        foreach (var changes in new[] { response.Changes.ToList(), StoredChanges(audit) })
+        {
+            var added = changes.Where(c => c.Kind == "added" && c.Entity == "block").ToList();
+            added.Select(c => c.Id).Should().Equal(blocks[1].Id, blocks[0].Id);
+            added.Should().OnlyContain(c => c.Snapshot!["id"]!.GetValue<int>() == c.Id);
+            added[0].Snapshot!["questionIds"]!.AsArray().Select(n => n!.GetValue<int>()).Should().Equal(ids.Q1, newQuestion);
+            added[1].Snapshot!["questionIds"]!.AsArray().Select(n => n!.GetValue<int>()).Should().Equal(ids.Q2);
+
+            var q2Moves = changes.Where(c => c.Field == "location" && c.Id == ids.Q2).ToList();
+            q2Moves.Select(c => c.OperationIndex).Should().Equal(1, 2);
+            q2Moves[0].Before!["blockId"].Should().BeNull();
+            q2Moves[0].After!["blockId"]!.GetValue<int>().Should().Be(blocks[1].Id);
+            q2Moves[1].Before!["blockId"]!.GetValue<int>().Should().Be(blocks[1].Id);
+            q2Moves[1].After!["blockId"]!.GetValue<int>().Should().Be(blocks[0].Id);
+            q2Moves.Select(c => (c.Before!["position"]!.GetValue<int>(), c.After!["position"]!.GetValue<int>()))
+                .Should().Equal((1, 1), (1, 0));
+        }
+    }
+
+    [SkippableFact]
+    public async Task DeletingTheToursOnlyBlock_SavesItsQuestionsOutsideBlocks()
+    {
+        await using var factory = CreateFactory();
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var package = await TestData.CreatePackage(factory, editor.Id);
+        var agent = await Agent(factory, editor.Id);
+        var ids = await Ids(factory, package.Id);
+
+        var result = await Execute(factory, agent, package.Id, Request($$"""[ { "op": "deleteBlock", "blockId": {{ids.BlockA}} } ]"""));
+
+        result.Status.Should().Be(ChangesetStatus.Ok, result.Error);
+        (await SavedBlocks(factory, ids.Tour2)).Should().BeEmpty();
+        (await SavedQuestions(factory, package.Id))[ids.Q3].Should().Be(((int?)null, "3"));
+        result.Response!.VersionAfter.Should().Be(await CurrentVersion(factory, package.Id));
+
+        var audit = await Query(factory, db => db.PackageChangesets.AsNoTracking().SingleAsync(c => c.Id == result.Response.ChangesetId));
+        var deleted = StoredChanges(audit).Single(c => c.Kind == "deleted");
+        deleted.Entity.Should().Be("block");
+        deleted.Id.Should().Be(ids.BlockA);
+        deleted.Snapshot!["name"]!.GetValue<string>().Should().Be("Блок А");
+        deleted.Snapshot["questionIds"]!.AsArray().Select(n => n!.GetValue<int>()).Should().Equal(ids.Q3);
+    }
+
+    [SkippableFact]
+    public async Task MoveBlock_IsSaved_DespiteTheUniqueBlockOrder()
+    {
+        // (TourId, OrderIndex) is unique and checked row by row: swapping two blocks is a cycle EF cannot order.
+        await using var factory = CreateFactory();
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var package = await TestData.CreatePackage(factory, editor.Id);
+        var agent = await Agent(factory, editor.Id);
+        var ids = await Ids(factory, package.Id);
+        var (blockB, q4) = await Query(factory, async db =>
+        {
+            var question = new Question { TourId = ids.Tour2, OrderIndex = 1, Number = "4", Text = "Питання в блоці Б", Answer = "Б" };
+            var block = new Block { TourId = ids.Tour2, OrderIndex = 1, Name = "Блок Б", Questions = [question] };
+            db.Blocks.Add(block);
+            await db.SaveChangesAsync();
+            return (block.Id, question.Id);
+        });
+
+        var result = await Execute(factory, agent, package.Id, Request($$"""[ { "op": "moveBlock", "blockId": {{blockB}}, "position": 0 } ]"""));
+
+        result.Status.Should().Be(ChangesetStatus.Ok, result.Error);
+        (await SavedBlocks(factory, ids.Tour2)).Select(b => (b.Id, b.OrderIndex)).Should().Equal((blockB, 0), (ids.BlockA, 1));
+        var questions = await SavedQuestions(factory, package.Id);
+        questions[q4].Should().Be(((int?)blockB, "3"));
+        questions[ids.Q3].Should().Be(((int?)ids.BlockA, "4"));
+        result.Response!.VersionAfter.Should().Be(await CurrentVersion(factory, package.Id));
+        result.Response.Changes.Where(c => c.Entity == "block" && c.Field == "orderIndex").Select(c => c.Id)
+            .Should().BeEquivalentTo(new int?[] { blockB, ids.BlockA });
+    }
+
+    [SkippableFact]
+    public async Task QuestionsMovedToANewBlock_ThenTheirOldBlockDeleted_StayInTheNewBlock()
+    {
+        await using var factory = CreateFactory();
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var package = await TestData.CreatePackage(factory, editor.Id);
+        var agent = await Agent(factory, editor.Id);
+        var ids = await Ids(factory, package.Id);
+
+        var result = await Execute(factory, agent, package.Id, Request($$"""
+            [ { "op": "addBlock", "tourId": {{ids.Tour2}}, "set": { "name": "Новий" }, "questionIds": [ {{ids.Q3}} ] },
+              { "op": "deleteBlock", "blockId": {{ids.BlockA}} } ]
+            """));
+
+        result.Status.Should().Be(ChangesetStatus.Ok, result.Error);
+        var block = (await SavedBlocks(factory, ids.Tour2)).Should().ContainSingle().Subject;
+        block.Name.Should().Be("Новий");
+        block.OrderIndex.Should().Be(0);
+        block.Questions.Should().Equal(ids.Q3);
+        result.Response!.Created.Should().ContainSingle().Which.Id.Should().Be(block.Id);
+        result.Response.VersionAfter.Should().Be(await CurrentVersion(factory, package.Id));
+    }
+
+    [SkippableFact]
+    public async Task QuestionMovedToAnotherSavedBlock_ThenTakenByANewBlock_IsSavedInTheNewBlock()
+    {
+        // moveQuestion changes the foreign key, the new block only has a navigation (and id 0): the earlier
+        // foreign key change must not pull the question back into block Б on save — nor in the diff.
+        await using var factory = CreateFactory();
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var package = await TestData.CreatePackage(factory, editor.Id);
+        var agent = await Agent(factory, editor.Id);
+        var ids = await Ids(factory, package.Id);
+        var (blockB, _) = await AddSavedBlock(factory, ids.Tour2, 1, "Блок Б");
+        var operations = $$"""
+            [ { "op": "moveQuestion", "questionId": {{ids.Q3}}, "tourId": {{ids.Tour2}}, "blockId": {{blockB}} },
+              { "op": "addBlock", "tourId": {{ids.Tour2}}, "set": { "name": "Новий" }, "questionIds": [ {{ids.Q3}} ] } ]
+            """;
+
+        var preview = await Execute(factory, agent, package.Id, Request(operations, dryRun: true));
+
+        preview.Status.Should().Be(ChangesetStatus.Ok, preview.Error);
+        preview.Response!.Changes.Single(c => c.Kind == "added").Snapshot!["questionIds"]!.AsArray()
+            .Select(n => n!.GetValue<int>()).Should().Equal(ids.Q3);
+        preview.Response.Changes.Last(c => c.Field == "location").After!["blockId"].Should().BeNull();
+
+        var result = await Execute(factory, agent, package.Id, Request(operations));
+
+        result.Status.Should().Be(ChangesetStatus.Ok, result.Error);
+        var blocks = await SavedBlocks(factory, ids.Tour2);
+        blocks.Select(b => (b.Name, b.Questions.Count)).Should().Equal(("Блок А", 0), ("Блок Б", 0), ("Новий", 1));
+        var newBlock = blocks[2].Id;
+        (await SavedQuestions(factory, package.Id))[ids.Q3].Should().Be(((int?)newBlock, "3"));
+        var response = result.Response!;
+        response.Created.Single().Id.Should().Be(newBlock);
+        response.Changes.Single(c => c.Kind == "added").Snapshot!["questionIds"]!.AsArray()
+            .Select(n => n!.GetValue<int>()).Should().Equal(ids.Q3);
+        response.Changes.Last(c => c.Field == "location").After!["blockId"]!.GetValue<int>().Should().Be(newBlock);
+        response.VersionAfter.Should().Be(await CurrentVersion(factory, package.Id));
+    }
+
+    [SkippableFact]
+    public async Task QuestionsTakenByANewBlock_ThenMovedOn_AreSavedWhereTheyWereMoved()
+    {
+        await using var factory = CreateFactory();
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var package = await TestData.CreatePackage(factory, editor.Id);
+        var agent = await Agent(factory, editor.Id);
+        var ids = await Ids(factory, package.Id);
+        var (blockB, q4) = await AddSavedBlock(factory, ids.Tour2, 1, "Блок Б", number: "4");
+
+        var result = await Execute(factory, agent, package.Id, Request($$"""
+            [ { "op": "addBlock", "tourId": {{ids.Tour2}}, "set": { "name": "Новий" }, "questionIds": [ {{ids.Q3}}, {{q4}} ] },
+              { "op": "addBlock", "tourId": {{ids.Tour2}}, "set": { "name": "Ще новіший" }, "questionIds": [ {{q4}} ] },
+              { "op": "moveQuestion", "questionId": {{ids.Q3}}, "tourId": {{ids.Tour2}}, "blockId": {{blockB}} },
+              { "op": "moveQuestion", "questionId": {{q4}}, "tourId": {{ids.Tour1}} } ]
+            """));
+
+        result.Status.Should().Be(ChangesetStatus.Ok, result.Error);
+        var questions = await SavedQuestions(factory, package.Id);
+        questions[ids.Q3].BlockId.Should().Be(blockB);
+        questions[q4!.Value].BlockId.Should().BeNull();
+        (await Query(factory, db => db.Questions.Where(q => q.Id == q4).Select(q => q.TourId).SingleAsync())).Should().Be(ids.Tour1);
+        (await SavedBlocks(factory, ids.Tour2)).Select(b => (b.Name, b.Questions.Count))
+            .Should().Equal(("Блок А", 0), ("Блок Б", 1), ("Новий", 0), ("Ще новіший", 0));
+        result.Response!.VersionAfter.Should().Be(await CurrentVersion(factory, package.Id));
+    }
+
+    [SkippableFact]
+    public async Task AddBlockAtTheStart_ShiftsTheSavedBlocks()
+    {
+        await using var factory = CreateFactory();
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var package = await TestData.CreatePackage(factory, editor.Id);
+        var agent = await Agent(factory, editor.Id);
+        var ids = await Ids(factory, package.Id);
+        var (blockB, q4) = await AddSavedBlock(factory, ids.Tour2, 1, "Блок Б", number: "4");
+
+        var result = await Execute(factory, agent, package.Id, Request($$"""
+            [ { "op": "addBlock", "tourId": {{ids.Tour2}}, "position": 0, "set": { "name": "Перший" }, "questionIds": [ {{q4}} ] } ]
+            """));
+
+        result.Status.Should().Be(ChangesetStatus.Ok, result.Error);
+        var blocks = await SavedBlocks(factory, ids.Tour2);
+        blocks.Select(b => (b.Name, b.OrderIndex)).Should().Equal(("Перший", 0), ("Блок А", 1), ("Блок Б", 2));
+        blocks[0].Questions.Should().Equal(q4!.Value);
+        var questions = await SavedQuestions(factory, package.Id);
+        questions[q4.Value].Should().Be(((int?)blocks[0].Id, "3"));
+        questions[ids.Q3].Should().Be(((int?)ids.BlockA, "4"));
+        result.Response!.Changes.Where(c => c.Entity == "block" && c.Field == "orderIndex")
+            .Select(c => (c.Id, c.Before!.GetValue<int>(), c.After!.GetValue<int>()))
+            .Should().BeEquivalentTo(new[] { ((int?)ids.BlockA, 0, 1), ((int?)blockB, 1, 2) });
+        result.Response.VersionAfter.Should().Be(await CurrentVersion(factory, package.Id));
+    }
+
+    [SkippableFact]
+    public async Task DeletingAnEmptyFirstBlock_ShiftsTheOthersDown()
+    {
+        await using var factory = CreateFactory();
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var package = await TestData.CreatePackage(factory, editor.Id);
+        var agent = await Agent(factory, editor.Id);
+        var ids = await Ids(factory, package.Id);
+        await Query(factory, async db =>
+        {
+            (await db.Blocks.SingleAsync(b => b.Id == ids.BlockA)).OrderIndex = 1;
+            return await db.SaveChangesAsync();
+        });
+        var (empty, _) = await AddSavedBlock(factory, ids.Tour2, 0, "Порожній");
+        var (blockC, q4) = await AddSavedBlock(factory, ids.Tour2, 2, "Блок В", number: "4");
+
+        var result = await Execute(factory, agent, package.Id, Request($$"""[ { "op": "deleteBlock", "blockId": {{empty}} } ]"""));
+
+        result.Status.Should().Be(ChangesetStatus.Ok, result.Error);
+        (await SavedBlocks(factory, ids.Tour2)).Select(b => (b.Id, b.OrderIndex, b.Questions.Count))
+            .Should().Equal((ids.BlockA, 0, 1), (blockC, 1, 1));
+        var questions = await SavedQuestions(factory, package.Id);
+        questions[ids.Q3].Should().Be(((int?)ids.BlockA, "3"));
+        questions[q4!.Value].Should().Be(((int?)blockC, "4"));
+        result.Response!.VersionAfter.Should().Be(await CurrentVersion(factory, package.Id));
+    }
+
+    [SkippableFact]
+    public async Task DeletedQuestion_OfANewBlock_HasTheBlocksRealIdInTheAudit()
+    {
+        await using var factory = CreateFactory();
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var package = await TestData.CreatePackage(factory, editor.Id);
+        var agent = await Agent(factory, editor.Id);
+        var ids = await Ids(factory, package.Id);
+
+        var result = await Execute(factory, agent, package.Id, Request($$"""
+            [ { "op": "addBlock", "tourId": {{ids.Tour1}}, "set": { "name": "Новий" } },
+              { "op": "deleteQuestion", "questionId": {{ids.Q2}} } ]
+            """));
+
+        result.Status.Should().Be(ChangesetStatus.Ok, result.Error);
+        var block = (await SavedBlocks(factory, ids.Tour1)).Should().ContainSingle().Subject;
+        block.Questions.Should().Equal(ids.Q1);
+        (await SavedQuestions(factory, package.Id)).Should().NotContainKey(ids.Q2);
+        var audit = await Query(factory, db => db.PackageChangesets.AsNoTracking().SingleAsync(c => c.Id == result.Response!.ChangesetId));
+        var changes = StoredChanges(audit);
+        changes.Single(c => c.Kind == "deleted").Snapshot!["blockId"]!.GetValue<int>().Should().Be(block.Id);
+        changes.Single(c => c.Kind == "added").Snapshot!["questionIds"]!.AsArray().Select(n => n!.GetValue<int>()).Should().Equal(ids.Q1);
+    }
+
+    [SkippableFact]
+    public async Task NewBlock_DroppedWithATourThatHadBlocks_LeavesNoTrace()
+    {
+        await using var factory = CreateFactory();
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var package = await TestData.CreatePackage(factory, editor.Id);
+        var agent = await Agent(factory, editor.Id);
+        var ids = await Ids(factory, package.Id);
+
+        var result = await Execute(factory, agent, package.Id, Request($$"""
+            [ { "op": "addBlock", "tourId": {{ids.Tour2}}, "position": 0, "set": { "name": "Тимчасовий" }, "questionIds": [ {{ids.Q3}} ] },
+              { "op": "deleteTour", "tourId": {{ids.Tour2}} } ]
+            """));
+
+        result.Status.Should().Be(ChangesetStatus.Ok, result.Error);
+        var response = result.Response!;
+        response.Created.Should().BeEmpty();
+        response.Changes.Should().NotContain(c => c.Field == "location");
+        (await Query(factory, db => db.Tours.AnyAsync(t => t.Id == ids.Tour2))).Should().BeFalse();
+        (await Query(factory, db => db.Blocks.AnyAsync(b => b.Name == "Тимчасовий" && b.TourId == ids.Tour2))).Should().BeFalse();
+        (await Query(factory, db => db.Blocks.AnyAsync(b => b.Id == ids.BlockA))).Should().BeFalse();
+
+        var audit = await Query(factory, db => db.PackageChangesets.AsNoTracking().SingleAsync(c => c.Id == response.ChangesetId));
+        var snapshot = StoredChanges(audit).Single(c => c.Kind == "deleted").Snapshot!;
+        snapshot["blocks"]!.AsArray().Select(b => b!["id"]!.GetValue<int>()).Should().Equal(ids.BlockA);
+        snapshot["questions"]!.AsArray().Single()!["blockId"]!.GetValue<int>().Should().Be(ids.BlockA);
+        response.VersionAfter.Should().Be(await CurrentVersion(factory, package.Id));
+    }
+
+    #endregion
 }

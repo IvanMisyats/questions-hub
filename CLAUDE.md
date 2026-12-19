@@ -72,8 +72,9 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 | `docs/SEARCH.md` | FTS implementation details |
 | `docs/ICONS.md` | Icon system and available icons |
 | `docs/BACKUPS.md` | Backup system overview, schedule, storage, IaC |
-| `docs/API.md` | Public API reference (endpoints, auth, rate limits) and the **Agent API** (`/api/v1/manage`, changesets, MCP at `/mcp`) |
+| `docs/API.md` | Public API reference (endpoints, auth, rate limits) and the **Agent API** (`/api/v1/manage`, changesets, media upload, MCP at `/mcp`) |
 | `docs/AGENT_API_PLAN.md` | Agent write access on behalf of users: personal access tokens, changeset engine, audit/history, rate limiting, MCP — decisions, phases, review notes |
+| `docs/AGENT_EDITING_PLAN.md` | Agent API: media upload, block operations, draft deletion — decisions, contracts, steps |
 | `docs/AGENT_EDITS.md` | Applying editors' corrections to production packages with the agent token: workflow, Ivan's conventions (pasted text only identifies; theme authors), Cloudflare/Python gotchas, acceptance-testing the MCP server with a fresh agent |
 | `docs/FAVORITES_PLAN.md` | Favorites (Обране): hearts on questions/tours/blocks/packages, `/favorites` page — decisions, indexes/performance, phased plan |
 | `docs/TRAINING_PLAN.md` | Training mode (Режим тренування): solo play with the game's timer, answer judging, private comparison with the tournament (ЩДК standings row, Своя гра board), «Мої тренування» — rules, decisions, phased plan |

@@ -23,7 +23,9 @@ public static class AgentApiServiceExtensions
         services.AddScoped<AgentPackageReader>();
         services.AddScoped<AgentResultsService>();
         services.AddScoped<AgentImportService>();
+        services.AddScoped<AgentMediaService>();
         services.AddScoped<AgentPackageExporter>();
+        services.AddScoped<AgentPackageDeleter>();
 
         services.AddAuthentication()
             .AddScheme<PersonalAccessTokenAuthenticationOptions, PersonalAccessTokenAuthenticationHandler>(

@@ -18,7 +18,7 @@ delegates the work to an agent with a token limited to that one package for a fe
 | 4 | Write model | **One write endpoint**: `POST /api/v1/manage/packages/{id}/changesets` — ordered operations applied **atomically**; `dryRun` returns the diff without saving; **`requestId` (required for apply)** makes retries idempotent; optional **`expectedVersion`** rejects stale previews |
 | 5 | Engine | Load the package graph **tracked** (split query) in one `DbContext`, apply ops in memory, renumber in memory (`RenumberPackageInMemory`). Apply = one explicit transaction under `CreateExecutionStrategy`: save mutations → generated IDs resolved → write audit row → commit. Dry-run = same mutations, nothing saved, context discarded |
 | 6 | Audit | Every applied changeset stored (`PackageChangesets`): user, token, request id + body hash, summary, ops JSON, diff JSON with **real IDs**, per-field before/after, relationship (author/editor/tag) before/after id sets, and **full snapshots of deleted entities**. Shown on the package manage page. Revert = future phase |
-| 7 | Out of scope (v1) | Publish/unpublish/archive, `AccessLevel`, package create/delete (use `.qhub` import), block create/delete/split, **media upload/delete** (needs its own staging/atomicity design), **orphan author/tag deletion** (cross-package side effects), results/stats changes, refactoring `ManagePackageDetail.razor` onto the engine |
+| 7 | Out of scope (v1) | Publish/unpublish/archive, `AccessLevel`, package create (use `.qhub` import), block split, ~~block create/delete~~, ~~**media upload/delete**~~ (needs its own staging/atomicity design), ~~package delete~~ (media, block create/delete/move and draft deletion done 2026-12, see `AGENT_EDITING_PLAN.md`), **orphan author/tag deletion** (cross-package side effects), results/stats changes, refactoring `ManagePackageDetail.razor` onto the engine |
 | 8 | Concurrency | Content **version** (SHA-256 fingerprint of the editable graph) returned by reads/dry-runs and checked against `expectedVersion` inside the apply transaction → 409 on mismatch (covers edits made in the UI too). In-process per-package lock + global engine concurrency limit (2). `TotalQuestions` recounted, never incremented. Stale-tab risk accepted (see Risks) |
 | 9 | Rate limiting | **Two layers.** Pre-auth per-IP admission (middleware policies) + post-auth per-principal budgets keyed by **validated** token / API-client id (filter + singleton limiter, shared by REST and MCP). Fixes today's global-bucket bugs |
 | 10 | Results safety | Structural operations are **rejected (422)** on packages that have any results source (results are mapped positionally to questions; structure changes would silently invalidate them). Field edits are allowed |
@@ -58,7 +58,7 @@ Bounds unauthenticated/garbage-credential traffic and token-lookup DB load befor
 |---|---|---|
 | `app.general` / `app.detail` / `app.search` | `api_client_id` claim | 60 / 30 / 20 per min (existing numbers, now truly per key) |
 | `agent.read` | `pat_id` claim | 120/min (all REST manage requests and every MCP request) |
-| `agent.write` | `pat_id` claim | 20/min (changeset apply **and** dry-run, REST and MCP; enforced in the service so both paths share it) |
+| `agent.write` | `pat_id` claim | 40/min (20 until 2026-12; changeset apply **and** dry-run, REST and MCP; enforced in the service so both paths share it) |
 
 Sliding window, 6 segments, no queue; same JSON 429 body + `Retry-After`. Limits live in `appsettings.json` (`RateLimits` section) so they can be tuned without code changes. Web UI (Blazor/SignalR) has no app-level limits (unchanged). Humans never call `/api/v1/manage` (cookies rejected there), so "users vs agents vs apps" are structurally separate budgets.
 
@@ -241,7 +241,8 @@ Each phase: build → tests → **Codex review** (`gpt-6-astra`, effort `high`, 
 - [x] **Phase 11 — End-to-end verification & docs.** Local run: create token in UI, `me`, read, dry-run, apply, history visible, replay, revoke → 401; docs (`API.md`, `AUTHENTICATION.md`, `CLAUDE.md` docs table), deferred items list.
 
 ### Future (not in this branch)
-Media upload/delete via API; revert a changeset; orphan author/tag cleanup (after fixing the orphan check for all relationships); concurrency token on `Question` for the editor's blur-save; consolidating `ManagePackageDetail.razor` onto the engine; per-entity REST endpoints.
+Media upload/delete, block create/delete/move and draft package deletion were done 2026-12 (see `AGENT_EDITING_PLAN.md`).
+Revert a changeset; orphan author/tag cleanup (after fixing the orphan check for all relationships); concurrency token on `Question` for the editor's blur-save; consolidating `ManagePackageDetail.razor` onto the engine; per-entity REST endpoints.
 
 ## Risks & Notes
 
@@ -336,7 +337,7 @@ Goal: an agent that knows only `/mcp` and a token can edit a package without the
 ## Deferred / follow-ups
 
 - Revert a changeset (the audit already stores full before/after values and deletion snapshots).
-- Media upload/delete through the API (needs its own staging/atomicity design).
+- ~~Media upload/delete through the API~~, block create/delete/move and draft package deletion: done 2026-12 (`AGENT_EDITING_PLAN.md`).
 - Orphan author/tag cleanup after changesets (the orphan check now covers all relationships).
 - Optimistic concurrency for the editor's own saves (e.g. `xmin` on `Question`) to close the stale-tab gap.
 - Moving `ManagePackageDetail.razor` onto the changeset engine (one implementation of the save rules).

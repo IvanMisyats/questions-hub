@@ -31,7 +31,9 @@ public sealed class ChangeRecord
     /// <summary>The changed field (camelCase API name); null for added/deleted entities.</summary>
     public string? Field { get; init; }
 
-    /// <summary>Old value: a string, int, bool, date, or a list of <see cref="Author"/>/<see cref="Tag"/>.</summary>
+    /// <summary>
+    /// Old value: a string, int, bool, date, a <see cref="QuestionLocation"/>, or a list of <see cref="Author"/>/<see cref="Tag"/>.
+    /// </summary>
     public object? Before { get; init; }
 
     public object? After { get; init; }
@@ -51,6 +53,13 @@ public sealed class ChangeRecord
     /// </summary>
     public Func<Func<object, int, int?>, JsonNode>? Snapshot { get; init; }
 }
+
+/// <summary>
+/// Where a question is (the value of a <c>location</c> change): its tour, its block (null = outside blocks) and its
+/// position in that container. Holds the entities, not their ids: a block created by the changeset gets its id only
+/// when saved, so the ids are read when the change is formatted (null while unsaved).
+/// </summary>
+public sealed record QuestionLocation(Tour Tour, Block? Block, int Position);
 
 /// <summary>A diff entry as returned to the agent and stored in the audit log.</summary>
 /// <param name="Id">Database id of the entity; null for entities created by an unsaved (dry-run) changeset.</param>
@@ -140,6 +149,12 @@ public static class ChangeFormatter
         bool b => JsonValue.Create(b),
         int i => JsonValue.Create(i),
         DateOnly d => JsonValue.Create(d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)),
+        QuestionLocation location => new JsonObject
+        {
+            ["tourId"] = id(location.Tour, location.Tour.Id),
+            ["blockId"] = location.Block is { } block ? id(block, block.Id) : null,
+            ["position"] = location.Position
+        },
         IEnumerable<Author> authors => new JsonArray(authors
             .Select(a => (JsonNode)new JsonObject
             {
@@ -159,13 +174,29 @@ public static class ChangeFormatter
 }
 
 /// <summary>
-/// Full JSON content of questions and tours, stored for deleted entities (enough to restore them)
+/// Full JSON content of questions, tours and blocks, stored for deleted entities (enough to restore them)
 /// and returned for added ones.
 /// </summary>
 public static class EntitySnapshots
 {
     /// <summary>Id resolver for entities that already exist in the database.</summary>
     public static int? ExistingId(object entity, int id) => id > 0 ? id : null;
+
+    /// <summary>
+    /// Freezes a block that is about to be deleted: its fields and editors, and the questions it holds
+    /// (<paramref name="questions"/>, in order). Those questions outlive the block (they return to the tour),
+    /// so their ids — like the editors' — are resolved when rendered: one created by this changeset has none yet.
+    /// </summary>
+    public static Func<Func<object, int, int?>, JsonNode> FreezeBlock(Block block, Tour tour, IEnumerable<Question> questions)
+    {
+        var copy = new Block
+        {
+            Id = block.Id, OrderIndex = block.OrderIndex, Name = block.Name, Preamble = block.Preamble, Editors = block.Editors.ToList()
+        };
+        var tourId = tour.Id;
+        var held = questions.ToList();
+        return id => Block(copy, ExistingId(tour, tourId), held.Select(q => id(q, q.Id)), Frozen(id));
+    }
 
     /// <summary>
     /// Freezes a question that is about to be deleted. Its content is copied now; author ids are
@@ -200,15 +231,20 @@ public static class EntitySnapshots
         return id => Tour(copy, Frozen(id));
     }
 
-    /// <summary>The frozen copies are detached; only their authors are live entities whose ids may be pending.</summary>
+    /// <summary>
+    /// The frozen copies are detached; only their authors and blocks are live entities whose ids may be pending
+    /// (a question can sit in a block created by this changeset). A block copy is detached and keeps its id.
+    /// </summary>
     private static Func<object, int, int?> Frozen(Func<object, int, int?> id) =>
-        (entity, value) => entity is Author ? id(entity, value) : ExistingId(entity, value);
+        (entity, value) => entity is Author or Domain.Block ? id(entity, value) : ExistingId(entity, value);
 
+    /// <summary>A copy that keeps the live <see cref="Question.Block"/>: the block's id is read when rendered.</summary>
     private static Question CopyQuestion(Question q) => new()
     {
         Id = q.Id,
         TourId = q.TourId,
         BlockId = q.BlockId,
+        Block = q.Block,
         OrderIndex = q.OrderIndex,
         Number = q.Number,
         HostInstructions = q.HostInstructions,
@@ -229,14 +265,34 @@ public static class EntitySnapshots
     {
         Question question => Question(question, package.Tours.FirstOrDefault(t => t.Questions.Contains(question)), id),
         Tour tour => Tour(tour, id),
+        Block block => package.Tours.FirstOrDefault(t => t.Blocks.Contains(block)) is { } tour
+            ? Block(block, id(tour, tour.Id),
+                tour.Questions.Where(q => q.Block == block).OrderBy(q => q.OrderIndex).Select(q => id(q, q.Id)), id)
+            : Block(block, block.TourId, [], id),
         _ => null
+    };
+
+    /// <summary>
+    /// A block: its fields, editors and the ids of its questions in order (<c>questionIds</c>, not <c>questions</c>:
+    /// the history UI reads a <c>questions</c> array as a tour's content).
+    /// </summary>
+    public static JsonObject Block(Block block, int? tourId, IEnumerable<int?> questionIds, Func<object, int, int?> id) => new()
+    {
+        ["id"] = id(block, block.Id),
+        ["tourId"] = tourId,
+        ["orderIndex"] = block.OrderIndex,
+        ["name"] = block.Name,
+        ["preamble"] = block.Preamble,
+        ["editors"] = Authors(block.Editors, id),
+        ["questionIds"] = new JsonArray(questionIds.Select(questionId => (JsonNode?)JsonValue.Create(questionId)).ToArray())
     };
 
     public static JsonObject Question(Question question, Tour? tour, Func<object, int, int?> id) => new()
     {
         ["id"] = id(question, question.Id),
         ["tourId"] = tour != null ? id(tour, tour.Id) : question.TourId,
-        ["blockId"] = question.BlockId,
+        // By reference: a block created by this changeset has no id until it is saved (BlockId is stale until then).
+        ["blockId"] = question.Block is { } block ? id(block, block.Id) : question.BlockId,
         ["orderIndex"] = question.OrderIndex,
         ["number"] = question.Number,
         ["hostInstructions"] = question.HostInstructions,

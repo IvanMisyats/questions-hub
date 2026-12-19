@@ -138,10 +138,11 @@ Captured 2026-10-11 (favorites end-to-end check).
   tok() { grep -o 'name="__RequestVerificationToken" value="[^"]*"' | head -1 | sed 's/.*value="//;s/"$//'; }
   RT=$(curl -s -c jar -b jar http://localhost:5018/Account/Register | tok)   # HTML-unescape it if it contains &amp;
   curl -s -o /dev/null -c jar -b jar -w '%{http_code} %{redirect_url}\n' \
-    --data-urlencode firstName=Тест --data-urlencode lastName=Тест --data-urlencode "email=$EMAIL" \
+    --data-urlencode firstName=Test --data-urlencode lastName=User --data-urlencode "email=$EMAIL" \
     --data-urlencode "password=$PASS" --data-urlencode "confirmPassword=$PASS" \
     --data-urlencode "__RequestVerificationToken=$RT" http://localhost:5018/api/Auth/register   # 302 → / = signed in
   ```
+  Keep the names ASCII: Git Bash's curl sends Cyrillic arguments as `?` (use `curl.exe` if you need them).
   Delete the user afterwards (its rows cascade):
   `DELETE FROM "AspNetUsers" WHERE "Email" LIKE '<prefix>%';`
 - **The auth cookie is `Secure`**, so over `http://localhost:5018` curl stores it in the jar but never
@@ -207,6 +208,15 @@ Captured 2026-11-09 (static public pages for iOS before 16.4).
   - Dark theme: `localStorage.setItem('theme', 'dark')` and reload.
   - A fake clock in headless Chromium **cannot** show real background-tab throttling or iOS's tap-to-unlock audio:
     leave those to a real device and say so.
+- **The package editor** (interactive, 2026-12-19):
+  - Wait for the circuit before clicking: `page.waitForFunction(() => window.Blazor !== undefined)`, then about
+    1.5 s. Earlier clicks do nothing.
+  - Tours start collapsed: click the tour's `.accordion-button` first, or its blocks and questions are hidden.
+  - Drag-and-drop uses SortableJS with `forceFallback`, so plain mouse events drive it: `mouse.down()` on the
+    `.block-drag-handle` (or `.question-drag-handle`), a small first move, `mouse.move(x, y, { steps: 25 })`
+    onto the target (its top edge to drop above, its bottom edge to drop below), then `mouse.up()`.
+  - Then compare the page's order with the database. Before blocks had `@key`, an upward drag saved but the
+    page still showed the old order.
 - **Check what JS rebuilds, not only the server HTML.** `home-filters.js` redraws the home pagination
   after a filter change. Its links once pointed to `/2`, which returns 404, while the server-rendered
   links were fine. After clicking a filter, check the links again.

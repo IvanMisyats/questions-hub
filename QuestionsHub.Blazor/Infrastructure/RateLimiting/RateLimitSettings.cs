@@ -30,8 +30,10 @@ public class RateLimitSettings
     /// <summary>Agent reads (every manage/MCP request), per personal access token.</summary>
     public int AgentReadPerMinute { get; set; } = 120;
 
-    /// <summary>Agent changesets (apply and dry-run) and results writes, per personal access token.</summary>
-    public int AgentWritePerMinute { get; set; } = 20;
+    /// <summary>
+    /// Agent changesets (apply and dry-run), media uploads, draft deletions and results writes, per personal access token.
+    /// </summary>
+    public int AgentWritePerMinute { get; set; } = 40;
 
     /// <summary>Agent <c>.qhub</c> exports (304s included), per personal access token; replaces the read budget there.</summary>
     public int AgentExportPerMinute { get; set; } = 60;

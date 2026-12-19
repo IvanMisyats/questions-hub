@@ -24,7 +24,16 @@ A small script per task beats hand-written curl. Keep the operations in data (pa
 - **Cloudflare blocks Python's default User-Agent** (`Python-urllib/…` → `403`, error code 1010, Browser Integrity Check). Set any other User-Agent in Python scripts. curl, Node, httpx and reqwest (the MCP clients) pass.
 - **Windows Python + Cyrillic output:** `python -I` ignores `PYTHONIOENCODING`, so `print` fails with `cp1252`. Run `python -I -X utf8`.
 - **A Cloudflare `502` from the MCP server or the API within ~2 minutes of a push to `main`** is usually the deploy: CD recreates the web container, and requests in that window (about 6 s) get `502 origin_bad_gateway`. Check `gh run list` and retry once CD is done; don't debug the server first.
-- **Structural changes are refused on packages with results** (`hasResults: true`). Author and text fixes still work; adding, deleting or moving questions has to be done in the editor.
+- **Structural changes are refused on packages with results** (`hasResults: true`). Author and text fixes still work; adding, deleting or moving questions, tours or blocks (`addBlock`/`deleteBlock`/`moveBlock`) has to be done in the editor.
+
+## Media, blocks and draft deletion
+
+- **Attach or replace a question image** (e.g. a table rendered as a PNG): `get_package` for the question id and `version`, then `PUT /api/v1/manage/packages/{id}/questions/{qid}/media/handout` with `curl -F "file=@table.png" -F expectedVersion=<version>` and the token header. The response is the changeset it created: check its diff, then open the public page and look at the picture. On Windows use `curl.exe` for paths with Cyrillic letters (see Testing, "Uploads") and for a Ukrainian `-F summary=…`: Git Bash's curl sends it as `???`, and the history keeps that.
+- **Comment illustration:** the same call to `…/media/comment`.
+- **Move or remove an image** with an ordinary changeset: `set.handoutUrl` (or `commentAttachmentUrl`) = a URL already used in the package, or `null`. A file nothing references any more is deleted after the commit.
+- **Blocks:** fix a wrong grouping with `addBlock`, `deleteBlock` and `moveBlock` (ЩДК only; structural, so refused when the package has results).
+- **A broken draft the agent imported itself:** fix it with changesets when possible; otherwise `delete_package` (drafts only, with `expectedVersion`; the history goes with it). Confirm with Ivan that it is the right package id first.
+- Uploads and deletions share the write budget (40 calls/min).
 
 ## Testing changes to the MCP server
 

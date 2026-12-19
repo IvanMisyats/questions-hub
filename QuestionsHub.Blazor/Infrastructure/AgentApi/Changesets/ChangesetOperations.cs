@@ -35,7 +35,8 @@ public sealed record SetQuestionAuthorsOp(int Index, int QuestionId, IReadOnlyLi
 
 // Structural operations. Positions are 0-based within the target container (a tour's questions
 // outside blocks, or one block); null appends. Entities created in a changeset cannot be referenced
-// by later operations of the same changeset (they have no id yet) — addTour takes its questions inline.
+// by later operations of the same changeset (they have no id yet) — addTour takes its questions inline,
+// addBlock takes existing questions by id.
 
 /// <param name="Authors">Null prefills like the editor (block editors, else tour editors, else shared package editors).</param>
 public sealed record AddQuestionOp(int Index, int TourId, int? BlockId, int? Position, FieldSet? Set, IReadOnlyList<AuthorRef>? Authors)
@@ -51,6 +52,16 @@ public sealed record AddTourOp(int Index, int? Position, string? Type, FieldSet?
 public sealed record DeleteTourOp(int Index, int TourId) : ChangesetOperation(Index);
 public sealed record MoveTourOp(int Index, int TourId, int Position) : ChangesetOperation(Index);
 public sealed record SetTourTypeOp(int Index, int TourId, string Type) : ChangesetOperation(Index);
+
+/// <param name="Position">0-based among the tour's blocks; null appends.</param>
+/// <param name="QuestionIds">
+/// Null (omitted): a tour without blocks gives the new block all of its questions, a tour with blocks an empty one.
+/// A list (only for a tour with blocks): the questions of this tour the block takes.
+/// </param>
+public sealed record AddBlockOp(int Index, int TourId, int? Position, FieldSet? Set, IReadOnlyList<AuthorRef>? Editors,
+    IReadOnlyList<int>? QuestionIds) : ChangesetOperation(Index);
+public sealed record DeleteBlockOp(int Index, int BlockId) : ChangesetOperation(Index);
+public sealed record MoveBlockOp(int Index, int BlockId, int Position) : ChangesetOperation(Index);
 
 /// <summary>
 /// The <c>set</c> object of an update operation. An absent key leaves the field unchanged; an
@@ -118,13 +129,15 @@ public static class ChangesetParser
     public const int MaxAuthorRefs = 20;
     public const int MaxTags = 30;
     public const int MaxNewTourQuestions = 30;
+    public const int MaxBlockQuestionIds = 200;
 
     /// <summary>Every operation the parser accepts (names are case-insensitive), as documented.</summary>
     public static readonly IReadOnlyList<string> OperationNames =
     [
         "updatePackage", "setPackageEditors", "setSharedEditors", "setNumberingMode", "setTags",
         "updateTour", "setTourEditors", "updateBlock", "setBlockEditors", "updateQuestion", "setQuestionAuthors",
-        "addQuestion", "deleteQuestion", "moveQuestion", "addTour", "deleteTour", "moveTour", "setTourType"
+        "addQuestion", "deleteQuestion", "moveQuestion", "addTour", "deleteTour", "moveTour", "setTourType",
+        "addBlock", "deleteBlock", "moveBlock"
     ];
 
     public static List<ChangesetOperation> Parse(JsonElement operations)
@@ -181,6 +194,11 @@ public static class ChangesetParser
             "movetour" => new MoveTourOp(index, props.RequiredInt("tourId"), props.OptionalPosition("position")
                 ?? throw new ChangesetValidationException(index, "Missing required property 'position'.")),
             "settourtype" => new SetTourTypeOp(index, props.RequiredInt("tourId"), props.RequiredString("type")),
+            "addblock" => new AddBlockOp(index, props.RequiredInt("tourId"), props.OptionalPosition("position"),
+                props.OptionalSet(), props.OptionalAuthors("editors"), props.OptionalIds("questionIds", MaxBlockQuestionIds)),
+            "deleteblock" => new DeleteBlockOp(index, props.RequiredInt("blockId")),
+            "moveblock" => new MoveBlockOp(index, props.RequiredInt("blockId"), props.OptionalPosition("position")
+                ?? throw new ChangesetValidationException(index, "Missing required property 'position'.")),
             _ => throw new ChangesetValidationException(index,
                 $"Unknown operation '{op}'. Operations: {string.Join(", ", OperationNames)}.")
         };
@@ -258,6 +276,33 @@ public static class ChangesetParser
             return value.Value.ValueKind == JsonValueKind.Number && value.Value.TryGetInt32(out var number) && number >= 0
                 ? number
                 : throw new ChangesetValidationException(_index, $"'{name}' must be a non-negative integer or null.");
+        }
+
+        /// <summary>
+        /// An optional array of distinct entity ids: absent or null → null; <c>[]</c> stays an empty list
+        /// (given, but naming nothing).
+        /// </summary>
+        public List<int>? OptionalIds(string name, int max)
+        {
+            var value = Take(name);
+            if (value is null || value.Value.ValueKind == JsonValueKind.Null)
+                return null;
+            if (value.Value.ValueKind != JsonValueKind.Array)
+                throw new ChangesetValidationException(_index, $"'{name}' must be an array of positive integer ids.");
+            if (value.Value.GetArrayLength() > max)
+                throw new ChangesetValidationException(_index, $"At most {max} entries in '{name}'.");
+
+            var result = new List<int>();
+            foreach (var item in value.Value.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Number || !item.TryGetInt32(out var id) || id <= 0)
+                    throw new ChangesetValidationException(_index, $"'{name}' must be an array of positive integer ids.");
+                if (result.Contains(id))
+                    throw new ChangesetValidationException(_index, $"Id {id} is listed twice in '{name}'.");
+                result.Add(id);
+            }
+
+            return result;
         }
 
         public string? OptionalString(string name)

@@ -91,6 +91,41 @@ public class AgentApiReferenceTests
     }
 
     [Fact]
+    public void MediaFields_AreExplained_WhereAgentsLook()
+    {
+        foreach (var text in new[] { AgentApiReference.Instructions, AgentMcpTools.ApplyChangesetDescription, AgentApiReference.Text })
+        {
+            text.Should().Contain("handoutUrl").And.Contain("commentAttachmentUrl")
+                .And.Contain("already used in this package").And.NotContain("cannot be changed");
+        }
+
+        AgentApiReference.Text.Should().Contain("#### Media fields")
+            .And.Contain("PUT /api/v1/manage/packages/{id}/questions/{questionId}/media/handout");
+    }
+
+    [Fact]
+    public void MediaUpload_IsDocumented_AndImagesNoLongerNeedAReimport()
+    {
+        AgentApiReference.Instructions.Should().Contain("PUT /api/v1/manage/packages/{id}/questions/{questionId}/media/handout")
+            .And.NotContain("cannot add images");
+        AgentApiReference.Text.Should().Contain("### Media upload")
+            .And.Contain("`PUT /api/v1/manage/packages/{id}/questions/{questionId}/media/{target}`")
+            .And.Contain("-F \"file=@table.png\"")
+            .And.NotContain("cannot create media");
+    }
+
+    [Fact]
+    public void Blocks_AreEditedWithChangesets_NotByAReimport()
+    {
+        AgentApiReference.Instructions.Should().Contain("addBlock").And.Contain("questions, tours and blocks")
+            .And.NotContain("cannot add blocks");
+        AgentApiReference.Text.Should().NotContain("cannot create blocks")
+            .And.Contain("`created` lists new questions, tours and blocks")
+            .And.Contain("a block's is `{ id, tourId, orderIndex, name, preamble, editors, questionIds }`")
+            .And.Contain("`moveTour`, `setTourType`, `addBlock`, `deleteBlock`, `moveBlock`) are rejected");
+    }
+
+    [Fact]
     public void QhubFormat_IsTheFormatDocWithItsSchema()
     {
         var text = QhubFormatReference.Text;

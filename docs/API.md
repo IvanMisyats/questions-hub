@@ -342,7 +342,8 @@ Authorization: Bearer qh_pat_…
 | Nginx | Per IP | 150 req/min on `/api/v1/manage/` and `/mcp` (burst 50) |
 | ASP.NET, before authentication | Per IP | 150 req/min |
 | ASP.NET, after authentication | Per token | 120 requests/min (except exports) |
-| Shared write budget | Per token | 20 calls/min across changesets (applies **and** dry runs) and results attach/reload/delete, REST and MCP combined |
+| Shared write budget | Per token | 40 calls/min across changesets (applies **and** dry runs), media uploads (one each, its changeset included), results attach/reload/delete and draft deletions, REST and MCP combined |
+| Media uploads in progress | Per user (all tokens share it) and per server | At most 2 per user and 4 on the server at once (`429` / `503`, `Retry-After: 5`); the body must arrive within 10 minutes (`408`) |
 | Import uploads | Per user (all tokens share it) | 10/hour, counted only for uploads that pass the checks (scope, package list, unfinished jobs); at most 3 unfinished jobs (queued, running, waiting for retry, or still uploading) |
 | Exports | Per token | 60/min on `GET /packages/{id}/export` (304s included), instead of the 120/min budget |
 
@@ -355,6 +356,7 @@ Authorization: Bearer qh_pat_…
 | `GET /api/v1/manage/me` | read | The user (id, name, roles) and the token (name, scope, expiry, package list) |
 | `GET /api/v1/manage/packages?status=&search=&page=&pageSize=` | read | Packages the token can edit (drafts included), newest first; `status` = `draft`/`published`/`archived`; `search` = part of the title (case-insensitive); `pageSize` ≤ 50 |
 | `GET /api/v1/manage/packages/{id}` | read | The full editable tree and its `version` |
+| `DELETE /api/v1/manage/packages/{id}?expectedVersion=` | readWrite | Delete a **draft** permanently, with its media, import job and history (see [Deleting a draft](#deleting-a-draft)) |
 | `GET /api/v1/manage/packages/{id}/export` | read | The package as a `.qhub` archive (see [Export](#export-qhub)) |
 | `POST /api/v1/manage/imports` | readWrite, unrestricted | Upload a DOCX or `.qhub` → 202 with the import job and `Location` |
 | `GET /api/v1/manage/imports/{jobId}` | read, unrestricted | The user's import job (admins too: owner only) |
@@ -364,6 +366,7 @@ Authorization: Bearer qh_pat_…
 | `POST /api/v1/manage/packages/{id}/changesets` | readWrite | Apply or preview a changeset |
 | `GET /api/v1/manage/packages/{id}/changesets?page=&pageSize=` | read | Applied changesets, newest first (see [History](#history)) |
 | `GET /api/v1/manage/packages/{id}/changesets/{changesetId}` | read | One changeset: operations, diff, warnings |
+| `PUT /api/v1/manage/packages/{id}/questions/{questionId}/media/{target}` | readWrite | Upload a file to a question's Роздатка (`handout`) or Ілюстрація до коментаря (`comment`), applied as a changeset (see [Media upload](#media-upload)) |
 | `GET /api/v1/manage/packages/{id}/results` | read | Results sources, oldest first |
 | `POST /api/v1/manage/packages/{id}/results` | readWrite | Attach a source and synchronously load supported platforms |
 | `POST /api/v1/manage/packages/{id}/results/{sourceId}/reload` | readWrite | Synchronously reload a source |
@@ -380,7 +383,7 @@ Like the public detail, plus everything needed to address changes: ids, `orderIn
 - **Game types.** «Що? Де? Коли?» (ЩДК, `gameType: "www"`): tours of numbered questions; one tour may be the warmup (`type: "warmup"`, розминка, always first) and one the shootout (`"shootout"`, перестрілка, always last). «Своя гра» (`"shvager"`): every tour is a theme — its `title` is the theme name and a question's `number` is its value, set by position (normally five questions: 10, 20, 30, 40, 50; a sixth would be 60). Non-numeric values such as a reserve question's `10-30` are kept as they are.
 - **Structure.** Package → tours → optional blocks → questions. A tour either has blocks (then every question belongs to one) or none. `numberingMode` (ЩДК): `global` (numbers run through the regular tours and the shootout), `perTour` (restart at 1 in each tour) or `manual` (numbers are typed by hand and never recomputed). The warmup always restarts at 1 and does not advance the global count, so a package can have both a warmup question 1 and a regular question 1 — identify a question by its tour as well.
 - **Finding what to change.** People name questions by tour and displayed number («тур 2, питання 17», «тема "Річки", 30»). Look the `id` up in the package tree — never guess ids.
-- **Question fields** (label in the editor → field): Текст → `text`; Відповідь → `answer`; Залік → `acceptedAnswers`; Незалік → `rejectedAnswers`; Коментар → `comment`; Джерело → `source`; Автори → `authors`; Роздатка → `handoutText` (its picture: `handoutUrl`); Вказівка ведучому → `hostInstructions` (ЩДК); Форма → `answerForm` (Своя гра); Ілюстрація до коментаря → `commentAttachmentUrl`. Media URLs cannot be changed through the API.
+- **Question fields** (label in the editor → field): Текст → `text`; Відповідь → `answer`; Залік → `acceptedAnswers`; Незалік → `rejectedAnswers`; Коментар → `comment`; Джерело → `source`; Автори → `authors`; Роздатка → `handoutText` (its picture: `handoutUrl`); Вказівка ведучому → `hostInstructions` (ЩДК); Форма → `answerForm` (Своя гра); Ілюстрація до коментаря → `commentAttachmentUrl`. Media URLs are absolute in the tree; a changeset can remove, move or copy them ([Media fields](#media-fields)), a new file is uploaded separately ([Media upload](#media-upload)).
 - **People.** Question `authors`; tour (theme) and block `editors`; package `editors`. The package-level `editors` list is the one the site shows only when `sharedEditors` is `true`; when it is `false` the site shows the editors of the tours and blocks, so change those (`setTourEditors`, `setBlockEditors`) — the stored package list may be empty or outdated then.
 - **Text.** Content is Ukrainian; keep the wording exactly as given (the API normalizes apostrophes, dashes and whitespace itself). Stress marks (a combining acute accent, U+0301, as in «о́піки») are part of the text: kept exactly as sent, never added or removed by the API.
 - **Editing a field.** `set` replaces a field's whole value. To add to a field — another accepted answer, a sentence in a comment — send the current value with the addition. `acceptedAnswers` (Залік) and `rejectedAnswers` (Незалік) are free text: variants separated by `; `, ending with a period. «точна відповідь.» in Залік means that only the exact answer is accepted, so it no longer applies once another variant is accepted.
@@ -412,11 +415,67 @@ Exactly one `file` (`.docx` or `.qhub`, ≤ 50 MiB) and one `gameType` (`www`/`s
 
 The **202** response and polling `GET /imports/{jobId}` return `jobId`, `fileName`, `requestedGameType`, `status`, `currentStep`, `progress`, `createdAt`, `startedAt`, `finishedAt`, `nextRetryAt`, `packageId`, `errorMessage`, and `warnings` (always a string array). Dates are UTC. Poll the `Location` every few seconds until `succeeded` or `failed`; `queued`, `running` and `retrying` are unfinished. `retrying` means a failed attempt has a retry scheduled and attempts left. Warnings are the parser's Ukrainian messages; review them even on success.
 
-A successful import creates a **Draft owned by the user** (while it runs, the job also shows in the site's import list). Read it with `get_package` (`GET /packages/{packageId}`), compare it with the source, and fix it with changesets. Changesets cannot create media or blocks: re-upload a corrected `.qhub` instead and delete the broken draft in the UI. **Fix structure before attaching results.**
+A successful import creates a **Draft owned by the user** (while it runs, the job also shows in the site's import list). Read it with `get_package` (`GET /packages/{packageId}`), compare it with the source, and fix it with changesets. A missing or wrong image (or audio, video) is fixed in place: upload the file to its question with [Media upload](#media-upload); move or remove one with a changeset ([Media fields](#media-fields)). Blocks are added, removed and reordered with changesets too (`addBlock`, `deleteBlock`, `moveBlock`). If an import came out too broken to fix and a corrected file was imported again, delete the broken draft yourself ([Deleting a draft](#deleting-a-draft)) — only a draft you are sure is the broken one. **Fix structure before attaching results.**
 
 The POST is **not idempotent**: after a lost response, check `GET /imports` before retrying.
 
 Errors are JSON `{ "error": "…" }`: **400** malformed/non-multipart form, missing/duplicate fields or invalid game type; **403** restricted token (all three routes) or read-only upload; **404** unknown/foreign job; **408** the upload took over 10 minutes; **413** request too large; **422** invalid extension, empty file or file over 50 MiB (Ukrainian validation message); **429** hourly budget or unfinished-job limit (`Retry-After`). Parser failures after acceptance appear in the job's `errorMessage`, not as HTTP errors.
+
+### Media upload
+
+Puts a new file (an image, video or audio) on one question — its Роздатка (`handout` → field `handoutUrl`) or Ілюстрація до коментаря (`comment` → `commentAttachmentUrl`) — replacing the file it had. REST only (a tool call cannot carry a file), `readWrite` scope.
+
+```bash
+curl -fsS -X PUT -H "Authorization: Bearer $QH_TOKEN" -F "file=@table.png" -F expectedVersion=… \
+  https://questions.com.ua/api/v1/manage/packages/512/questions/501/media/handout
+```
+
+`PUT /api/v1/manage/packages/{id}/questions/{questionId}/media/{target}`, `target` = `handout` or `comment` (case-insensitive), body `multipart/form-data` with these parts and no others:
+
+| Part | Meaning |
+|---|---|
+| `file` | Required, exactly one: the file with its name — the extension sets the type |
+| `expectedVersion` | Optional, recommended: the package `version`; if the package changed since → `409`, nothing is saved |
+| `summary` | Optional (≤ 500 chars), shown in the history. Default: the field and the file's name, e.g. «Роздатка: table.png» / «Ілюстрація до коментаря: table.png» |
+
+- **Files.** Images `.jpg`/`.jpeg`, `.png`, `.gif`, `.webp` up to 10 MiB; video `.mp4`, `.webm` up to 50 MiB; audio `.mp3`, `.ogg`, `.wav` up to 20 MiB; the whole request up to 55 MiB. A text part over 4096 characters is refused (`400`) without reading the rest of it. The content must match the extension: the file's first bytes are checked (a JPEG named `.png`, or text named `.png`, is refused) — convert or rename the file to its real type.
+- **One changeset.** The file is saved under a new random name and set on the question by a one-operation changeset — `{ "op": "updateQuestion", "questionId": 501, "set": { "handoutUrl": "/media/<name>" } }` — with the usual lock, version check and history entry. The file the question had is then deleted if no other question uses it. If the changeset is refused, the new file is deleted.
+- **Checks first.** Scope, the package (`404` outside the token's rights), the question (`404` unless it is in this package), the uploads in progress (at most 2 per user across all tokens, 4 on the server) and the write budget are checked before the body is read; a refused upload does not use the budget. The body must arrive within 10 minutes.
+- **Not idempotent** (there is no `requestId`): a retry uploads the file again and replaces the image with the same content. Send `expectedVersion`, so a retry after a lost response gets `409` instead; then re-read the package — if the question has a new file and the history the upload's summary, the first attempt went through.
+- Allowed when results are attached (a field edit). Move, copy or remove a file with a changeset ([Media fields](#media-fields)).
+
+Response **200** — the file's absolute URL and the [changeset response](#response) (its `versionAfter` is the next `expectedVersion`):
+
+```json
+{
+  "mediaUrl": "https://questions.com.ua/media/3f9c…e1.png",
+  "changeset": {
+    "changesetId": 43, "dryRun": false, "replayed": false, "versionBefore": "a3f9…", "versionAfter": "7c21…",
+    "changes": [ { "operationIndex": 0, "entity": "question", "id": 501, "label": "Тур 1, запитання 3", "field": "handoutUrl",
+      "before": null, "after": "/media/3f9c…e1.png", "kind": null, "snapshot": null } ],
+    "created": [], "warnings": [], "totalQuestions": 37
+  }
+}
+```
+
+Errors are JSON `{ "error": "…" }`: **400** not `multipart/form-data`, a malformed form, a missing, duplicate or unknown part, a text part over 4096 characters, `summary` over 500 characters, or a `target` other than `handout`/`comment`; **401** missing or invalid token; **403** read-only token; **404** package outside the token's rights, or a question not in this package; **408** the body took over 10 minutes; **409** stale `expectedVersion`; **413** request over 55 MiB; **422** the file is refused (Ukrainian message: type, empty, too large, content not matching the extension), or the changeset refused its operation (`operationIndex`, e.g. the question was deleted meanwhile); **429** write budget (`Retry-After`), or 2 uploads of the user already in progress (`Retry-After: 5`); **500** the file could not be saved; **503** busy: 4 uploads in progress on the server, or another change being applied to the package (`Retry-After: 5`).
+
+### Deleting a draft
+
+`DELETE /api/v1/manage/packages/{id}` (MCP: `delete_package`) deletes a **draft** permanently. `readWrite` scope.
+
+```bash
+curl -fsS -X DELETE -H "Authorization: Bearer $QH_TOKEN" \
+  "https://questions.com.ua/api/v1/manage/packages/512?expectedVersion=a3f9…"
+```
+
+- **Drafts only.** A published or archived package is refused with `409`: its owner deletes it in the package editor.
+- **Irreversible.** The package goes with its tours, blocks and questions, its import job, any attached results and its **change history** (the deletion itself is only recorded in the server log). Its media files are deleted from the server, except a file that a question of another package also uses.
+- **`expectedVersion`** (optional query parameter, recommended): the package `version` from `get_package`. If the package changed since → `409` and nothing is deleted. An empty value never matches.
+- **Typical use:** an import came out too broken to fix with changesets, the corrected file was imported as a new draft, and the broken draft has to go. Delete only a draft you are sure is the broken one — its id from that import job (`packageId`), checked with `get_package`; when in doubt, ask the user.
+- Every call with a `readWrite` token counts against the shared write budget, also one refused with `404`, `409` or `503`.
+
+Response **204** with no body. Errors are JSON `{ "error": "…" }`: **401** missing or invalid token; **403** read-only token; **404** package outside the token's rights (or missing); **409** not a draft, or a stale `expectedVersion`; **429** write budget (`Retry-After`); **503** busy — another change is being applied to the package (`Retry-After: 5`).
 
 ### Tournament results
 
@@ -522,19 +581,32 @@ Common rules (violations → `422` with the operation index):
 | `setTourEditors` | `tourId`, `authors` | Своя гра: a theme that had no editor fills its author-less questions |
 | `updateBlock` | `blockId`, `set`: `name`, `preamble` | |
 | `setBlockEditors` | `blockId`, `authors` | |
-| `updateQuestion` | `questionId`, `set`: `text`, `answer`, `hostInstructions` (ЩДК), `handoutText`, `acceptedAnswers`, `rejectedAnswers`, `answerForm` (Своя гра), `comment`, `source`, `number` | `text`/`answer` cannot be `null` (use `""`, which warns). `number` only in ЩДК packages with `manual` numbering. Media cannot be changed through the API. |
+| `updateQuestion` | `questionId`, `set`: `text`, `answer`, `hostInstructions` (ЩДК), `handoutText`, `acceptedAnswers`, `rejectedAnswers`, `answerForm` (Своя гра), `comment`, `source`, `number`, `handoutUrl`, `commentAttachmentUrl` | `text`/`answer` cannot be `null` (use `""`, which warns). `number` only in ЩДК packages with `manual` numbering. Media URLs: see [Media fields](#media-fields). |
 | `setQuestionAuthors` | `questionId`, `authors` | |
-| `addQuestion` | `tourId`, `blockId`?, `position`?, `set`?, `authors`? | `blockId` is required for (and must belong to) a tour with blocks, forbidden otherwise. Without `authors`: in a block → that block's editors (none if it has none); outside blocks → tour editors, else the package editors when shared. `authors: []` creates it without authors. |
+| `addQuestion` | `tourId`, `blockId`?, `position`?, `set`?, `authors`? | `set` takes the fields of `updateQuestion`, media included. `blockId` is required for (and must belong to) a tour with blocks, forbidden otherwise. Without `authors`: in a block → that block's editors (none if it has none); outside blocks → tour editors, else the package editors when shared. `authors: []` creates it without authors. |
 | `deleteQuestion` | `questionId` | Media files are kept |
 | `moveQuestion` | `questionId`, `tourId`, `blockId`?, `position`? | Across tours and blocks |
 | `addTour` | `position`?, `type`?, `set`?, `editors`?, `questions`? (≤ 30 × `{ set?, authors? }`) | A new tour/theme with its questions in one operation. A second warmup/shootout is rejected (use `setTourType`). |
-| `deleteTour` | `tourId` | Deletes its blocks and questions |
+| `deleteTour` | `tourId` | Deletes its blocks and questions; media files are kept |
 | `moveTour` | `tourId`, `position` (required) | Reported as `orderIndex` changes |
 | `setTourType` | `tourId`, `type`: `regular` / `warmup` / `shootout` | At most one warmup and one shootout: the tour that had the type becomes regular. Своя гра themes are always regular. |
+| `addBlock` | `tourId`, `position`?, `set`? (`name`, `preamble`), `editors`?, `questionIds`? (≤ 200) | ЩДК only. A tour **without** blocks: the new block takes all of the tour's questions in order (numbers unchanged), and `questionIds` must be omitted. A tour **with** blocks: the block takes the listed questions of this tour (also ones a block added earlier in the changeset took), keeping their order in the tour; omitted = an empty block. `position` is 0-based among the tour's blocks. Question authors are not changed. |
+| `deleteBlock` | `blockId` | The tour's only block: its questions return to the tour, numbers unchanged. Any other block must be empty: move its questions to another block first (`moveQuestion`) or delete them. |
+| `moveBlock` | `blockId`, `position` (required) | Reorders the tour's blocks; its questions are renumbered in the new order. Reported as `orderIndex` changes |
 
-Positions are 0-based within the target container (a tour's questions outside blocks, or one block); omitted (where optional) = append; past the end = append. After structural operations questions and tours are renumbered (warmup first, shootout last; Своя гра values follow positions, ranges like `10-30` are kept). In `manual` numbering existing numbers are kept and a new question gets `"0"` unless `set.number` is given. Entities created by a changeset cannot be referenced by later operations of the same changeset — use `addTour.questions` to create a theme with its questions.
+Positions are 0-based within the target container (a tour's questions outside blocks, or one block); omitted (where optional) = append; past the end = append. After structural operations questions and tours are renumbered (warmup first, shootout last; Своя гра values follow positions, ranges like `10-30` are kept). In `manual` numbering existing numbers are kept and a new question gets `"0"` unless `set.number` is given. Entities created by a changeset cannot be referenced by later operations of the same changeset — use `addTour.questions` to create a theme with its questions, and `addBlock.questionIds` to fill a new block (no later `addQuestion` or `moveQuestion` can name it).
 
-**Structural operations** (`addQuestion`, `deleteQuestion`, `moveQuestion`, `addTour`, `deleteTour`, `moveTour`, `setTourType`) are rejected when tournament results are attached to the package (`hasResults: true`): per-question statistics are mapped by position. Make such changes in the editor.
+**Structural operations** (`addQuestion`, `deleteQuestion`, `moveQuestion`, `addTour`, `deleteTour`, `moveTour`, `setTourType`, `addBlock`, `deleteBlock`, `moveBlock`) are rejected when tournament results are attached to the package (`hasResults: true`): per-question statistics are mapped by position. Make such changes in the editor.
+
+#### Media fields
+
+`handoutUrl` (the file of Роздатка) and `commentAttachmentUrl` (Ілюстрація до коментаря) are set like other fields, in `updateQuestion`, `addQuestion` and `addTour.questions[]`:
+
+- `null` removes the file from the question.
+- Any other value must be the URL of a media file already used in this package (by any question of it, in either field, when the changeset started): as the package tree shows it (`https://questions.com.ua/media/<name>`) or as the path `/media/<name>`. So one changeset can move an image (set it on the new question, `null` on the old one), copy it or swap two, also from a question deleted earlier in the same changeset. Anything else → `422`. The diff shows the stored path `/media/<name>`; an external URL kept from an import can only be removed.
+- Once the changeset is applied, a file it replaced or removed is deleted from the server if no question uses it any more (a dry run deletes nothing). `deleteQuestion` and `deleteTour` keep media files.
+- A **new** file is uploaded to one question with `PUT /api/v1/manage/packages/{id}/questions/{questionId}/media/handout` (or `…/media/comment`): REST only, with the same token (see [Media upload](#media-upload)).
+- Media edits are field edits: allowed when results are attached.
 
 #### Response
 
@@ -564,9 +636,9 @@ Positions are 0-based within the target container (a tour's questions outside bl
 
 Every property is always present (`null` when not applicable).
 
-- Every change is listed with the operation that caused it; renumbering side effects have `operationIndex: null`. Question moves have `field: "location"` with `{ tourId, blockId, position }`; tour moves show as `orderIndex` changes.
-- Added entities have `kind: "added"` and a `snapshot` of their final state; deleted ones `kind: "deleted"` and a full `snapshot` of what was removed. Ids of new entities are `null` in a dry run.
-- `created` lists new questions and tours. Authors and tags that a changeset creates (referenced by a name that does not exist yet) are reported in `warnings` — `New author 'Ім'я Прізвище' will be created …` — so check their spelling in the preview.
+- Every change is listed with the operation that caused it; renumbering side effects have `operationIndex: null`. Question moves (also into or out of a block by `addBlock`/`deleteBlock`) have `field: "location"` with `{ tourId, blockId, position }`; tour and block moves show as `orderIndex` changes. In a dry run a block that `addBlock` creates has no id yet: its snapshot shows `id: null`, and so does the `blockId` of each question moved into it (the snapshot's `questionIds` lists them). The applied changeset shows the real id.
+- Added entities have `kind: "added"` and a `snapshot` of their final state; deleted ones `kind: "deleted"` and a full `snapshot` of what was removed. Ids of new entities are `null` in a dry run. A question's snapshot has all its fields with `tourId`, `blockId` and `authors`; a tour's has its fields, `editors`, `blocks` and `questions`; a block's is `{ id, tourId, orderIndex, name, preamble, editors, questionIds }` — its questions by id, in order (a deleted block's questions are not deleted).
+- `created` lists new questions, tours and blocks. Authors and tags that a changeset creates (referenced by a name that does not exist yet) are reported in `warnings` — `New author 'Ім'я Прізвище' will be created …` — so check their spelling in the preview.
 - `versionAfter` is the package `version` after the changeset (`null` on a dry run; `changesetId` is `null` too) — use it as the next `expectedVersion`. For a dry run use `versionBefore`.
 
 #### History
@@ -616,6 +688,7 @@ claude mcp add --transport http questions-hub https://questions.com.ua/mcp \
 | `whoami` | `GET /me` |
 | `list_packages` (`status`?, `search`?, `page`?, `pageSize`?) | `GET /packages` |
 | `get_package` (`packageId`) | `GET /packages/{id}` |
+| `delete_package` (`packageId`, `expectedVersion`?) | `DELETE /packages/{id}` (readWrite; drafts only) |
 | `search_authors` (`search`), `search_tags` (`search`) | `GET /authors`, `GET /tags` |
 | `apply_changeset` (`packageId`, `operations`, `dryRun` = **true** by default, `requestId`?, `expectedVersion`?, `summary`?) | `POST /packages/{id}/changesets` |
 | `list_changesets` (`packageId`, `page`?, `pageSize`?), `get_changeset` (`packageId`, `changesetId`) | history endpoints |
@@ -627,9 +700,9 @@ claude mcp add --transport http questions-hub https://questions.com.ua/mcp \
 | `get_api_reference` | this section of the documentation |
 | `get_qhub_format` (also the resource `questions-hub://docs/qhub-format`) | the `.qhub` format and the JSON Schema of `package.json` |
 
-**Files do not go through MCP**: a tool call cannot carry a local file. Upload an import and download an export with REST and the same token (`curl`, see [Import](#import) and [Export](#export-qhub)); follow the import with `get_import`.
+**Files do not go through MCP**: a tool call cannot carry a local file. Upload an import, upload a question's image (or audio, video) and download an export with REST and the same token (`curl`, see [Import](#import), [Media upload](#media-upload) and [Export](#export-qhub)); follow the import with `get_import`, check a media upload with `get_package`.
 
-Unlike REST, `apply_changeset` previews unless `dryRun: false` is passed. Results are returned both as JSON text and as structured content. Failures are tool errors carrying the REST error message (operation errors contain `Operation N: …`); `apply_changeset` with a read-only token is a tool error. Bodies are capped at 512 KB like the REST changeset endpoint.
+Unlike REST, `apply_changeset` previews unless `dryRun: false` is passed. Results are returned both as JSON text and as structured content. Failures are tool errors carrying the REST error message (operation errors contain `Operation N: …`); `apply_changeset` and the other writing tools with a read-only token are tool errors. Bodies are capped at 512 KB like the REST changeset endpoint.
 <!-- agent-reference:end -->
 
 ### Agent API implementation
@@ -642,6 +715,8 @@ Design, decisions and review notes: `docs/AGENT_API_PLAN.md`.
 | Changeset parser, engine, transactional service | `Infrastructure/AgentApi/Changesets/` |
 | Endpoints | `Controllers/Api/Manage/` (read side shared with MCP: `Infrastructure/AgentApi/AgentPackageReader.cs`) |
 | Imports, exports | `Infrastructure/AgentApi/AgentImportService.cs`, `AgentPackageExporter.cs`; `Infrastructure/Import/` (pipeline, `ImportJobLifecycle`, limits), `Infrastructure/Export/QhubExporter.cs` |
+| Media upload | `Controllers/Api/Manage/ManageMediaController.cs` (reads the form only after the checks), `Infrastructure/AgentApi/AgentMediaService.cs` (checks, save, changeset via `ExecutePrecharged`), `Infrastructure/Media/MediaSignature.cs` |
+| Draft deletion | `ManagePackagesController.Delete`, `Infrastructure/AgentApi/AgentPackageDeleter.cs` (package lock; checks and row delete in one Repeatable Read transaction); the deletion itself is `PackageService.StagePackageDeletion` + `CompletePackageDeletion` (files, caches), shared with the editor's delete |
 | MCP tools | `Infrastructure/AgentApi/Mcp/AgentMcpTools.cs` (mapped by `MapAgentMcp`) |
 | Entities | `Domain/PersonalAccessToken.cs`, `Domain/PackageChangeset.cs` |
 | Token UI | `Components/Account/AgentTokens.razor`, `Components/Pages/Admin/AgentTokensAdmin.razor` |

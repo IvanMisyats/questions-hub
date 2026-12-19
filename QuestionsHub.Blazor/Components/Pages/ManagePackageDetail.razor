@@ -487,7 +487,7 @@
                                                 {
                                                     var blockNumber = tour.Blocks.OrderBy(b => b.OrderIndex).ToList().IndexOf(block) + 1;
                                                     var isBlockExpanded = IsBlockExpanded(block.Id);
-                                                    <div class="card mb-3 block-item" data-block-id="@block.Id">
+                                                    <div @key="block.Id" class="card mb-3 block-item" data-block-id="@block.Id">
                                                         <div class="card-header d-flex justify-content-between align-items-center py-2">
                                                             <div class="d-flex align-items-center gap-2">
                                                                 <span class="block-drag-handle" title="Перетягніть для зміни порядку">
@@ -1381,28 +1381,19 @@
             _saveStatus = "Зміна порядку блоків...";
             StateHasChanged();
 
-            var tour = _package.Tours.FirstOrDefault(t => t.Id == tourId);
-            if (tour == null) return;
+            if (_package.Tours.All(t => t.Id != tourId)) return;
 
-            await using var context = await DbContextFactory.CreateDbContextAsync();
-
-            // Update block order indices based on new order
-            for (int i = 0; i < blockIds.Length; i++)
+            // Saved in two steps by the service: blocks are unique by (tour, position)
+            var result = await PackageManagement.ReorderBlocks(tourId, blockIds);
+            if (!result.Success)
             {
-                var block = tour.Blocks.FirstOrDefault(b => b.Id == blockIds[i]);
-                if (block != null)
-                {
-                    block.OrderIndex = i;
-
-                    var dbBlock = await context.Blocks.FindAsync(block.Id);
-                    if (dbBlock != null)
-                    {
-                        dbBlock.OrderIndex = i;
-                    }
-                }
+                // Put the dragged blocks back where the database still has them
+                await ReloadPackageData();
+                _needsSortableInit = true;
+                _saveStatus = $"Помилка: {result.ErrorMessage}";
+                StateHasChanged();
+                return;
             }
-
-            await context.SaveChangesAsync();
 
             // Renumber, reload and reinitialize sortables
             await RenumberAndReload();

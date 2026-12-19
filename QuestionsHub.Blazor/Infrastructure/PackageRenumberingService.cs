@@ -216,12 +216,22 @@ public class PackageRenumberingService(IDbContextFactory<QuestionsHubDbContext> 
             return tour.Questions.OrderBy(q => q.OrderIndex).ToList();
         }
 
-        // Build a dictionary of block OrderIndex for quick lookup
-        var blockOrderDict = tour.Blocks.ToDictionary(b => b.Id, b => b.OrderIndex);
+        // Block order by id, for questions whose Block navigation is not set. Blocks not saved yet all have
+        // id 0 (the agent API's changeset engine adds several to one tour): they are found by reference instead.
+        var blockOrderById = new Dictionary<int, int>();
+        foreach (var block in tour.Blocks.Where(b => b.Id != 0))
+            blockOrderById.TryAdd(block.Id, block.OrderIndex);
+
+        int BlockOrder(Question q)
+        {
+            if (q.Block != null && tour.Blocks.Contains(q.Block))
+                return q.Block.OrderIndex;
+            return q.BlockId is { } blockId ? blockOrderById.GetValueOrDefault(blockId, int.MaxValue) : int.MaxValue;
+        }
 
         // Sort questions: first by block order (nulls last), then by question order within block
         return tour.Questions
-            .OrderBy(q => q.BlockId.HasValue ? blockOrderDict.GetValueOrDefault(q.BlockId.Value, int.MaxValue) : int.MaxValue)
+            .OrderBy(BlockOrder)
             .ThenBy(q => q.OrderIndex)
             .ToList();
     }

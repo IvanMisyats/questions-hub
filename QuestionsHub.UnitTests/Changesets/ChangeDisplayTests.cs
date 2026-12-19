@@ -76,6 +76,33 @@ public class ChangeDisplayTests
         ChangeDisplay.TourLines(Node("""{ "id": 1, "text": "питання" }""")).Should().BeEmpty("question snapshots have no tour lines");
     }
 
+    [Fact]
+    public void BlockSnapshot_ShowsItsFieldsAndQuestionIds()
+    {
+        var block = Node("""
+            { "id": 5, "tourId": 7, "orderIndex": 1, "name": "Блок А", "preamble": "Тестери",
+              "editors": [ { "id": 2, "name": "Петро Мельник" } ], "questionIds": [ 11, 12 ] }
+            """);
+
+        ChangeDisplay.Summary(block).Should().Be("Блок А (2 запитання)");
+        ChangeDisplay.BlockLines(block).Should().Equal(
+            ("Назва блоку", "Блок А"), ("Преамбула", "Тестери"), ("Редактори", "Петро Мельник"), ("Запитання", "#11, #12"));
+        ChangeDisplay.TourLines(block).Should().BeEmpty("a block snapshot is not a tour");
+        ChangeDisplay.TourQuestions(block).Should().BeEmpty();
+        ChangeDisplay.QuestionLines(block).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void UnnamedEmptyBlockSnapshot_SaysSo()
+    {
+        var block = Node("""{ "id": 6, "name": null, "preamble": null, "editors": [], "questionIds": [] }""");
+
+        ChangeDisplay.Summary(block).Should().Be("0 запитань");
+        ChangeDisplay.BlockLines(block).Should().Equal(("Назва блоку", "без назви"), ("Редактори", "—"), ("Запитання", "немає"));
+        ChangeDisplay.Summary(Node("""{ "name": null, "preamble": "Розминка", "questionIds": [ 1 ] }""")).Should().Be("Розминка (1 запитання)");
+        ChangeDisplay.BlockLines(Node("""{ "id": 1, "text": "питання" }""")).Should().BeEmpty("question snapshots have no block lines");
+    }
+
     [Theory]
     [InlineData("Question 501: 'answer' is empty.", "Запитання 501: поле «Відповідь» порожнє.")]
     [InlineData("A new question has empty 'text'.", "Нове запитання без тексту.")]

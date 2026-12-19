@@ -184,10 +184,11 @@
         <div style="white-space: pre-wrap">@ChangeDisplay.Summary(change.Snapshot)</div>
         <details>
             <summary class="text-muted">Повністю</summary>
-            @foreach (var (label, value) in ChangeDisplay.TourLines(change.Snapshot))
+            @foreach (var (label, value) in ChangeDisplay.TourLines(change.Snapshot).Concat(ChangeDisplay.BlockLines(change.Snapshot)))
             {
                 <div style="white-space: pre-wrap"><span class="text-muted">@label:</span> @value</div>
             }
+            @* A block snapshot lists its questions by id (BlockLines): they outlive the block. *@
             @if (change.Entity == "tour" || questions.Count > 0)
             {
                 @foreach (var question in questions)
@@ -200,7 +201,7 @@
                     </div>
                 }
             }
-            else
+            else if (change.Entity != "block")
             {
                 @foreach (var (label, value) in ChangeDisplay.QuestionLines(change.Snapshot))
                 {

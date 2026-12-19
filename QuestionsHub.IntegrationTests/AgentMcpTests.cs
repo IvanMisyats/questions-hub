@@ -63,9 +63,59 @@ public sealed class AgentMcpTests(PostgresFixture database)
             "whoami", "list_packages", "get_package", "search_authors", "search_tags",
             "apply_changeset", "list_changesets", "get_changeset", "get_api_reference",
             "list_results_sources", "attach_results_source", "reload_results_source", "delete_results_source",
-            "get_qhub_format", "list_imports", "get_import");
+            "get_qhub_format", "list_imports", "get_import", "delete_package");
         tools.Single(t => t.Name == "apply_changeset").ProtocolTool.Annotations!.DestructiveHint.Should().BeTrue();
         tools.Single(t => t.Name == "get_package").ProtocolTool.Annotations!.ReadOnlyHint.Should().BeTrue();
+        var delete = tools.Single(t => t.Name == "delete_package").ProtocolTool.Annotations!;
+        delete.DestructiveHint.Should().BeTrue();
+        delete.IdempotentHint.Should().BeFalse();
+        delete.ReadOnlyHint.Should().BeFalse();
+    }
+
+    [SkippableFact]
+    public async Task DeletePackage_DeletesADraft_AndRefusesPublishedPackagesStaleVersionsAndReadOnlyTokens()
+    {
+        await using var factory = CreateFactory();
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var draft = await TestData.CreatePackage(factory, editor.Id, title: "Чернетка на видалення");
+        var published = await TestData.CreatePackage(factory, editor.Id, PackageStatus.Published);
+        await using var writer = await Connect(factory, await TestData.CreateToken(factory, editor.Id));
+        await using var reader = await Connect(factory, await TestData.CreateToken(factory, editor.Id, TokenScope.Read));
+
+        async Task<(bool IsError, string Text)> Delete(McpClient client, int packageId, string? expectedVersion = null)
+        {
+            var arguments = new Dictionary<string, object?> { ["packageId"] = packageId };
+            if (expectedVersion != null)
+                arguments["expectedVersion"] = expectedVersion;
+            var result = await client.CallToolAsync("delete_package", arguments);
+            return (result.IsError == true, string.Concat(result.Content.OfType<TextContentBlock>().Select(t => t.Text)));
+        }
+
+        var readOnly = await Delete(reader, draft.Id);
+        readOnly.IsError.Should().BeTrue();
+        readOnly.Text.Should().Contain("read-only token");
+
+        var notDraft = await Delete(writer, published.Id);
+        notDraft.IsError.Should().BeTrue();
+        notDraft.Text.Should().Contain("Only drafts can be deleted through the API; this package is published");
+
+        var stale = await Delete(writer, draft.Id, new string('0', 64));
+        stale.IsError.Should().BeTrue();
+        stale.Text.Should().Contain("changed since 'expectedVersion'");
+
+        var version = (await Call(writer, "get_package", new() { ["packageId"] = draft.Id })).Json!["version"]!.GetValue<string>();
+        var deleted = await Delete(writer, draft.Id, version);
+        deleted.IsError.Should().BeFalse(deleted.Text);
+        deleted.Text.Should().Contain($"Draft {draft.Id}").And.Contain("«Чернетка на видалення»").And.Contain("deleted");
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<QuestionsHubDbContext>();
+            (await db.Packages.AnyAsync(p => p.Id == draft.Id)).Should().BeFalse();
+            (await db.Packages.AnyAsync(p => p.Id == published.Id)).Should().BeTrue();
+        }
+        (await Call(writer, "get_package", new() { ["packageId"] = draft.Id })).IsError.Should().BeTrue();
+        (await Delete(writer, draft.Id)).Text.Should().EndWith("Package not found.");
     }
 
     [SkippableFact]

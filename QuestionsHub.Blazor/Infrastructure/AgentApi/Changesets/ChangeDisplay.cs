@@ -88,20 +88,45 @@ public static partial class ChangeDisplay
         return parts.Count == 0 ? location.ToJsonString() : string.Join(", ", parts);
     }
 
-    /// <summary>One line describing an added/deleted entity (question text, or tour + question count).</summary>
+    /// <summary>One line describing an added/deleted entity (question text, or tour/block + question count).</summary>
     public static string Summary(JsonNode? snapshot)
     {
         if (snapshot is not JsonObject entity)
             return "";
 
-        if (entity["questions"] is JsonArray questions)
+        // A tour lists its questions; a block, the ids of its questions.
+        if ((entity["questions"] ?? entity["questionIds"]) is JsonArray questions)
         {
-            var name = (entity["title"] ?? entity["preamble"])?.ToString();
+            var name = new[] { entity["title"], entity["name"], entity["preamble"] }
+                .Select(node => node?.ToString())
+                .FirstOrDefault(text => !string.IsNullOrWhiteSpace(text));
             var count = Plural(questions.Count, "запитання", "запитання", "запитань");
-            return string.IsNullOrWhiteSpace(name) ? count : $"{name} ({count})";
+            return name == null ? count : $"{name} ({count})";
         }
 
         return entity["text"]?.ToString() ?? "";
+    }
+
+    /// <summary>
+    /// The content of a block snapshot (name, preamble, editors, its questions' ids) as (label, value) lines;
+    /// empty for other snapshots.
+    /// </summary>
+    public static List<(string Label, string Value)> BlockLines(JsonNode? snapshot)
+    {
+        var lines = new List<(string, string)>();
+        if (snapshot is not JsonObject block || block["questionIds"] is not JsonArray questionIds)
+            return lines;
+
+        var name = block["name"]?.ToString();
+        lines.Add(("Назва блоку", string.IsNullOrWhiteSpace(name) ? "без назви" : name));
+        var preamble = block["preamble"]?.ToString();
+        if (!string.IsNullOrWhiteSpace(preamble))
+            lines.Add(("Преамбула", preamble));
+        lines.Add(("Редактори", Value("editors", block["editors"])));
+
+        var ids = questionIds.Select(id => id is JsonValue value ? "#" + value : null).OfType<string>().ToList();
+        lines.Add(("Запитання", ids.Count == 0 ? "немає" : string.Join(", ", ids)));
+        return lines;
     }
 
     /// <summary>The full content of a question snapshot as (label, value) lines, empty fields skipped.</summary>

@@ -266,9 +266,9 @@ File size limits are configurable in `appsettings.json`:
 ```json
 {
   "MediaUpload": {
-    "MaxImageSizeBytes": 5242880,    // 5 MB for images
-    "MaxVideoSizeBytes": 52428800,   // 50 MB for videos  
-    "MaxAudioSizeBytes": 10485760    // 10 MB for audio
+    "MaxImageSizeBytes": 10485760,   // 10 MiB for images
+    "MaxVideoSizeBytes": 52428800,   // 50 MiB for videos
+    "MaxAudioSizeBytes": 20971520    // 20 MiB for audio
   }
 }
 ```
@@ -281,14 +281,11 @@ File size limits are configurable in `appsettings.json`:
 - **Authorization:** Only authenticated Editors/Admins can upload
 - **Ownership Validation:** Users can only upload to packages they own (Admins can access all)
 
-### API Endpoints
+### API
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/media/questions/{id}/handout` | Upload handout media |
-| POST | `/api/media/questions/{id}/comment` | Upload comment attachment |
-| DELETE | `/api/media/questions/{id}/handout` | Delete handout media |
-| DELETE | `/api/media/questions/{id}/comment` | Delete comment attachment |
+Agents upload with a personal access token: `PUT /api/v1/manage/packages/{id}/questions/{questionId}/media/{handout|comment}`
+(multipart `file`), applied as a changeset; it also checks that the file's first bytes match its extension
+(`MediaSignature`). Changesets remove, move or copy media. See [API.md](API.md) → "Media upload" and "Media fields".
 
 ## Future Enhancements
 

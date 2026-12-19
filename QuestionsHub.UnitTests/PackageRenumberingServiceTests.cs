@@ -814,4 +814,90 @@ public class PackageRenumberingServiceTests
     }
 
     #endregion
+
+    #region Block Ordering Tests
+
+    /// <summary>The tour's questions as (id, number), in the order renumbering gave them.</summary>
+    private static List<(int Id, string Number)> InOrder(Tour tour) =>
+        tour.Questions.OrderBy(q => q.OrderIndex).Select(q => (q.Id, q.Number)).ToList();
+
+    [Fact]
+    public void RenumberPackageInMemory_BlocksByIdOnly_OrdersByBlockThenPosition_OrphansLast()
+    {
+        // The editor's graphs: questions may carry only BlockId (no Block navigation)
+        var service = CreateService();
+        var package = CreatePackage(QuestionNumberingMode.Global);
+        var tour = CreateTour(1, 0);
+        tour.Blocks.Add(new Block { Id = 10, OrderIndex = 1 });
+        tour.Blocks.Add(new Block { Id = 11, OrderIndex = 0 });
+        tour.Questions.AddRange(
+        [
+            WithBlock(CreateQuestion(1, 0), blockId: 10),
+            WithBlock(CreateQuestion(2, 1), blockId: 10),
+            WithBlock(CreateQuestion(3, 0), blockId: 11),
+            CreateQuestion(4, 0),
+            WithBlock(CreateQuestion(5, 1), blockId: 99), // a block not in this tour counts as none
+        ]);
+        package.Tours.Add(tour);
+
+        service.RenumberPackageInMemory(package);
+
+        Assert.Equal([(3, "1"), (1, "2"), (2, "3"), (4, "4"), (5, "5")], InOrder(tour));
+    }
+
+    [Fact]
+    public void RenumberPackageInMemory_UnsavedBlocksWithIdZero_AreOrderedByReference()
+    {
+        // The changeset engine's graphs: new blocks all have id 0 until saved; questions point at them by reference
+        var service = CreateService();
+        var package = CreatePackage(QuestionNumberingMode.Global);
+        var tour = CreateTour(1, 0);
+        var second = new Block { Id = 0, OrderIndex = 1 };
+        var first = new Block { Id = 0, OrderIndex = 0 };
+        var saved = new Block { Id = 7, OrderIndex = 2 };
+        tour.Blocks.AddRange([second, first, saved]);
+        tour.Questions.AddRange(
+        [
+            WithBlock(CreateQuestion(1, 0), block: second),
+            WithBlock(CreateQuestion(2, 1), block: second),
+            WithBlock(CreateQuestion(3, 0), block: first),
+            WithBlock(CreateQuestion(4, 0), blockId: 7),
+            WithBlock(CreateQuestion(5, 0), block: saved),
+        ]);
+        package.Tours.Add(tour);
+
+        service.RenumberPackageInMemory(package);
+
+        Assert.Equal([(3, "1"), (1, "2"), (2, "3"), (4, "4"), (5, "5")], InOrder(tour));
+    }
+
+    [Fact]
+    public void RenumberPackageInMemory_ManualMode_UnsavedBlocks_NormalizeOrderIndices()
+    {
+        var service = CreateService();
+        var package = CreatePackage(QuestionNumberingMode.Manual);
+        var tour = CreateTour(1, 0);
+        var second = new Block { Id = 0, OrderIndex = 1 };
+        var first = new Block { Id = 0, OrderIndex = 0 };
+        tour.Blocks.AddRange([second, first]);
+        tour.Questions.AddRange(
+        [
+            WithBlock(CreateQuestion(1, 0, "А"), block: second),
+            WithBlock(CreateQuestion(2, 0, "Б"), block: first),
+        ]);
+        package.Tours.Add(tour);
+
+        service.RenumberPackageInMemory(package);
+
+        Assert.Equal([(2, "Б"), (1, "А")], InOrder(tour));
+    }
+
+    private static Question WithBlock(Question question, int? blockId = null, Block? block = null)
+    {
+        question.BlockId = blockId ?? (block is { Id: > 0 } ? block.Id : null);
+        question.Block = block;
+        return question;
+    }
+
+    #endregion
 }

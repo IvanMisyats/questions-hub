@@ -28,8 +28,11 @@ public sealed class AgentImportService(
     IOptions<PackageImportOptions> options,
     ILogger<AgentImportService> logger)
 {
+    /// <summary>How long a client may take to send an upload's body, by default (imports and media uploads).</summary>
+    public static readonly TimeSpan DefaultUploadTimeout = TimeSpan.FromMinutes(10);
+
     /// <summary>How long a client may take to send an upload's body.</summary>
-    internal static TimeSpan UploadTimeout { get; set; } = TimeSpan.FromMinutes(10);
+    internal static TimeSpan UploadTimeout { get; set; } = DefaultUploadTimeout;
 
     // Uploads admitted but not yet saved as jobs, per user. The lock only covers the admission check
     // (a count query), never the upload itself. Single-instance app, so process-wide is enough.

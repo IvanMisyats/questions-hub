@@ -98,11 +98,11 @@ public abstract class ChangesetTestBase : IDisposable
         public void Dispose() => Context.Dispose();
     }
 
-    protected async Task<Session> Open(int packageId, bool hasResults = false)
+    protected async Task<Session> Open(int packageId, bool hasResults = false, IEnumerable<string>? allowedNewMedia = null)
     {
         var context = DbFactory.CreateDbContext();
         var package = await context.Packages.WithEditableGraph().FirstAsync(p => p.Id == packageId);
-        var engine = new ChangesetEngine(context, package, new PackageRenumberingService(DbFactory), hasResults);
+        var engine = new ChangesetEngine(context, package, new PackageRenumberingService(DbFactory), hasResults, allowedNewMedia);
         return new Session(context, package, engine);
     }
 
@@ -119,7 +119,7 @@ public abstract class ChangesetTestBase : IDisposable
     {
         using var session = await Open(packageId);
         await Apply(session, operationsJson);
-        await session.Context.SaveChangesAsync();
+        await PackageGraph.Save(session.Context, CancellationToken.None);
         return ChangeFormatter.ToDtos(session.Engine.Changes, session.Package, session.Context);
     }
 

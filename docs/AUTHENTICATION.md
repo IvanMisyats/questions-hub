@@ -82,6 +82,7 @@ Agents (Claude Code, Codex, MCP clients) act **on behalf of a user** with a pers
 - Header: `Authorization: Bearer qh_pat_<32 hex>` (39 characters). SHA-256 hash stored; the raw token is shown once.
 - Only **Editor/Admin** users can create and use tokens. A token never grants more than its user: token row, expiry, lockout and roles are read from the database **on every request** (no cache), so revocation and demotion apply immediately (an admin demoted to editor keeps only own packages).
 - Scope `Read` or `ReadWrite`; mandatory expiry (1–365 days); optional **package allowlist** (narrows, never widens: an editor's allowlist can only contain own packages). Max 10 active tokens per user.
+- Besides changesets, a `ReadWrite` token can upload question media and delete **drafts** (published and archived packages are refused).
 - Agent endpoints (`/api/v1/manage/*`) authorize with the token scheme **only** — session cookies and `X-API-Key` are ignored there (no CSRF surface). Missing/invalid token → 401, insufficient scope → 403, package not editable or outside the allowlist → 404.
 - Code: `Infrastructure/AgentApi/` (`PersonalAccessTokenService`, `PersonalAccessTokenAuthenticationHandler`, `AgentAccess`, `AgentPolicies`), entity `Domain/PersonalAccessToken.cs`, `GET /api/v1/manage/me` in `Controllers/Api/Manage/`.
 

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -7,8 +8,9 @@ using QuestionsHub.Blazor.Infrastructure.RateLimiting;
 namespace QuestionsHub.Blazor.Controllers.Api.Manage;
 
 /// <summary>
-/// Agent read API: packages the token can edit (drafts included), their full editable tree, and
-/// author/tag lookups. A package outside the user's editing rights or the token's allowlist is 404.
+/// Agent package API: packages the token can edit (drafts included), their full editable tree,
+/// author/tag lookups, and deleting a draft. A package outside the user's editing rights or the token's
+/// allowlist is 404.
 /// </summary>
 [ApiController]
 [Route("api/v1/manage")]
@@ -50,6 +52,29 @@ public class ManagePackagesController(AgentPackageReader reader) : ControllerBas
         }
 
         return package == null ? NotFound(new { error = "Package not found." }) : Ok(package);
+    }
+
+    /// <summary>
+    /// Deletes a <b>draft</b> permanently, with its media files, import job and change history (see docs/API.md,
+    /// "Deleting a draft"); 204. Optional query <c>expectedVersion</c>: the package's <c>version</c>.
+    /// </summary>
+    [HttpDelete("packages/{id:int}")]
+    [Authorize(Policy = AgentPolicies.Write)]
+    public async Task<IActionResult> Delete(int id, [FromServices] AgentPackageDeleter deleter, CancellationToken ct)
+    {
+        // Read as sent: model binding turns "?expectedVersion=" into null, which would skip the check.
+        var expectedVersion = Request.Query.TryGetValue("expectedVersion", out var values) ? values.ToString() : null;
+        try
+        {
+            await deleter.DeleteDraft(User, id, expectedVersion, ct);
+            return NoContent();
+        }
+        catch (AgentPackageDeleteException ex)
+        {
+            if (ex.RetryAfterSeconds is { } seconds)
+                Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
+            return StatusCode(ex.StatusCode, new { error = ex.Message });
+        }
     }
 
     /// <summary>Authors whose first or last name starts with <paramref name="search"/>.</summary>

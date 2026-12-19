@@ -25,7 +25,8 @@ public sealed class AgentMcpTools(
     AgentPackageReader reader,
     PackageChangesetService changesets,
     AgentResultsService results,
-    AgentImportService imports)
+    AgentImportService imports,
+    AgentPackageDeleter deleter)
 {
     private ClaimsPrincipal Agent =>
         httpContextAccessor.HttpContext?.User ?? throw new McpException("No request context.");
@@ -109,10 +110,12 @@ public sealed class AgentMcpTools(
         - setPackageEditors: authors | setSharedEditors: value (bool) | setNumberingMode: mode (global, perTour, manual) | setTags: tags (names)
         - updateTour: tourId, set {title (Своя гра theme name), preamble, comment} | setTourEditors: tourId, authors | setTourType: tourId, type (regular, warmup, shootout)
         - updateBlock: blockId, set {name, preamble} | setBlockEditors: blockId, authors
-        - updateQuestion: questionId, set {text, answer, acceptedAnswers, rejectedAnswers, comment, source, handoutText, hostInstructions, answerForm, number (manual numbering only)}
+        - updateQuestion: questionId, set {text, answer, acceptedAnswers, rejectedAnswers, comment, source, handoutText, hostInstructions, answerForm, number (manual numbering only), handoutUrl, commentAttachmentUrl}
+          Media (handoutUrl, commentAttachmentUrl): null removes the file; otherwise the URL of a media file already used in this package (to move, copy or swap it). A new file is uploaded over REST (PUT …/questions/{questionId}/media/handout|comment).
         - setQuestionAuthors: questionId, authors
-        - addQuestion: tourId, blockId? (required in a tour with blocks), position?, set?, authors? | deleteQuestion: questionId | moveQuestion: questionId, tourId, blockId?, position?
+        - addQuestion: tourId, blockId? (required in a tour with blocks), position?, set? (updateQuestion's fields), authors? | deleteQuestion: questionId | moveQuestion: questionId, tourId, blockId?, position?
         - addTour: position?, type?, set?, editors?, questions? (array of {set?, authors?}) | deleteTour: tourId | moveTour: tourId, position
+        - addBlock: tourId, position? (among the tour's blocks), set? {name, preamble}, editors?, questionIds? (a tour's first block takes all its questions: omit it; otherwise the existing questions of this tour the block takes) | deleteBlock: blockId (only an empty block, or the tour's only block: its questions return to the tour) | moveBlock: blockId, position
         Example: [{ "op": "updateQuestion", "questionId": 501, "set": { "answer": "Київ", "acceptedAnswers": "Києв", "comment": null } }]
         Workflow: get_package → preview with expectedVersion = its version → check the diff → apply with dryRun false, the same expectedVersion and a new requestId (a UUID; reuse it only to retry the very same request).
         Needs a readWrite token; every applied changeset is recorded in the package history. Rules, limits, the response and errors: get_api_reference.
@@ -208,6 +211,33 @@ public sealed class AgentMcpTools(
             ChangesetStatus.RateLimited => throw new McpException($"{result.Error} (retry in a minute)"),
             _ => throw new McpException(result.Error ?? "The changeset failed.")
         };
+    }
+
+    [McpServerTool(Name = "delete_package", Destructive = true, Idempotent = false, ReadOnly = false)]
+    [Description("Deletes a DRAFT package permanently, with its media files, import job and change history — it cannot be undone. Published and archived packages are refused (their owner deletes them in the editor). Typical use: a broken import replaced by a corrected re-import — delete only the draft you are sure is the broken one. Pass expectedVersion from get_package: the call fails if the package changed since. Requires readWrite scope.")]
+    public async Task<string> DeletePackage(
+        [Description("Package id (from list_packages).")] int packageId,
+        [Description("The package 'version' from get_package; the call fails if the package changed since.")] string? expectedVersion = null,
+        CancellationToken ct = default)
+    {
+        var agent = Agent;
+        if (agent.FindFirst(AgentClaims.Scope)?.Value != nameof(TokenScope.ReadWrite))
+            throw new McpException("The token's scope does not allow changes (read-only token).");
+
+        try
+        {
+            var deleted = await deleter.DeleteDraft(agent, packageId, expectedVersion, ct);
+            return $"Draft {deleted.PackageId} «{deleted.Title}» deleted ({deleted.DeletedMediaFiles} media files removed).";
+        }
+        catch (AgentPackageDeleteException ex)
+        {
+            throw new McpException(ex.StatusCode switch
+            {
+                StatusCodes.Status429TooManyRequests => $"{ex.Message} (retry in a minute)",
+                StatusCodes.Status503ServiceUnavailable => $"{ex.Message} (retry in a few seconds)",
+                _ => ex.Message
+            });
+        }
     }
 
     [McpServerTool(Name = "list_changesets", ReadOnly = true, Idempotent = true, UseStructuredContent = true)]

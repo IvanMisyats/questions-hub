@@ -80,8 +80,8 @@ public class ChangesetEngineFieldTests : ChangesetTestBase
         var other = await SeedWww();
         using var session = await Open(ids.PackageId);
 
-        (await Rejects(session, $$"""[ { "op": "updateQuestion", "questionId": {{ids.Q1}}, "set": { "handoutUrl": "/x.png" } } ]"""))
-            .Message.Should().Contain("handoutUrl");
+        (await Rejects(session, $$"""[ { "op": "updateQuestion", "questionId": {{ids.Q1}}, "set": { "imageUrl": "/media/x.png" } } ]"""))
+            .Message.Should().Contain("Unknown field(s) in 'set': imageUrl").And.Contain("handoutUrl");
         (await Rejects(session, $$"""[ { "op": "updateQuestion", "questionId": {{ids.Q1}}, "set": { "answer": "{{new string('я', 1001)}}" } } ]"""))
             .Message.Should().Contain("1000");
         (await Rejects(session, $$"""[ { "op": "updateQuestion", "questionId": {{other.Q1}}, "set": { "text": "x" } } ]"""))

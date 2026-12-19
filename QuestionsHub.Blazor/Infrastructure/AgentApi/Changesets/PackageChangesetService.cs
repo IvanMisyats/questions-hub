@@ -8,6 +8,7 @@ using Npgsql;
 using QuestionsHub.Blazor.Controllers;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
+using QuestionsHub.Blazor.Infrastructure.Media;
 using QuestionsHub.Blazor.Infrastructure.RateLimiting;
 
 namespace QuestionsHub.Blazor.Infrastructure.AgentApi.Changesets;
@@ -90,6 +91,7 @@ public class PackageChangesetService(
     ClientRateLimiter rateLimiter,
     PackageListService packageListService,
     TagService tagService,
+    MediaService mediaService,
     TimeProvider timeProvider,
     ILogger<PackageChangesetService> logger)
 {
@@ -102,7 +104,30 @@ public class PackageChangesetService(
     // changesets serialize with each other and with results loading via PackageWriteLocks.
     private static readonly SemaphoreSlim EngineSlots = new(2, 2);
 
-    public async Task<ChangesetResult> Execute(ClaimsPrincipal agent, int packageId, ChangesetRequest request, CancellationToken ct = default)
+    /// <summary>Applies or previews a changeset for a REST or MCP request; charges the agent write budget.</summary>
+    public Task<ChangesetResult> Execute(ClaimsPrincipal agent, int packageId, ChangesetRequest request, CancellationToken ct = default) =>
+        ExecuteCore(agent, packageId, request, allowedNewMedia: [], chargeWriteBudget: true, ct);
+
+    /// <summary>
+    /// For an in-process caller that has already charged the agent write budget for this request (the media
+    /// upload charges it once, before reading the body): runs the changeset <b>without charging the budget</b>,
+    /// and accepts <paramref name="allowedNewMedia"/> — URLs (<c>/media/&lt;name&gt;</c>) of files the caller has
+    /// just saved — as <c>handoutUrl</c> / <c>commentAttachmentUrl</c> values besides the package's own media.
+    /// Everything else (rights, request id, replay, version, locks, history, media cleanup) is as in
+    /// <see cref="Execute"/>.
+    /// </summary>
+    public Task<ChangesetResult> ExecutePrecharged(
+        ClaimsPrincipal agent, int packageId, ChangesetRequest request, IReadOnlyCollection<string> allowedNewMedia,
+        CancellationToken ct = default) =>
+        ExecuteCore(agent, packageId, request, allowedNewMedia, chargeWriteBudget: false, ct);
+
+    private async Task<ChangesetResult> ExecuteCore(
+        ClaimsPrincipal agent,
+        int packageId,
+        ChangesetRequest request,
+        IReadOnlyCollection<string> allowedNewMedia,
+        bool chargeWriteBudget,
+        CancellationToken ct)
     {
         var tokenId = agent.GetTokenId()
             ?? throw new InvalidOperationException("Changesets require a principal authenticated with a personal access token.");
@@ -126,8 +151,9 @@ public class PackageChangesetService(
         }
 
         // Applies and dry runs share the write budget (both load and process the whole package).
-        using (var lease = rateLimiter.Acquire(RateLimitBudgets.AgentWrite, tokenId.ToString(CultureInfo.InvariantCulture)))
+        if (chargeWriteBudget)
         {
+            using var lease = rateLimiter.Acquire(RateLimitBudgets.AgentWrite, tokenId.ToString(CultureInfo.InvariantCulture));
             if (!lease.IsAcquired)
                 return ChangesetResult.Fail(ChangesetStatus.RateLimited, "Changeset rate limit exceeded. Please retry later.");
         }
@@ -157,7 +183,7 @@ public class PackageChangesetService(
             if (packageLock == null)
                 return ChangesetResult.Fail(ChangesetStatus.Busy, "Another change is being applied to this package. Retry shortly.");
 
-            return await ExecuteLocked(agent, tokenId, packageId, request, requestHash, operations, ct);
+            return await ExecuteLocked(agent, tokenId, packageId, request, requestHash, operations, allowedNewMedia, ct);
         }
         finally
         {
@@ -172,10 +198,14 @@ public class PackageChangesetService(
         ChangesetRequest request,
         string requestHash,
         List<ChangesetOperation> operations,
+        IReadOnlyCollection<string> allowedNewMedia,
         CancellationToken ct)
     {
         await using var context = await dbContextFactory.CreateDbContextAsync(ct);
         var strategy = context.Database.CreateExecutionStrategy();
+
+        // Media released by the attempt whose commit returned; null for dry runs, replays and failed attempts.
+        IReadOnlyList<string>? releasedMedia = null;
 
         try
         {
@@ -183,6 +213,7 @@ public class PackageChangesetService(
             var result = await strategy.ExecuteAsync(async attemptCt =>
             {
                 // A transient failure re-runs the whole unit from scratch.
+                releasedMedia = null;
                 context.ChangeTracker.Clear();
                 await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, attemptCt);
 
@@ -207,7 +238,7 @@ public class PackageChangesetService(
                 }
 
                 var hasResults = await context.ResultsSources.AnyAsync(r => r.PackageId == packageId, attemptCt);
-                var engine = new ChangesetEngine(context, package, renumbering, hasResults);
+                var engine = new ChangesetEngine(context, package, renumbering, hasResults, allowedNewMedia);
                 await engine.Apply(operations, attemptCt);
 
                 if (request.DryRun)
@@ -218,7 +249,7 @@ public class PackageChangesetService(
                     // The transaction is rolled back on dispose; nothing was written anyway.
                 }
 
-                await context.SaveChangesAsync(attemptCt);
+                await PackageGraph.Save(context, attemptCt);
 
                 var changes = ChangeFormatter.ToDtos(engine.Changes, package, context);
                 var versionAfter = PackageGraph.Fingerprint(package);
@@ -244,10 +275,16 @@ public class PackageChangesetService(
                 context.PackageChangesets.Add(changeset);
                 await context.SaveChangesAsync(attemptCt);
                 await transaction.CommitAsync(attemptCt);
+                releasedMedia = engine.ReleasedMedia;
 
                 return Ok(new ChangesetResponse(changeset.Id, false, false, versionBefore, versionAfter, changes,
                     CreatedOf(changes), engine.Warnings, package.TotalQuestions));
             }, ct);
+
+            // Only after a confirmed fresh commit, still under the package lock. An uncertain commit that a
+            // retry confirmed through the replay check releases nothing (its files stay: rare, see the plan).
+            if (result is { Status: ChangesetStatus.Ok, Response: { DryRun: false, Replayed: false } } && releasedMedia is { Count: > 0 })
+                await DeleteReleasedMedia(packageId, releasedMedia);
 
             return Confirmed(result);
         }
@@ -272,6 +309,26 @@ public class PackageChangesetService(
             logger.LogInformation(ex, "Changeset on package {PackageId} lost a uniqueness race ({Constraint})", packageId, pg.ConstraintName);
             return ChangesetResult.Fail(ChangesetStatus.Conflict,
                 "Another change created the same author or tag at the same moment. Retry the changeset.");
+        }
+    }
+
+    /// <summary>
+    /// Deletes the files of media URLs the committed changeset replaced or cleared, each only if no question
+    /// (of any package) uses it any more. The changeset is already committed, so this neither honours the
+    /// request's cancellation nor fails it: a problem is logged and the file stays.
+    /// </summary>
+    private async Task DeleteReleasedMedia(int packageId, IReadOnlyList<string> urls)
+    {
+        foreach (var url in urls)
+        {
+            try
+            {
+                await mediaService.DeleteIfUnreferenced(url, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not delete media {Url} released by a changeset on package {PackageId}", url, packageId);
+            }
         }
     }
 
