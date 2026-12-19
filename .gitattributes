@@ -4,6 +4,10 @@
 # Shell scripts must always use LF (even on Windows)
 *.sh text eol=lf
 
+# infra/ is copied to the Linux VPS as-is (nginx vhost, systemd units, env examples): LF on every checkout,
+# or a Windows checkout ships CRLF (the nginx vhost went out that way on 2026-12-19)
+infra/** text eol=lf
+
 # Docker files should use LF
 Dockerfile text eol=lf
 docker-compose.yml text eol=lf
