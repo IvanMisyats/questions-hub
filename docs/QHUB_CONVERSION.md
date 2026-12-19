@@ -107,6 +107,11 @@ indexes stay stable.
   «[Ведучому: прочитати преамбулу …]» notes, and a «ПРЕАМБУЛА» heading left on its own. Keep notes addressed to
   players and anything that explains how the package works (paired questions, a bonus question). Match the
   convention phrases themselves, not single words: «великими літерами» alone also occurs in notes for players.
+- **No moratorium**: drop the sentence «Діє мораторій на обговорення запитань … до <дата>» (or «Мораторій … діє до
+  публікації …») from preambles. A package published on the site is public, so it no longer applies.
+- **One handout, not two copies**: when a question has a picture handout and a text handout with the same content
+  (the text read from the PDF, the picture from a separate handout file), keep the picture and drop the text.
+  Also drop leftover labels such as «1. 2.» from pictures merged into one.
 - **Where outputs go**: a folder outside the repo, next to the sources, with a `README.md` per batch (what was
   changed in the sources and why).
 
