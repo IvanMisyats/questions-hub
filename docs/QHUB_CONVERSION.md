@@ -139,6 +139,12 @@ For ЩДК the harness calls `PackageParser.Parse(blocks, assets)` instead of `S
   and a missed start silently absorbs the following questions (numbering cascade,
   [IMPORT_DEBUGGING.md](IMPORT_DEBUGGING.md)). Rewrite the labels to positional decimals before parsing, put the
   original labels back afterwards, and write `numberingMode: "Manual"`: it keeps `number` verbatim (≤ 20 chars).
-- **Team authors** («Автор: команда «…»») are dropped by the importer without a warning. Ask Ivan what to do.
+- **Team authors** («Автор: команда «…»») are dropped by the importer without a warning. Ivan's convention: store
+  the team as one author, its name split into first and last name («Дракони Ймовірності» → «Дракони» + «Ймовірності»).
+- **Tables and hidden text**: `DocxExtractor` flattens a table into the question text (cells joined by «|»), and
+  text hidden on paper with a black highlight or shading comes out in clear, which can print the answer. Scan the
+  DOCX for `w:tbl`, `w:highlight w:val="black"`, `w:shd w:fill="000000"` and `w:vanish`. Render such a table as a
+  handout image (Word → PDF → crop with PyMuPDF) and drop its block from the text.
 - **Count check**: compare the per-tour question counts and the number of «Відповідь:» lines between the source
-  and the result. It catches the silent losses above that the parser doesn't report.
+  and the result. It catches the silent losses above that the parser doesn't report. Also list question texts
+  with several lines that have no Cyrillic letters: tables, lists and code that belong in the handout.
