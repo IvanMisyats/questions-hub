@@ -102,6 +102,11 @@ indexes stay stable.
   the source doesn't name.** Ask, even when earlier years of the same tournament had one.
 - **File names**: full name + year with no spaces, e.g. `БорисфенЛайт2026.qhub` or
   `ШвагерЛігаВесна2026.qhub`, not abbreviations like `БорЛайт2026`.
+- **Host-only reading conventions are not kept** in package or tour preambles: the «ВСТУПНА ЧАСТИНА» list
+  («у квадратних дужках … дані вказівки ведучому; слова, написані ЗАГОЛОВНИМИ …; наголоси …; транскрипція …»),
+  «[Ведучому: прочитати преамбулу …]» notes, and a «ПРЕАМБУЛА» heading left on its own. Keep notes addressed to
+  players and anything that explains how the package works (paired questions, a bonus question). Match the
+  convention phrases themselves, not single words: «великими літерами» alone also occurs in notes for players.
 - **Where outputs go**: a folder outside the repo, next to the sources, with a `README.md` per batch (what was
   changed in the sources and why).
 

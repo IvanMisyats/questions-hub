@@ -31,6 +31,9 @@ Security findings are **not** listed here: this repository is public, so open vu
    - PDF with OCR.
    - Retry failed jobs from the UI.
    - Scheduled cleanup of job folders.
+   - Drop host-only reading conventions from package and tour preambles at import («ВСТУПНА ЧАСТИНА», «[Ведучому:
+     прочитати преамбулу …]», a bare «ПРЕАМБУЛА» heading); the rule is in `QHUB_CONVERSION.md` → "Conventions agreed
+     with Ivan".
 6. **Accounts** (`AUTHENTICATION.md`)
    - Manual admin approval of registrations.
    - Ideas, not committed to: 2FA, account deletion (GDPR), social login.
