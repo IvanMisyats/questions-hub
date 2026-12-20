@@ -45,6 +45,8 @@ services:
       - Telegram__BotToken=${TELEGRAM_BOT_TOKEN}
       - Telegram__ChannelId=@questions_com_ua
       - Telegram__SiteUrl=https://questions.com.ua
+      # Agent imports per user per hour (appsettings default 10); raise in app.env for a bulk import.
+      - RateLimits__AgentImportPerHour=${AGENT_IMPORT_PER_HOUR:-10}
 
     volumes:
       - ${UPLOADS_PATH:-/srv/questions-hub/uploads}:/app/uploads
