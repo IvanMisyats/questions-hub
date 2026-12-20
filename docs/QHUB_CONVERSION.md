@@ -149,11 +149,11 @@ For ЩДК the harness calls `PackageParser.Parse(blocks, assets)` instead of `S
   and a missed start silently absorbs the following questions (numbering cascade,
   [IMPORT_DEBUGGING.md](IMPORT_DEBUGGING.md)). Rewrite the labels to positional decimals before parsing, put the
   original labels back afterwards, and write `numberingMode: "Manual"`: it keeps `number` verbatim (≤ 20 chars).
-- **Team authors** («Автор: команда «…»») are dropped by the importer without a warning. Ivan's convention: store
-  the team as one author, its name split into first and last name («Дракони Ймовірності» → «Дракони» + «Ймовірності»).
-  A one-word name gets the prefix «Команда». A plain-string name whose part has quotes, digits or `:?!` («Команда «Его»»)
-  fails the importer's name check and is skipped. The site's import job warns about it, but an offline `dbimport`
-  prints nothing. Write such a name as a person object (`{"firstName": "Команда", "lastName": "«Его»"}`, format 1.2), or
+- **Team authors** («Автор: команда «…»») are dropped by the importer, at most with an import-job warning that is
+  easy to miss. Ivan's convention: store the team as one author, its name split into first and last name
+  («Дракони Ймовірності» → «Дракони» + «Ймовірності»). A one-word name gets the prefix «Команда». A plain-string name
+  with quotes, digits or `:?!` in a part («Команда «Его»») fails the importer's name check and is skipped. Only the
+  site's import job warns; an offline `dbimport` prints nothing. Write such a name as a person object (`{"firstName": "Команда", "lastName": "«Его»"}`, format 1.2), or
   set it after the import with a `setQuestionAuthors` changeset, which accepts it.
 - **Tables and hidden text**: `DocxExtractor` flattens a table into the question text (cells joined by «|»), and
   text hidden on paper with a black highlight or shading comes out in clear, which can print the answer. Scan the
