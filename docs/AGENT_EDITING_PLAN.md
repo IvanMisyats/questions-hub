@@ -160,7 +160,8 @@ Related tests per step; the full suite and a clean build at the end. Docs that t
   `VPS_DEPLOYMENT.md`). Until then uploads over 1 MB get 413. Prepared in the private ops repo (kept outside this
   repo, 2026-12-19): a pending-deploy entry with the exact commands and the updated upload-limits table
   (the `MediaController` row goes; the agent media upload's 55 MiB comes in).
-- **Outside the repo** (after merge): the `qh-upload` skill's "not fixable by changesets" list (images, blocks, delete).
+- **The `qh-upload` skill** (done 2026-12-19): moved into the repo as `.claude/skills/qh-upload/`; it now fixes
+  images, blocks and broken drafts with the operations above.
 
 ## Risks
 
