@@ -12,8 +12,8 @@ namespace QuestionsHub.Blazor.Infrastructure.Results;
 /// Orchestrates tournament-results sources of a package: attaching links, loading/reloading
 /// results from platforms, and keeping the precomputed QuestionStats in sync.
 /// A failed (re)load never touches previously loaded data.
-/// ЩДК packages take Rating/OpenQuiz links; Своя гра packages take Google Sheets tabs of the «Швагер-ліга»
-/// results template (one row per player, grouped by battle); plain «Other» links work for both.
+/// ЩДК packages take Rating/OpenQuiz links; Своя гра packages take Google Sheets tabs
+/// (one stored row per player, grouped by battle); plain «Other» links work for both.
 /// </summary>
 public class PackageResultsService(
     IDbContextFactory<QuestionsHubDbContext> contextFactory,
@@ -65,7 +65,7 @@ public class PackageResultsService(
         if (package.Type == PackageType.Shvager && platform is ResultsPlatform.Rating or ResultsPlatform.OpenQuiz)
         {
             throw new ResultsLoadException(
-                "Для «Своєї гри» результати завантажуються з Google Таблиці — додайте посилання на вкладку кола. rating.chgk.info та OpenQuiz — лише для «Що?Де?Коли?».");
+                "Для «Своєї гри» результати завантажуються з Google Таблиці — додайте посилання на вкладку туру. rating.chgk.info та OpenQuiz — лише для «Що?Де?Коли?».");
         }
 
         var duplicate = await db.ResultsSources.AnyAsync(s => s.PackageId == packageId

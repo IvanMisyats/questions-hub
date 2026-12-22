@@ -255,11 +255,13 @@ On startup: creates roles (Admin, Editor, User), creates admin user from environ
 ### 18. Tournament Results & Question Statistics
 
 See [RESULTS.md](RESULTS.md) for the full design; plans in [Stats_plan.md](Stats_plan.md) (ЩДК) and
-[SHVAGER_RESULTS_PLAN.md](SHVAGER_RESULTS_PLAN.md) (Своя гра).
+[SHVAGER_RESULTS_PLAN.md](SHVAGER_RESULTS_PLAN.md), [SHVAGER_SHEETS_PLAN.md](SHVAGER_SHEETS_PLAN.md) (Своя гра).
 
-- **Своя гра**: a source is one tab of a «Швагер-ліга» results Google Sheet (link with `gid`). Per-question stats
+- **Своя гра**: a source is one tab of a results Google Sheet (link with `gid`): the «Швагер-ліга» template or a similar grid of
+  another tournament, paired with the package by text. Per-question stats
   count battles: «Взяли в боях: 25/26 (96%) · мінусів: 4». The results page shows the battles/players/mean-score
-  summary, «Статистика» (the game board: themes × 10…50 shaded by take rate) and «Окремо по темах» (the number taken in green, wrong answers in red, «Сер. очок за бій») — never player names.
+  summary, «Статистика» (the game board: themes × 10…50 shaded by take rate) and «Окремо по темах» (the number taken in green, wrong answers in red, «Сер. очок за бій») — never player names. With several sources (leagues, rounds) the mean score is per source, and a
+  board cell that fewer battles played shows its battle count.
 
 - **Results sources** attached per package (manage page card «Результати»): Рейтинг МАК
   (rating.chgk.info, official API), OpenQuiz (open-quiz.com, static results.json), «Інше»
@@ -388,7 +390,7 @@ See [TRAINING_PLAN.md](TRAINING_PLAN.md) for the rules, design and decisions.
 | Public API | ✅ (`type` filter, `gameType` fields) | ✅ |
 | Author stats per type | ✅ | ✅ |
 | Authentication, roles, media, tags, admin | ✅ shared | ✅ shared |
-| Tournament results & question stats | ✅ (Rating, OpenQuiz, links) | ✅ (Швагер-ліга Google Sheets, links) |
+| Tournament results & question stats | ✅ (Rating, OpenQuiz, links) | ✅ (Google Sheets tabs, links) |
 | Training mode (solo, timer, comparison with the tournament) | ✅ | ✅ |
 | Favorites (hearts, `/favorites`) | ✅ | ✅ |
 | Comments/ratings | ❌ | ❌ |
@@ -399,6 +401,7 @@ See [TRAINING_PLAN.md](TRAINING_PLAN.md) for the rules, design and decisions.
 
 | Date | Version | Changes |
 |------|---------|---------|
+| Dec 22, 2026 | 2.5 | **Своя гра results of other tournaments**: Google Sheets tabs of any similar grid, paired by text (another theme order, other values, a part of the package); several sources of one package shown with a mean score per source and battle counts on the board |
 | Dec 16, 2026 | 2.4 | **Training mode**: a signed-in user plays a package alone with the game's timer (ЩДК 60 + 10, duplets, blitzes; Своя гра 7 + 10 with «Відповідаю» / «Пас»), one locked answer per question judged by the site and the user, a private comparison with the tournament on the results page, «Мої тренування» |
 | Dec 14, 2026 | 2.3 | **Своя гра results**: «Швагер-ліга» Google Sheets tabs as a results platform — per-battle question stats («Взяли в боях», мінуси), the board («табло») and themes table on the results page, no player names shown |
 | Oct 11, 2026 | 2.2 | **Favorites**: private hearts on questions, tours/themes, blocks and packages; `/favorites` page with tabs, game-type and played-year filters |

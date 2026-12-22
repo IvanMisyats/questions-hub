@@ -2,8 +2,9 @@
 
 Reads the organizers' index sheet (tab «Посилання на пакети») for the per-season «Аналіз кількості взятих»
 sheets (plus any --sheet given), lists each sheet's tabs and gids from its public htmlview page, downloads
-every tab as CSV, parses the template the way the server will, and scores each tab's questions against
-every Своя гра package on the site (theme i ↔ tour i, question by value, confirmed by text similarity).
+every tab as CSV, parses the template, and scores each tab's questions against every Своя гра package on the
+site. The pairing (theme i ↔ tour i, question by value, confirmed by text similarity) is this tool's own and
+enough for the league, whose tabs keep the package's order; the server pairs by text (ShvagerStatsMapper).
 Read-only on both sites; never prints player names.
 
 Usage (from the repo root):
@@ -229,7 +230,7 @@ def score_pass1(sheet, package):
 
 
 def map_tab(sheet, package, threshold):
-    """The server's rule. A theme is accepted when most of its paired questions are confirmed by text; in an
+    """The tool's rule, stricter about order than the server's. A theme is accepted when most of its paired questions are confirmed by text; in an
     accepted theme an unconfirmed pair is still mapped (with a warning) unless the sheet question confirms
     against another question of that tour. Returns (mapped count, warnings)."""
     mapped, warnings = 0, []

@@ -770,6 +770,13 @@ h1:focus {
     color: #fca5a5;
 }
 
+/* The battle count of a cell that fewer battles played than the fullest one */
+.shvager-board .battles {
+    display: block;
+    font-size: 0.7rem;
+    white-space: nowrap;
+}
+
 .shvager-board td.empty {
     color: var(--bs-secondary-color);
     box-shadow: none;

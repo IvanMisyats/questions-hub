@@ -18,7 +18,8 @@ namespace QuestionsHub.IntegrationTests;
 /// <summary>
 /// The Своя гра results lifecycle on real Postgres — the retrying execution strategy, jsonb columns (the CSV kept
 /// as a JSON string, the players' dictionaries) and the stats recompute that InMemory tests can't exercise.
-/// Google is replaced by a stub that answers the tab export with a small synthetic tab of the league template.
+/// Google is replaced by a stub that answers the tab export with a small synthetic tab: the league template's or another
+/// tournament's grid.
 /// </summary>
 [Collection(IntegrationCollection.Name)]
 public sealed class ShvagerResultsPostgresTests(PostgresFixture database)
@@ -57,14 +58,37 @@ public sealed class ShvagerResultsPostgresTests(PostgresFixture database)
         return string.Join("\r\n", lines) + "\r\n";
     }
 
+    /// <summary>
+    /// Another tournament's grid with one battle of 3: the package's themes in reverse order, theme 1 with its questions
+    /// in reverse order (so four of them at another value) and its question for 50 replaced. Player 1 takes everything.
+    /// </summary>
+    private static string GridCsv()
+    {
+        var lines = new List<string> { ",,,Бій 1,,,", ",Плюс,Мінус,Гравець 1,Гравець 2,Гравець 3," };
+        foreach (var (title, texts) in new[] { ("Тема 2", Texts[1]), ("Тема 1", [.. Texts[0].Take(4).Reverse(), "Зовсім нове питання без жодного збігу"]) })
+        {
+            lines.Add($"{title},,,,,,");
+            lines.AddRange(texts.Select((text, q) => $"\"{(q + 1) * 10}. {text}\nВідповідь: щось\",1,0,1,,,"));
+        }
+
+        return string.Join("\r\n", lines) + "\r\n";
+    }
+
     private sealed class SheetStub : HttpMessageHandler
     {
         public string Csv { get; set; } = "";
 
+        /// <summary>The second tab of the workbook (gid 43).</summary>
+        public string SecondCsv { get; set; } = "";
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Csv, Encoding.UTF8, "text/csv") };
-            response.Content.Headers.ContentDisposition = new ContentDispositionHeaderValue("attachment") { FileNameStar = "ШЛ Тест - Коло 1.csv" };
+            var second = request.RequestUri!.Query.Contains("gid=43");
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(second ? SecondCsv : Csv, Encoding.UTF8, "text/csv") };
+            response.Content.Headers.ContentDisposition = new ContentDispositionHeaderValue("attachment")
+            {
+                FileNameStar = second ? "Інший турнір - Ліга 2.csv" : "ШЛ Тест - Коло 1.csv"
+            };
             return Task.FromResult(response);
         }
     }
@@ -132,12 +156,87 @@ public sealed class ShvagerResultsPostgresTests(PostgresFixture database)
             .And.Contain($"href=\"/package/{packageId}#question-{firstQuestionId}\"")
             .And.Contain("<span class=\"pct\">50%</span>").And.Contain("<span class=\"wrong\">✗1</span>")
             .And.Contain("взяли в боях 1 з 2 (50%), мінусів: 1", "the exact counts stay in the cell's tooltip")
-            .And.NotContain("Підсумкова таблиця");
+            .And.NotContain("Підсумкова таблиця").And.NotContain("class=\"battles\"", "every question was played in both battles")
+            .And.NotContain("«боїв: N»");
+        results.Should().MatchRegex(@"середній результат гравця: <strong[^>]*>0</strong>");
         package.Should().Contain("боїв: 2").And.Contain("Взяли в боях:").And.Contain("мінусів: 1");
         question.Should().Contain("Взяли в боях:");
         foreach (var page in new[] { results, package, question })
         {
             page.Should().NotContain("Гравець", "player names are stored for later but never shown");
+        }
+    }
+
+    [SkippableFact]
+    public async Task ResultsPage_TwoSourcesWithDifferentQuestions_ShowsBattleCountsAndAMeanPerSource()
+    {
+        database.SkipIfUnavailable();
+        var stub = new SheetStub { Csv = SheetCsv(FirstScenario), SecondCsv = GridCsv() };
+        await using var factory = Factory(database, stub);
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var (packageId, _) = await CreatePackage(factory, editor.Id, PackageStatus.Published);
+        var sourceIds = new List<int>();
+        using (var agent = await AgentClient(factory, editor.Id, packageId))
+        {
+            foreach (var gid in new[] { 42, 43 })
+            {
+                using var attached = await agent.PostAsJsonAsync($"/api/v1/manage/packages/{packageId}/results",
+                    new { url = $"https://docs.google.com/spreadsheets/d/{SheetId}/edit#gid={gid}" });
+                sourceIds.Add((await attached.Content.ReadFromJsonAsync<ManageResultsSourceDto>())!.Id);
+            }
+        }
+
+        using var visitor = TestBrowser.Create(factory);
+        var both = await TestBrowser.GetDecodedHtml(visitor, $"/package/{packageId}/results");
+
+        both.Should().Contain("Боїв: <strong>3</strong>").And.Contain("гравців: <strong>10</strong>");
+        both.Should().MatchRegex(@"ШЛ Тест - Коло 1: боїв <strong[^>]*>2</strong>, гравців <strong[^>]*>7</strong>,\s*<span[^>]*>\s*середній результат гравця <strong[^>]*>0</strong>");
+        // Player 1 took all ten questions of the grid, at the sheet's values: 300 over three players
+        both.Should().MatchRegex(@"Інший турнір - Ліга 2: боїв <strong[^>]*>1</strong>, гравців <strong[^>]*>3</strong>,\s*<span[^>]*>\s*середній результат гравця <strong[^>]*>100</strong>");
+        System.Text.RegularExpressions.Regex.Matches(both, "середній результат гравця").Should().HaveCount(2, "one mean per source and none over both");
+        // Nine questions were played in all three battles; the grid doesn't have the question for 50 of theme 1
+        System.Text.RegularExpressions.Regex.Matches(both, @"<span class=""battles"">боїв: (\d+)</span>").Select(m => m.Groups[1].Value).Should().Equal("2");
+        both.Should().Contain("«боїв: N»").And.NotContain("Гравець");
+
+        // One of the two selected: the page of a single source
+        var second = await TestBrowser.GetDecodedHtml(visitor, $"/package/{packageId}/results?sources=selected&source={sourceIds[1]}");
+        second.Should().Contain("Боїв: <strong>1</strong>").And.Contain("середній результат гравця: <strong>100</strong>")
+            .And.NotContain("class=\"battles\"").And.NotContain("«боїв: N»").And.NotContain("Гравець");
+    }
+
+    [SkippableFact]
+    public async Task GridOfAnotherTournament_IsPairedByText_AndAnUnrelatedTabKeepsTheOldData()
+    {
+        database.SkipIfUnavailable();
+        var stub = new SheetStub { Csv = GridCsv() };
+        await using var factory = Factory(database, stub);
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var (packageId, _) = await CreatePackage(factory, editor.Id, PackageStatus.Draft);
+        using var client = await AgentClient(factory, editor.Id, packageId);
+        var path = $"/api/v1/manage/packages/{packageId}/results";
+
+        using var attached = await client.PostAsJsonAsync(path, new { url = $"https://docs.google.com/spreadsheets/d/{SheetId}/edit#gid=42" });
+        var source = (await attached.Content.ReadFromJsonAsync<ManageResultsSourceDto>())!;
+
+        source.LoadError.Should().BeNull();
+        source.TeamsCount.Should().Be(3);
+        source.BattlesCount.Should().Be(1);
+        source.Warnings.Should().HaveCount(2).And.Contain(w => w.Contains("(тема 2: 50)")).And.Contain(w => w.Contains("іншим номіналом, ніж у пакеті: 4"));
+        await StatsAreThoseOfTheGrid();
+
+        stub.Csv = GridCsv().Replace(Texts[1][0], "інше").Replace(Texts[1][1], "геть").Replace(Texts[1][2], "чуже").Replace(Texts[1][3], "зовсім")
+            .Replace(Texts[0][0], "нічого").Replace(Texts[0][1], "спільного").Replace(Texts[0][2], "жодного");
+        using var reload = await client.PostAsync($"{path}/{source.Id}/reload", null);
+        (await reload.Content.ReadAsStringAsync()).Should().Contain("не відповідає пакету");
+        await StatsAreThoseOfTheGrid();
+
+        async Task StatsAreThoseOfTheGrid()
+        {
+            using var scope = factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<QuestionsHubDbContext>();
+            var stats = await db.QuestionStats.Where(s => s.Question.Tour.PackageId == packageId).Select(s => new { s.Question.Text, s.CorrectCount, s.TotalTeams }).ToListAsync();
+            stats.Should().OnlyContain(s => s.CorrectCount == 1 && s.TotalTeams == 1);
+            stats.Select(s => s.Text).Should().BeEquivalentTo(Texts[1].Concat(Texts[0].Take(4)));
         }
     }
 
@@ -167,7 +266,8 @@ public sealed class ShvagerResultsPostgresTests(PostgresFixture database)
         {
             await TestBrowser.Login(browser, editor.Email, editor.Password);
             (await TestBrowser.GetDecodedHtml(browser, $"/manage/package/{packageId}"))
-                .Should().Contain("Google Таблиці").And.Contain("Завантажено: гравців — 7, боїв — 2");
+                .Should().Contain("Google Таблиці").And.Contain("Завантажено: гравців — 7, боїв — 2")
+                .And.MatchRegex(@"<span class=""fw-semibold me-2""[^>]*>ШЛ Тест - Коло 1</span>");
         }
 
         using (var scope = factory.Services.CreateScope())

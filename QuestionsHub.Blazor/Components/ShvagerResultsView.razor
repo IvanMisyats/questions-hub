@@ -6,12 +6,33 @@
 @using QuestionsHub.Blazor.Infrastructure.Results
 @using QuestionsHub.Blazor.Utils
 
-<p class="mb-3">
-    Боїв: <strong>@Battles</strong> · гравців: <strong>@Players</strong> ·
-    <span title="Середня сума очок гравця за пакет (у лізі цей показник називають «складністю» кола)">
-        середній результат гравця: <strong>@MeanScore</strong>
-    </span>
-</p>
+@if (Sources is [var only])
+{
+    <p class="mb-3">
+        Боїв: <strong>@only.Battles</strong> · гравців: <strong>@only.Players</strong> ·
+        <span title="Середня сума очок гравця за пакет (у лізі цей показник називають «складністю» кола)">
+            середній результат гравця: <strong>@TrainingTimerLabels.Points(only.MeanScore)</strong>
+        </span>
+    </p>
+}
+else if (Sources.Count > 1)
+{
+    @* No mean over all sources: they may have played different questions at different values *@
+    <p class="mb-1">
+        Боїв: <strong>@Sources.Sum(s => s.Battles)</strong> · гравців: <strong>@Sources.Sum(s => s.Players)</strong>
+    </p>
+    <ul class="small mb-3 ps-3">
+        @foreach (var source in Sources)
+        {
+            <li>
+                @source.Title: боїв <strong>@source.Battles</strong>, гравців <strong>@source.Players</strong>,
+                <span title="Середня сума очок гравця за все зігране в цьому джерелі, за номіналами джерела">
+                    середній результат гравця <strong>@TrainingTimerLabels.Points(source.MeanScore)</strong>
+                </span>
+            </li>
+        }
+    </ul>
+}
 
 <h2 class="h4 mt-4">Статистика</h2>
 <p class="text-muted small mb-2">
@@ -53,12 +74,16 @@
                             <td class="step-@cell.Step">
                                 <a href="/package/@PackageId#question-@cell.QuestionId"
                                    title="@CellTitle(row.Theme, cell, mine)">
-                                    @* One number per cell: the battle count is the same everywhere (it's in the summary);
-                                       the exact «25 з 26» is in the tooltip *@
+                                    @* The battle count only where it is below the board's largest: usually it is the same
+                                       everywhere (it's in the summary). The exact «25 з 26» is in the tooltip *@
                                     <span class="pct">@cell.Percent%</span>
                                     @if (cell.Wrong > 0)
                                     {
                                         <span class="wrong">✗@cell.Wrong</span>
+                                    }
+                                    @if (Board.ShowsBattles(cell))
+                                    {
+                                        <span class="battles">боїв: @cell.Battles</span>
                                     }
                                     @if (mine is { } outcome)
                                     {
@@ -81,6 +106,10 @@
     <span class="text-nowrap"><span class="swatch step-2"></span>34–66%</span>
     <span class="text-nowrap"><span class="swatch step-3"></span>понад 66%</span>
     <span class="text-nowrap"><span class="legend-wrong">✗</span> неправильні відповіді</span>
+    @if (Board.Rows.Any(r => r.Cells.Any(c => c != null && Board.ShowsBattles(c))))
+    {
+        <span>«боїв: N» — запитання зіграли в меншій кількості боїв, ніж інші</span>
+    }
     @if (ShowMine)
     {
         <span class="text-nowrap">
@@ -146,14 +175,9 @@
     [Parameter, EditorRequired]
     public required int PackageId { get; set; }
 
-    [Parameter]
-    public int Battles { get; set; }
-
-    [Parameter]
-    public int Players { get; set; }
-
-    [Parameter]
-    public int MeanScore { get; set; }
+    /// <summary>The sources behind the board.</summary>
+    [Parameter, EditorRequired]
+    public required IReadOnlyList<ShvagerSourceSummary> Sources { get; set; }
 
     /// <summary>The board carries the signed-in user's own training.</summary>
     private bool ShowMine => Board.Rows.Any(r => r.Mine != null);

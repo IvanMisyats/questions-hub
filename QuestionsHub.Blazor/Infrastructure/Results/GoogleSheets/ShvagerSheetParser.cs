@@ -4,23 +4,29 @@ using System.Text.RegularExpressions;
 namespace QuestionsHub.Blazor.Infrastructure.Results.GoogleSheets;
 
 /// <summary>
-/// Reads one tab of the «Швагер-ліга» results template («Аналіз кількості взятих», unchanged since 2021):
-/// row 1 has «кільк. плюсів» in C and a battle label at the first column of every battle (from F); row 2 has the
-/// players' names; then per theme a header row (title in B — column A is leftover template text) and five
+/// Reads one results tab: a grid with a row per question and a column per player, players grouped into battles.
+/// Where everything stands comes from <see cref="ShvagerSheetLayout"/>. In the «Швагер-ліга» template («Аналіз
+/// кількості взятих», unchanged since 2021) row 1 has a battle label at the first column of every battle (from F) and
+/// row 2 the players' names; then per theme a header row (title in B — column A is leftover template text) and five
 /// question rows (A = value, B = the full question text, then one cell per player: 1 correct, -1 wrong, blank).
-/// The sheet's own count columns (C/D) and formula rows are ignored except as a cross-check.
+/// Other tournaments' grids differ in columns, battle width and headings.
+/// The sheet's own counts and formula rows are ignored except as a cross-check.
 /// Throws <see cref="ResultsLoadException"/> (uk-UA) when the tab can't be used.
 /// </summary>
 public static partial class ShvagerSheetParser
 {
-    private const int FirstBattleColumn = 5; // F
-    private const int TemplateStride = 5; // 4 player columns + a spacer per battle, in every tab since 2021
+    private const int TemplateStride = 5; // «Швагер-ліга»: 4 player columns + a spacer per battle, in every tab since 2021
+    // Battles have 2–4 players: when the fullest one is outside this range, the borders weren't found. One more than four
+    // is let through with a warning: a heading in a spacer column looks like a fifth player.
+    private const int MinPlayersPerBattle = 2;
+    private const int UsualPlayersPerBattle = 4;
+    private const int MaxPlayersPerBattle = 5;
     private const string TotalsLabel = "Ʃ всего"; // «Ʃ всего» — the last such row holds the players' totals
 
-    /// <summary>Name given to a column that has marks but no player name in row 2.</summary>
+    /// <summary>Name given to a column that has marks but no player name.</summary>
     public const string UnnamedPlayer = "(без імені)";
 
-    /// <summary>Label of a battle slot on the label grid that has no label in row 1.</summary>
+    /// <summary>Label of a battle that has no label of its own.</summary>
     public const string UnlabelledBattle = "(без назви)";
 
     private static readonly int[] Values = [10, 20, 30, 40, 50];
@@ -30,6 +36,14 @@ public static partial class ShvagerSheetParser
 
     [GeneratedRegex(@"^\s*Тема\s*[0-9]+\s*[.:]\s*", RegexOptions.IgnoreCase)]
     private static partial Regex ThemePrefix();
+
+    [GeneratedRegex(@"^\s*Тема(?!\p{L})", RegexOptions.IgnoreCase)]
+    private static partial Regex ThemeHeader();
+
+    // The card of a question ends with its answer: a card without a «NN.» prefix is still a question.
+    // Spaces of the same line, not \s: with Multiline, \s* would rescan every following line break from every line (quadratic)
+    [GeneratedRegex(@"^[^\S\r\n]*Відповідь[^\S\r\n]*:", RegexOptions.IgnoreCase | RegexOptions.Multiline)]
+    private static partial Regex AnswerLine();
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Whitespace();
@@ -46,21 +60,23 @@ public static partial class ShvagerSheetParser
 
     public static ShvagerSheet Parse(List<List<string>> rows)
     {
-        if (rows.Count < 3 || !Cell(rows[0], 2).Contains("плюс", StringComparison.OrdinalIgnoreCase))
+        if (rows.Count < 3)
         {
-            throw new ResultsLoadException(
-                "Вкладка має інший формат: очікується таблиця результатів Швагер-ліги («Аналіз кількості взятих», у клітинці C1 — «кільк. плюсів»).");
+            throw new ResultsLoadException("Вкладка порожня або має інший формат: на ній менше трьох рядків.");
         }
 
+        var layout = ShvagerSheetLayout.Detect(rows);
         var width = rows.Max(r => r.Count);
         var warnings = new List<string>();
-        var spans = ReadBattleSpans(rows[0], width, warnings);
+        var spans = layout.IsLeagueTemplate
+            ? ReadTemplateBattleSpans(rows[0], width, warnings)
+            : ReadDetectedBattleSpans(rows, layout, width, warnings);
         if (spans.Count == 0)
         {
             throw new ResultsLoadException("На вкладці не знайдено жодного бою (назви боїв — у першому рядку, починаючи зі стовпця F).");
         }
 
-        // Every column of every battle is a candidate player column: a player is a column with a name in row 2
+        // Every column of every battle is a candidate player column: a player is a column with a name in the names row
         // or with marks (a forgotten name must not lose that player's answers)
         var columns = spans
             .SelectMany((s, battle) => Enumerable.Range(s.Start, s.End - s.Start).Select(c => (Column: c, Battle: battle)))
@@ -69,15 +85,15 @@ public static partial class ShvagerSheetParser
         var themes = new List<(string Title, List<(int Row, int Value, string Text, ShvagerMark[] Marks)> Questions)>();
         List<(int Row, int Value, string Text, ShvagerMark[] Marks)>? current = null;
         int blankValueRows = 0, positionalValueRows = 0, skippedRows = 0, valueConflicts = 0, textMarks = 0, noTextRows = 0;
-        var headersWithMarks = 0;
+        int headersWithMarks = 0, orphanMarkRows = 0;
         var oddValues = new SortedSet<decimal>();
 
-        for (var r = 2; r < rows.Count; r++)
+        for (var r = layout.NamesRow + 1; r < rows.Count; r++)
         {
             var row = rows[r];
-            var a = Cell(row, 0).Trim();
-            var b = Cell(row, 1);
-            if (a.StartsWith('Ʃ'))
+            var a = layout.ValueColumn is { } valueColumn ? Cell(row, valueColumn).Trim() : "";
+            var b = Cell(row, layout.TextColumn);
+            if (Cell(row, 0).Trim().StartsWith('Ʃ'))
             {
                 // «Ʃ за тему» / «Ʃ всего» close the theme: nothing below them (the summary lines under the last
                 // theme) can extend it with a positional value
@@ -99,21 +115,27 @@ public static partial class ShvagerSheetParser
                         current = null;
                     }
 
+                    if (hasMarks && !layout.IsLeagueTemplate)
+                    {
+                        orphanMarkRows++;
+                    }
+
                     continue;
                 }
 
                 noTextRows++;
             }
 
-            var prefix = QuestionPrefix().Match(b);
-            int? bValue = prefix.Success && Values.Contains(int.Parse(prefix.Groups[1].Value, CultureInfo.InvariantCulture))
-                ? int.Parse(prefix.Groups[1].Value, CultureInfo.InvariantCulture)
-                : null;
+            var bValue = QuestionValue(b);
 
-            // Without a value, the sheet's plus/minus count formulas (C and D, numeric on every question row) tell a
-            // question from a theme header or a summary line. Marks alone don't: a header can carry a stray mark.
-            var isQuestion = aValue != null || bValue != null
-                             || (TryParseNumber(Cell(row, 2).Trim(), out _) && TryParseNumber(Cell(row, 3).Trim(), out _));
+            // Without a value, the sheet's plus/minus count formulas (numeric on every question row) tell a question
+            // from a theme header or a summary line. Marks alone don't: a header can carry a stray mark.
+            var isQuestion = aValue != null || bValue != null || HasCounts(row, layout);
+            if (!layout.IsLeagueTemplate)
+            {
+                isQuestion = !ThemeHeader().IsMatch(b) && (isQuestion || AnswerLine().IsMatch(b));
+            }
+
             if (!isQuestion)
             {
                 if (hasMarks)
@@ -138,7 +160,7 @@ public static partial class ShvagerSheetParser
             else if (bValue != null)
             {
                 value = bValue.Value;
-                blankValueRows++;
+                blankValueRows += layout.ValueColumn != null ? 1 : 0;
             }
             else
             {
@@ -154,7 +176,9 @@ public static partial class ShvagerSheetParser
                 positionalValueRows++;
             }
 
-            if (current == null)
+            // A theme without a header starts after a full one, or when the values start over
+            if (current == null || (!layout.IsLeagueTemplate && current.Count > 0
+                    && (current.Count >= Values.Length || value <= (themes[^1].Title.Length > 0 ? Values[0] : current[^1].Value))))
             {
                 current = [];
                 themes.Add(("", current));
@@ -197,7 +221,7 @@ public static partial class ShvagerSheetParser
         var unnamedWithMarks = 0;
         for (var i = 0; i < columns.Count; i++)
         {
-            var name = Whitespace().Replace(Cell(rows[1], columns[i].Column), " ").Trim();
+            var name = Whitespace().Replace(Cell(rows[layout.NamesRow], columns[i].Column), " ").Trim();
             if (name.Length == 0)
             {
                 if (!rawQuestions.Any(q => q.Marks[i] != ShvagerMark.None))
@@ -234,6 +258,28 @@ public static partial class ShvagerSheetParser
             throw new ResultsLoadException("Результати на цій вкладці ще не заповнено — жоден гравець не має позначок «+» чи «−».");
         }
 
+        var crowded = battleList.Count > 0 ? battleList.Max(b => b.PlayerIndexes.Count) : 0;
+        if (!layout.IsLeagueTemplate && (crowded is < MinPlayersPerBattle or > MaxPlayersPerBattle))
+        {
+            throw new ResultsLoadException(
+                $"Не вдалося визначити межі боїв: в одному бою вийшло гравців — {crowded}. Над першим гравцем кожного бою має стояти його назва («Бій 1»).");
+        }
+
+        if (!layout.IsLeagueTemplate)
+        {
+            var fivePlayers = battleList.Count(b => b.PlayerIndexes.Count > UsualPlayersPerBattle);
+            if (fivePlayers > 0)
+            {
+                warnings.Add($"Боїв, де гравців більше ніж {UsualPlayersPerBattle}: {fivePlayers} — можливо, за гравця прийнято зайвий стовпець, перевірте вкладку.");
+            }
+
+            var oddThemes = themeList.Count(t => t.Questions.Count != Values.Length);
+            if (oddThemes > 0)
+            {
+                warnings.Add($"Тем, у яких запитань не {Values.Length}: {oddThemes} — перевірте вкладку.");
+            }
+        }
+
         if (blankValueRows > 0)
         {
             warnings.Add($"Номінал {blankValueRows} запит. узято з тексту — у стовпці A порожньо.");
@@ -241,7 +287,7 @@ public static partial class ShvagerSheetParser
 
         if (positionalValueRows > 0)
         {
-            warnings.Add($"Номінал {positionalValueRows} запит. визначено за порядком у темі — його немає ні в стовпці A, ні в тексті.");
+            warnings.Add($"Номінал {positionalValueRows} запит. визначено за порядком у темі — у таблиці його не вказано.");
         }
 
         if (skippedRows > 0)
@@ -252,6 +298,11 @@ public static partial class ShvagerSheetParser
         if (headersWithMarks > 0)
         {
             warnings.Add($"Позначки в рядках назв тем пропущено (рядків: {headersWithMarks}).");
+        }
+
+        if (orphanMarkRows > 0)
+        {
+            warnings.Add($"Рядків із позначками, але без тексту запитання: {orphanMarkRows} — їх пропущено.");
         }
 
         if (noTextRows > 0)
@@ -285,9 +336,23 @@ public static partial class ShvagerSheetParser
             warnings.Add($"Двоє гравців одного бою отримали «+» за те саме запитання ({collisions} раз.) — такий бій зараховано один раз.");
         }
 
-        AddTotalsCheck(rows, players.Select(p => p.Column).ToList(), playerList, battleList, questions, warnings);
+        if (layout.IsLeagueTemplate)
+        {
+            AddTotalsCheck(rows, players.Select(p => p.Column).ToList(), playerList, battleList, questions, warnings);
+        }
+        else
+        {
+            AddCountsCheck(rows, layout, questions, warnings);
+        }
 
-        return new ShvagerSheet { Themes = themeList, Battles = battleList, Players = playerList, Warnings = warnings };
+        return new ShvagerSheet
+        {
+            IsLeagueTemplate = layout.IsLeagueTemplate,
+            Themes = themeList,
+            Battles = battleList,
+            Players = playerList,
+            Warnings = warnings
+        };
     }
 
     /// <summary>
@@ -310,53 +375,135 @@ public static partial class ShvagerSheetParser
         return PlayoffLabel().IsMatch(label) ? "Плей-оф" : null;
     }
 
+    /// <summary>The value from a card's «NN.» prefix; null when there is none or it isn't 10, 20, 30, 40 or 50.</summary>
+    internal static int? QuestionValue(string text)
+    {
+        var prefix = QuestionPrefix().Match(text);
+        return prefix.Success && int.Parse(prefix.Groups[1].Value, CultureInfo.InvariantCulture) is var value && Values.Contains(value)
+            ? value
+            : null;
+    }
+
+    private static bool HasCounts(List<string> row, ShvagerSheetLayout layout) =>
+        layout is { PlusColumn: { } plus, MinusColumn: { } minus }
+        && TryParseNumber(Cell(row, plus).Trim(), out _) && TryParseNumber(Cell(row, minus).Trim(), out _);
+
     /// <summary>
-    /// Battles from the label row: each label starts a battle that runs to the next label (or the last column).
+    /// Battles of the template's label row: each label starts a battle that runs to the next label (or the last column).
     /// Labels sit on a fixed grid (every 5 columns in every tab since 2021); a cell off that grid is a note such as
     /// «не грав» above one player — it belongs to the battle on its left and must not split it.
     /// </summary>
-    private static List<(string Label, int Start, int End)> ReadBattleSpans(List<string> labelRow, int width, List<string> warnings)
+    private static List<(string Label, int Start, int End)> ReadTemplateBattleSpans(List<string> labelRow, int width, List<string> warnings)
     {
-        var cells = Enumerable.Range(FirstBattleColumn, Math.Max(0, width - FirstBattleColumn))
-            .Where(c => Cell(labelRow, c).Trim().Length > 0)
-            .ToList();
+        var cells = NonEmptyCells(labelRow, ShvagerSheetLayout.LeagueTemplate.FirstBattleColumn);
         // The grid is the most common gap between labels — when at least two gaps agree. With fewer labels (a final:
         // one or two battles) a single gap is no evidence (a note next to a label would set it), so the template's own
         // 5-column grid applies.
-        var commonGap = cells.Zip(cells.Skip(1), (a, b) => b - a)
-            .GroupBy(gap => gap)
-            .OrderByDescending(g => g.Count()).ThenBy(g => g.Key)
-            .FirstOrDefault();
-        var stride = commonGap is { } g && g.Count() >= 2 ? g.Key : TemplateStride;
-        var starts = cells.Count > 0 ? cells.Where(c => (c - cells[0]) % stride == 0).ToList() : cells;
-        var notes = cells.Except(starts).Select(c => Whitespace().Replace(Cell(labelRow, c), " ").Trim()).ToList();
-        if (notes.Count > 0)
+        var (gap, times) = CommonGap(cells);
+        var stride = times >= 2 ? gap : TemplateStride;
+        var starts = cells.Where(c => (c - cells[0]) % stride == 0).ToList();
+        AddNotesWarning(cells.Count - starts.Count, warnings);
+        return BuildSpans(starts, stride, width, c => Whitespace().Replace(Cell(labelRow, c), " ").Trim(), warnings);
+    }
+
+    /// <summary>
+    /// Battles of a detected layout, from the cells of the label row that are battle labels (when none is, from all of
+    /// them). One label, or no label row: a single battle (a final) over all the named columns.
+    /// </summary>
+    private static List<(string Label, int Start, int End)> ReadDetectedBattleSpans(
+        List<List<string>> rows, ShvagerSheetLayout layout, int width, List<string> warnings)
+    {
+        var named = NonEmptyCells(rows[layout.NamesRow], layout.FirstBattleColumn)
+            .Where(c => ShvagerSheetLayout.IsName(Cell(rows[layout.NamesRow], c)))
+            .ToList();
+        if (named.Count == 0)
         {
-            warnings.Add($"Примітки в рядку назв боїв пропущено: {string.Join(", ", notes.Select(n => $"«{n}»"))}.");
+            throw new ResultsLoadException("Вкладка має інший формат: над запитаннями не знайдено рядка з іменами гравців.");
         }
 
-        // The last battle ends with the grid too, not at the sheet's edge: helper columns to the right are not players.
-        // A gap of several grid steps between labels is an unlabelled battle slot, not one wide battle.
+        var labelRow = layout.LabelRow is { } index ? rows[index] : [];
+        // Never the cell itself: where a label is expected there may be a name
+        string Label(int column) => ShvagerSheetLayout.BattleLabel(Cell(labelRow, column)) ?? UnlabelledBattle;
+
+        var cells = NonEmptyCells(labelRow, layout.FirstBattleColumn);
+        // Every battle label starts a battle, whatever its width. When none of the cells is one, they are trusted only
+        // as a regular grid.
+        var labels = cells.Where(c => ShvagerSheetLayout.BattleLabel(Cell(labelRow, c)) != null).ToList();
+        var grid = labels.Count > 0 ? labels : cells;
+        if (grid.Count <= 1)
+        {
+            AddNotesWarning(cells.Count - grid.Count, warnings);
+            return [(grid.Count == 1 ? Label(grid[0]) : UnlabelledBattle, Math.Min(named[0], grid.Count == 1 ? grid[0] : named[0]), named[^1] + 1)];
+        }
+
+        var stride = CommonGap(grid).Gap;
+        var starts = labels.Count > 0 ? labels : grid.Where(c => (c - grid[0]) % stride == 0).ToList();
+        AddNotesWarning(cells.Count - starts.Count, warnings);
+        var spans = BuildSpans(starts, stride, width, Label, warnings);
+        var outside = named.Count(c => !spans.Any(s => c >= s.Start && c < s.End));
+        if (outside * 2 > named.Count)
+        {
+            throw new ResultsLoadException(
+                "Не вдалося визначити межі боїв: більшість гравців опинилася поза ними. Над першим гравцем кожного бою має стояти його назва («Бій 1»).");
+        }
+
+        if (outside > 0)
+        {
+            warnings.Add($"Стовпців із підписами поза боями: {outside} — їх пропущено.");
+        }
+
+        return spans;
+    }
+
+    private static List<int> NonEmptyCells(List<string> row, int from) =>
+        Enumerable.Range(from, Math.Max(0, row.Count - from)).Where(c => Cell(row, c).Trim().Length > 0).ToList();
+
+    /// <summary>The most common gap between neighbouring labels (the smaller of equally common ones) and how often it occurs.</summary>
+    private static (int Gap, int Times) CommonGap(List<int> columns) => columns
+        .Zip(columns.Skip(1), (a, b) => b - a)
+        .GroupBy(gap => gap)
+        .OrderByDescending(g => g.Count()).ThenBy(g => g.Key)
+        .Select(g => (g.Key, g.Count()))
+        .FirstOrDefault();
+
+    // Counted, not quoted: a note above a player may be a name
+    private static void AddNotesWarning(int notes, List<string> warnings)
+    {
+        if (notes > 0)
+        {
+            warnings.Add($"Приміток у рядку назв боїв: {notes} — їх пропущено.");
+        }
+    }
+
+    /// <summary>
+    /// Spans of the battles that start at <paramref name="starts"/>, usually <paramref name="stride"/> columns apart. The last
+    /// battle has that width too and doesn't run to the sheet's edge: helper columns to the right are not players. A gap
+    /// of several whole steps between labels is an unlabelled battle slot, not one wide battle.
+    /// </summary>
+    private static List<(string Label, int Start, int End)> BuildSpans(
+        List<int> starts, int stride, int width, Func<int, string> labelOf, List<string> warnings)
+    {
         var spans = new List<(string Label, int Start, int End)>();
         var unlabelled = 0;
         for (var i = 0; i < starts.Count; i++)
         {
             var end = i + 1 < starts.Count ? starts[i + 1] : Math.Min(width, starts[i] + stride);
-            var label = Whitespace().Replace(Cell(labelRow, starts[i]), " ").Trim();
-            for (var start = starts[i]; start < end; start += stride)
+            var label = labelOf(starts[i]);
+            var step = (end - starts[i]) % stride == 0 ? stride : end - starts[i];
+            for (var start = starts[i]; start < end; start += step)
             {
                 if (start > starts[i])
                 {
                     unlabelled++;
                 }
 
-                spans.Add((start == starts[i] ? label : UnlabelledBattle, start, Math.Min(end, start + stride)));
+                spans.Add((start == starts[i] ? label : UnlabelledBattle, start, Math.Min(end, start + step)));
             }
         }
 
         if (unlabelled > 0)
         {
-            warnings.Add($"Боїв без назви в першому рядку: {unlabelled} — їх названо «{UnlabelledBattle}».");
+            warnings.Add($"Боїв без назви: {unlabelled} — їх названо «{UnlabelledBattle}».");
         }
 
         return spans;
@@ -402,6 +549,42 @@ public static partial class ShvagerSheetParser
         }
     }
 
+    /// <summary>
+    /// Tripwire of a detected layout: every question's marks against the sheet's own «Плюс»/«Мінус» counts. Many
+    /// differences mean that the columns were misread.
+    /// </summary>
+    private static void AddCountsCheck(
+        List<List<string>> rows, ShvagerSheetLayout layout, List<ShvagerSheetQuestion> questions, List<string> warnings)
+    {
+        if (layout is not { PlusColumn: { } plusColumn, MinusColumn: { } minusColumn })
+        {
+            return;
+        }
+
+        int compared = 0, mismatches = 0;
+        foreach (var question in questions)
+        {
+            var row = rows[question.Row - 1];
+            if (!TryParseNumber(Cell(row, plusColumn).Trim(), out var plus) || !TryParseNumber(Cell(row, minusColumn).Trim(), out var minus))
+            {
+                continue;
+            }
+
+            compared++;
+            if (plus != question.Marks.Count(m => m == ShvagerMark.Correct) || minus != question.Marks.Count(m => m == ShvagerMark.Wrong))
+            {
+                mismatches++;
+            }
+        }
+
+        if (mismatches > 0)
+        {
+            warnings.Add(mismatches * 2 > compared
+                ? $"Кількість плюсів і мінусів у {mismatches} з {compared} запит. не збігається зі стовпцями «Плюс» і «Мінус» таблиці — можливо, стовпці прочитано неправильно, перевірте вкладку."
+                : $"Кількість плюсів і мінусів у {mismatches} з {compared} запит. не збігається зі стовпцями «Плюс» і «Мінус» таблиці.");
+        }
+    }
+
     private static int? TryParseValue(string cell)
     {
         // Range check before the cast: a huge number would overflow int
@@ -411,11 +594,11 @@ public static partial class ShvagerSheetParser
             : null;
     }
 
-    private static bool TryParseNumber(string cell, out decimal number)
+    internal static bool TryParseNumber(string cell, out decimal number)
     {
         return decimal.TryParse(cell.Replace(',', '.'), NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
             CultureInfo.InvariantCulture, out number);
     }
 
-    private static string Cell(List<string> row, int index) => index < row.Count ? row[index] : "";
+    internal static string Cell(List<string> row, int index) => index < row.Count ? row[index] : "";
 }

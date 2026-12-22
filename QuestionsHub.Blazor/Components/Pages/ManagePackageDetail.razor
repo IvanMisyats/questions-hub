@@ -240,7 +240,7 @@
                     }
                     <div class="input-group mb-3">
                         <input type="url" class="form-control"
-                               placeholder="@(IsShvager ? "Посилання на вкладку кола в Google Таблиці з результатами або на інший сайт" : "Посилання на результати: rating.chgk.info, open-quiz.com або інший сайт")"
+                               placeholder="@(IsShvager ? "Посилання на вкладку туру в Google Таблиці з результатами або на інший сайт" : "Посилання на результати: rating.chgk.info, open-quiz.com або інший сайт")"
                                @bind="_newSourceUrl" disabled="@_isAttachingSource"
                                @onkeydown="@(e => e.Key == "Enter" ? AttachSourceAsync() : Task.CompletedTask)" />
                         <button class="btn btn-success" @onclick="AttachSourceAsync" disabled="@_isAttachingSource">
@@ -262,7 +262,12 @@
                             @if (IsShvager)
                             {
                                 <br />
-                                <span>Для таблиці Швагер-ліги («Аналіз кількості взятих») відкрийте вкладку цього кола й скопіюйте посилання з адресного рядка — воно має містити <code>gid=…</code>.</span>
+                                <span>
+                                    Завантажуються таблиці, де запитання йдуть рядками, а гравці — стовпцями за боями з позначками 1 і −1:
+                                    «Аналіз кількості взятих» Швагер-ліги й подібні таблиці інших турнірів. Відкрийте вкладку цього туру
+                                    й скопіюйте посилання з адресного рядка — воно має містити <code>gid=…</code>. Теми й запитання
+                                    зіставляються за текстом. Якщо вкладок кілька (ліги, тури), додайте кожну окремо.
+                                </span>
                             }
                         </p>
                     }
@@ -275,6 +280,11 @@
                                     <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
                                         <div class="me-auto" style="min-width: 0;">
                                             <span class="badge @ResultsDisplay.PlatformBadgeClass(source.Platform) me-2">@ResultsDisplay.PlatformName(source.Platform)</span>
+                                            @if (!string.IsNullOrWhiteSpace(source.Title))
+                                            {
+                                                @* Tabs of one workbook differ only by the gid at the end of the link *@
+                                                <span class="fw-semibold me-2">@source.Title</span>
+                                            }
                                             <a href="@source.Url" target="_blank" rel="noopener noreferrer" class="small text-break">@source.Url</a>
                                             <div class="small mt-1">
                                                 @if (_loadingSourceIds.Contains(source.Id))

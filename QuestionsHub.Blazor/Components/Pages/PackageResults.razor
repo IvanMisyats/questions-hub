@@ -112,7 +112,8 @@ else
                         var score = mine.Score;
                         <section class="alert alert-primary d-flex flex-wrap align-items-center gap-2 mt-3" id="my-training" aria-label="Ваш результат тренування">
                             <Icon Name="stopwatch" Size="20" />
-                            <div class="me-auto">
+                            @* The long lines per source would push the icon onto a row of its own *@
+                            <div class="me-auto" style="@(mine.BySource.Count > 0 ? "flex: 1 1 15rem" : null)">
                                 <div class="fw-semibold">Ваш результат тренування</div>
                                 <div>
                                     <span class="text-success">+@score.PlusPoints</span> (@score.Taken)
@@ -125,10 +126,17 @@ else
                                         </span>
                                     }
                                 </div>
+                                @foreach (var (title, line) in mine.BySource)
+                                {
+                                    <div class="small">
+                                        @(title == null ? "За" : $"{title} — за") @TrainingTimerLabels.CommonQuestions(line.CommonQuestions):
+                                        ви <strong>@TrainingTimerLabels.Points(line.MinePoints)</strong>, гравець у середньому <strong>@TrainingTimerLabels.Points(line.MeanPlayerScore)</strong>
+                                    </div>
+                                }
                                 @if (mine.Partial)
                                 {
                                     <div class="small text-muted">
-                                        Зіграно @score.Played з @score.Total запитань — середній результат гравця пораховано лише за ними.
+                                        Зіграно @score.Played з @score.Total запитань@(mine.MeanScore != null ? " — середній результат гравця пораховано лише за ними." : ".")
                                     </div>
                                 }
                                 <div class="small text-muted">Ваші позначки на табло й очки за темами бачите лише ви.</div>
@@ -144,7 +152,7 @@ else
                             </div>
                         </section>
                     }
-                    <ShvagerResultsView Board="_board" PackageId="Id" Battles="_battles" Players="_players" MeanScore="_meanScore" />
+                    <ShvagerResultsView Board="_board" PackageId="Id" Sources="_shvagerSummaries" />
                 }
                 else
                 {
@@ -297,12 +305,15 @@ else
     private List<(string Title, IReadOnlyList<(int Id, string Number)> Questions)> _shvagerTours = [];
     private Dictionary<int, List<ShvagerRow>> _shvagerRowsBySource = [];
     private ShvagerBoardModel? _board;
-    private int _battles;
-    private int _players;
-    private int _meanScore;
+    private List<ShvagerSourceSummary> _shvagerSummaries = [];
 
-    /// <summary>The signed-in user's Своя гра training next to the players: their score and the mean over the same questions.</summary>
-    private sealed record ShvagerTrainingSummary(TrainingScore Score, int? MeanScore, bool Partial);
+    /// <summary>
+    /// The signed-in user's Своя гра training next to the players. <see cref="MeanScore"/> when a single source has every
+    /// question they played and the mean isn't at odds with the one in the summary; otherwise a line per source over the
+    /// questions both have (the title only when there are several).
+    /// </summary>
+    private sealed record ShvagerTrainingSummary(
+        TrainingScore Score, bool Partial, int? MeanScore, IReadOnlyList<(string? Title, ShvagerSourceComparison Line)> BySource);
 
     private ShvagerTrainingSummary? _shvagerTraining;
 
@@ -344,29 +355,38 @@ else
         SelectSources();
         await LoadTraining(access);
 
-        var selected = _selectedSourceIds.Where(_shvagerRowsBySource.ContainsKey).SelectMany(id => _shvagerRowsBySource[id]).ToList();
+        var selected = _loadedSources
+            .Where(s => _selectedSourceIds.Contains(s.Id) && _shvagerRowsBySource.ContainsKey(s.Id))
+            .Select(s => (Title: s.Title ?? ResultsDisplay.PlatformName(s.Platform), Rows: _shvagerRowsBySource[s.Id]))
+            .ToList();
         var aggregates = ShvagerStatsAggregator.Aggregate(
-            selected.Select(r => new ShvagerPlayerRow(r.SourceId, r.BattleNumber, r.ResultsByQuestionJson)), _allQuestionIds);
+            selected.SelectMany(s => s.Rows).Select(r => new ShvagerPlayerRow(r.SourceId, r.BattleNumber, r.ResultsByQuestionJson)), _allQuestionIds);
         // The user's own marks only on their own page, and not when they asked for the board without them
         _board = ShvagerBoardModel.Build(_shvagerTours, aggregates, HideMine || _trainingOutcomes is not { Count: > 0 } ? null : _trainingOutcomes);
-        // Same rule as the aggregator: a row without a battle number is a battle of its own
-        _battles = selected.Select((r, i) => (r.SourceId, r.BattleNumber ?? -1 - i)).Distinct().Count();
-        _players = selected.Count;
-        _meanScore = selected.Count > 0 ? (int)Math.Round(selected.Average(r => r.Points)) : 0;
+        _shvagerSummaries = selected
+            .Select(s => ShvagerSourceSummary.Of(s.Title, s.Rows.Select(r => (r.BattleNumber, r.Points)).ToList()))
+            .ToList();
 
         if (_trainingSession != null && _trainingOutcomes is { Count: > 0 })
         {
-            // A finished run stands next to the ordinary mean (the number everyone sees); an unfinished one next to
-            // the players re-scored on the same questions
+            // The players are always re-scored on the questions the user played, at the package's values. For a finished
+            // run and a sheet that is the package itself this is the ordinary mean, the number everyone sees. When it
+            // isn't (the sheet has other values or questions the package lacks), the line form says what is compared
             var played = _trainingSession.Order
                 .Where(q => q.Value != null && _trainingOutcomes.ContainsKey(q.QuestionId))
                 .ToDictionary(q => q.QuestionId, q => q.Value!.Value);
-            int? mean = _trainingFinished
-                ? _meanScore
-                : ShvagerTrainingComparison.MeanPlayerScore(selected.Select(r => r.ResultsByQuestionJson), played) is { } m
-                    ? (int)Math.Round(m)
-                    : null;
-            _shvagerTraining = new ShvagerTrainingSummary(_trainingSession.Score, selected.Count > 0 ? mean : null, !_trainingFinished);
+            var lines = new List<(string? Title, ShvagerSourceComparison Line)>();
+            foreach (var (title, sourceRows) in selected)
+            {
+                if (ShvagerTrainingComparison.WithSource(sourceRows.Select(r => r.ResultsByQuestionJson).ToList(), played, _trainingOutcomes) is { } line)
+                    lines.Add((selected.Count > 1 ? title : null, line));
+            }
+
+            int? mean = selected.Count == 1 && lines is [var (_, single)] && single.CommonQuestions == played.Count
+                        && (!_trainingFinished || single.MeanPlayerScore == _shvagerSummaries[0].MeanScore)
+                ? single.MeanPlayerScore
+                : null;
+            _shvagerTraining = new ShvagerTrainingSummary(_trainingSession.Score, !_trainingFinished, mean, mean == null ? lines : []);
         }
     }
 

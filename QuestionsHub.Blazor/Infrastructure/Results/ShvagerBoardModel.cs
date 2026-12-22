@@ -67,6 +67,18 @@ public sealed class ShvagerBoardModel
 
     public required IReadOnlyList<ShvagerBoardRow> Rows { get; init; }
 
+    /// <summary>Battles behind the fullest cell of the board.</summary>
+    public int MaxBattles => _maxBattles ??= Rows.SelectMany(r => r.Cells).Max(c => c?.Battles) ?? 0;
+
+    private int? _maxBattles;
+
+    /// <summary>
+    /// A cell that fewer battles played than the fullest one prints its battle count: with several sources, percentages
+    /// of 8 and of 29 battles must not look alike. Compared with the fullest cell, not with the total number of battles:
+    /// when every source played its own part of the package, each cell has only a part of the total.
+    /// </summary>
+    public bool ShowsBattles(ShvagerBoardCell cell) => cell.Battles < MaxBattles;
+
     /// <param name="tours">Themes in package order (by OrderIndex): title and questions (id, number).</param>
     /// <param name="trainingOutcomes">
     /// The signed-in user's own training (QuestionId → 1 | −1 | 0), only on that user's own page; null for everyone else.

@@ -680,6 +680,71 @@ public class PackageResultsServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task LoadSource_GridTabOfAnotherEdition_StoresOnlyTheSharedQuestions()
+    {
+        // The package has the tab's themes in reverse order; theme 1 lost its question for 10 and has the one for 20 at 50
+        var packageId = await SeedShvagerPackageFor("shvager_grid_text_in_b.csv", tours =>
+        {
+            var q = tours[0].Questions;
+            (q[1].Text, q[4].Text) = (q[4].Text, q[1].Text);
+            q[0].Text = "Запитання іншої редакції туру, якого таблиця не має";
+            tours.ForEach(t => t.OrderIndex = -t.OrderIndex);
+        });
+        var sheet = ShvagerSheetParser.Parse(ResultsFixtures.Read("shvager_grid_text_in_b.csv"));
+        var service = CreateService(SheetHandler("shvager_grid_text_in_b.csv"));
+
+        var source = await service.LoadSource((await service.AttachSource(packageId, SheetLink)).Id);
+
+        source.LoadError.Should().BeNull();
+        source.StatsMapped.Should().BeTrue();
+        source.BattlesCount.Should().Be(sheet.Battles.Count);
+        JsonSerializer.Deserialize<List<string>>(source.WarningsJson!).Should().HaveCount(2)
+            .And.Contain(w => w.Contains("немає в пакеті: 1 (тема 1: 10)")).And.Contain(w => w.Contains("іншим номіналом, ніж у пакеті: 2"));
+
+        // The sheet's theme 1 is the package's last one
+        var ids = (await GetShvagerQuestionIds(packageId)).TakeLast(5).ToList();
+        var stats = await GetStats(packageId);
+        stats.Should().HaveCount(39).And.NotContainKey(ids[0]);
+        stats[ids[4]].CorrectCount.Should().Be(sheet.Themes[0].Questions[1].Marks.Count(m => m == ShvagerMark.Correct));
+        stats[ids[1]].CorrectCount.Should().Be(sheet.Themes[0].Questions[4].Marks.Count(m => m == ShvagerMark.Correct));
+
+        await using var db = _dbFactory.CreateDbContext();
+        var rows = await db.TeamResults.OrderBy(t => t.Id).ToListAsync();
+        rows.Select(r => r.Points).Should().Equal(
+            sheet.Players.Select((_, p) => (decimal)sheet.Questions.Sum(q => q.Value * (int)q.Marks[p])), "points come from everything played, at the sheet's values");
+        ResultsJson.ParseResultsByQuestion(rows[0].ResultsByQuestionJson)!.Should().HaveCount(39);
+    }
+
+    [Fact]
+    public async Task LoadSource_TwoTabsOfOnePackage_EachAddsItsOwnQuestions()
+    {
+        const string secondGid = "286846600";
+        var second = ShvagerStatsMapperTests.PackageFor(ShvagerSheetParser.Parse(ResultsFixtures.Read("shvager_grid_text_in_a.csv")));
+        var packageId = await SeedShvagerPackageFor("shvager_grid_text_in_b.csv", tours =>
+        {
+            foreach (var tour in second.Tours)
+            {
+                tour.Id = 0;
+                tour.OrderIndex += 8;
+                tours.Add(tour);
+            }
+        });
+        var service = CreateService(SheetHandler("shvager_grid_text_in_b.csv")
+            .Add($"/export?format=csv&gid={secondGid}", ResultsFixtures.Read("shvager_grid_text_in_a.csv")));
+
+        var first = await service.LoadSource((await service.AttachSource(packageId, SheetLink)).Id);
+        (await GetStats(packageId)).Should().HaveCount(40);
+        var other = await service.LoadSource((await service.AttachSource(packageId, SheetLink.Replace("286846599", secondGid))).Id);
+
+        other.LoadError.Should().BeNull();
+        var ids = await GetShvagerQuestionIds(packageId);
+        var stats = await GetStats(packageId);
+        stats.Should().HaveCount(80);
+        ids.Take(40).Should().OnlyContain(id => stats[id].TotalTeams == first.BattlesCount);
+        ids.Skip(40).Should().OnlyContain(id => stats[id].TotalTeams == other.BattlesCount);
+    }
+
+    [Fact]
     public async Task LoadSource_EmptyTab_StoresTheParserMessage()
     {
         var packageId = await SeedShvagerPackageFor("shvager_osin2026_kolo1.csv");

@@ -3,7 +3,7 @@
 How Questions Hub loads tournament results from external platforms, computes per-question
 statistics, and displays them. Design history and the phased plan live in
 [Stats_plan.md](Stats_plan.md) (ЩДК) and [SHVAGER_RESULTS_PLAN.md](SHVAGER_RESULTS_PLAN.md) (Своя гра).
-Що?Де?Коли? packages load Rating/OpenQuiz results; Своя гра packages load «Швагер-ліга» Google Sheets tabs —
+Що?Де?Коли? packages load Rating/OpenQuiz results; Своя гра packages load Google Sheets tabs —
 see [Своя гра (Google Sheets)](#своя-гра-google-sheets) for everything specific to them.
 
 ## Concepts
@@ -151,7 +151,8 @@ Positional, in two independent groups:
   «Мої результати (тренування)» in the standings (`TrainingComparison`; an unfinished run re-scores each team on the
   played questions its row holds, a finished one keeps the ordinary standings and slots the trainee in by points) and
   ✓/✗ marks under the chart (`DifficultyChartModel.Build(groups, marks)`). Своя гра: statistics only — the total next
-  to the mean player score (re-scored on the same questions while unfinished, `ShvagerTrainingComparison`), a chip
+  to the mean player score over the same questions at the package's values (with several sources, or a source that played
+  only a part of them, a line per source over the common questions; `ShvagerTrainingComparison`), a chip
   per played board cell and «Ваші очки» per theme (`ShvagerBoardRow.Mine`). `?mine=0` hides the row, marks and chips
   (the summary stays). The page is `no-store` for signed-in users; integration tests check that another user and an
   anonymous visitor get none of it.
@@ -186,9 +187,16 @@ Positional, in two independent groups:
 
 ## Своя гра (Google Sheets)
 
-`ResultsPlatform.GoogleSheets` (3), for Своя гра packages only. The only published Своя гра results are the
-«Швагер-ліга» sheets («Аналіз кількості взятих»: one public spreadsheet per season, one tab per round + «Фінал»),
-in a template unchanged since 2021. Research, calibration numbers and decisions: [SHVAGER_RESULTS_PLAN.md](SHVAGER_RESULTS_PLAN.md).
+`ResultsPlatform.GoogleSheets` (3), for Своя гра packages only. Two kinds of tab are read, both with question cards in
+rows and players in columns grouped by battle:
+
+- the **«Швагер-ліга» template** («Аналіз кількості взятих»: one public spreadsheet per season, one tab per round +
+  «Фінал»), unchanged since 2021, recognized by «кільк. плюсів» in C1. Research, calibration and decisions:
+  [SHVAGER_RESULTS_PLAN.md](SHVAGER_RESULTS_PLAN.md);
+- **any other grid of that shape**, whose layout is detected from its content. Decisions, calibration and the exact
+  detection rules: [SHVAGER_SHEETS_PLAN.md](SHVAGER_SHEETS_PLAN.md).
+
+Tables of another shape (players in rows, no question texts) are refused with a message.
 
 - **Link = one tab**: `docs.google.com/spreadsheets/d/{id}/…` with `gid` (fragment preferred over query; `/u/N/`
   accepted; published-to-web links rejected). The gid is **required** — gids differ per document and gid 0 isn't
@@ -197,13 +205,20 @@ in a template unchanged since 2021. Research, calibration numbers and decisions:
 - **Fetch** (`GoogleSheetsResultsClient`): `…/export?format=csv&gid=…` (anonymous, ~45 KB), URL rebuilt from the
   validated id/gid, 5 MB cap, a 200 `text/html` answer = private sheet. Title from `Content-Disposition`
   («ШЛ26О Результати і пакет - Коло 5»). `RawPayload` = the CSV as a JSON string.
-- **Parse** (`CsvReader` + `ShvagerSheetParser`): battles from row 1 labels on a 5-column grid (an off-grid cell
-  is a note), players = row-2 names or columns with marks, question rows by value in A / «NN.» prefix / numeric
-  count columns C–D, marks `1`/`-1`/blank. Formula rows are never trusted except as a tripwire warning
-  (computed totals vs «Ʃ всего»). Unplayed battle slots (no marks) are dropped.
-- **Map** (`ShvagerStatsMapper`): theme *i* ↔ tour *i* (OrderIndex), question by value (`Number` «10»…«50»),
-  confirmed by word-set Dice ≥ 0.3 on the question part of the text. A theme maps when most pairs confirm; below
-  half of the tab the load fails («Вкладка не відповідає пакету») and old data stays.
+- **Parse** (`CsvReader` + `ShvagerSheetLayout` + `ShvagerSheetParser`): marks `1`/`-1`/blank, players = names or
+  columns with marks, unplayed battle slots (no marks) dropped. Formula cells are never trusted except as a tripwire
+  warning (computed totals vs the sheet's own).
+  - *League template*: battles from row 1 labels on a 5-column grid (an off-grid cell is a note), question rows by value
+    in A / «NN.» prefix / numeric count columns C–D; tripwire «Ʃ всего».
+  - *Other grids*: the text column, the names row, optional «Плюс»/«Мінус» columns and the battle borders are found from
+    the cells; a battle has 2–5 players. A label is stored only when it starts with a battle word («Бій 3», «Фінал»),
+    since some tabs have names there. Tripwire: marks per question vs the count columns.
+- **Map** (`ShvagerStatsMapper`), by word-set Dice on the question part of the text: themes first (≥ 2 shared questions
+  at ≥ 0.5, the best total wins), then the questions inside a paired theme (≥ 0.5), one-to-one. So a tab may have another
+  theme order, other values, extra questions, or cover a part of the package. A question whose text isn't found gets no
+  statistics. Only the league template, where the sheet and the package are one edition, also accepts a weak match
+  (≥ 0.3) at the same value and attaches a rewritten question by its value. Fewer than half of the tab's themes paired →
+  the load fails («Вкладка не відповідає пакету») and old data stays. One warning line per kind.
 - **Store**: one `TeamResult` per player of a played battle — `Points` = ІО (all the tab's questions),
   `BattleNumber`/`BattleLabel`/`Division` (А, Б1…В3, 2021's Г, Фінал, Плей-оф; null for cups),
   `ResultsByQuestionJson` = QuestionId → `1`/`-1`/`0` for every mapped question. Names are stored for a future
@@ -214,9 +229,13 @@ in a template unchanged since 2021. Research, calibration numbers and decisions:
   summary (battles, players, mean player score = the league's «складність», over every listed player like the
   organizers' sheet) + the board (`ShvagerBoardModel`, themes × 10…50 shaded by take rate) + a themes table. The
   page projects player rows without `Name`; an integration test asserts no name on any public page.
-- **Tools** (`tools/shvager/`): `sheet_coverage.py` pairs every tab of every season with a site package by text
+- **Several sources** (two leagues with their own editions of a round, a tab per round of one package): the board sums
+  them, and a cell that fewer battles played than the fullest one prints «боїв: N». The mean player score is given per
+  source (`ShvagerSourceSummary`), never over all: they played different questions at different values.
+- **Tools** (`tools/shvager/`): `sheet_coverage.py` (league sheets only) pairs every tab of every season with a site package by text
   (read-only; caches in `%TEMP%/qh-shvager-cache`) — the basis of the backfill; `make_fixture.py` anonymizes a
-  captured tab into a test fixture (refuses if a player's full name appears outside row 2).
+  captured tab into a test fixture (refuses if a player's full name appears outside the names row; `--names-row` and
+  `--first-column` for other grids).
 - **Fixtures**: `TestData/Results/shvager_*.csv` are real tabs with players renamed «Гравець N», byte-exact
   (`.gitattributes` `-text`). Golden values come from the Python parser, an independent implementation.
 
@@ -224,4 +243,6 @@ in a template unchanged since 2021. Research, calibration numbers and decisions:
 
 Public API exposure of stats, `.qhub` export of results, per-question team list UI (data already stored),
 auto-polling embargoed tournaments. Своя гра: per-game results with player names (data stored, display only),
-the per-league (А/Б/В) split, season standings, other tournaments' sheets.
+the per-league (А/Б/В) split, season standings, tables of another shape (see
+[RESULTS_UPLOAD_PLAN.md](RESULTS_UPLOAD_PLAN.md)). For any platform: an editable source title, a warning when a reload
+brings fewer questions than before, dropping a source whose first load failed.

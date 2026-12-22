@@ -4,6 +4,8 @@ Per-question statistics for Своя гра packages, loaded from the result she
 **Design record** (kept by Ivan's decision, 2026-12-14): request, research, decisions, phases, verification.
 **Status:** shipped — `main` 4b400d5 (2026-12-14), deployed 2026-12-15; results attached to all 70 packages.
 Operational reference for the feature lives in [RESULTS.md](RESULTS.md#своя-гра-google-sheets).
+Other tournaments' grids, pairing by text (it replaced the pairing by position and value described below) and several
+sources per package: [SHVAGER_SHEETS_PLAN.md](SHVAGER_SHEETS_PLAN.md).
 
 ## Request
 

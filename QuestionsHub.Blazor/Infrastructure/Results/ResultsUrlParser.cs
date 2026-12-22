@@ -62,7 +62,7 @@ public static partial class ResultsUrlParser
     /// Throws <see cref="ResultsLoadException"/> with a user-facing message.
     /// </summary>
     /// <remarks>
-    /// Google Sheets links are loadable results only for Своя гра packages (the «Швагер-ліга» template); for a
+    /// Google Sheets links are loadable results only for Своя гра packages; for a
     /// ЩДК package any Google Sheets link stays a plain «Other» link, as before that platform existed.
     /// </remarks>
     public static ParsedResultsUrl Detect(string input, PackageType packageType = PackageType.Www)
@@ -153,7 +153,7 @@ public static partial class ResultsUrlParser
             if (uri.AbsolutePath.Contains("/d/e/", StringComparison.OrdinalIgnoreCase))
             {
                 throw new ResultsLoadException(
-                    "Посилання «Опублікувати в Інтернеті» не підтримується — відкрийте таблицю, перейдіть на вкладку кола й скопіюйте посилання з адресного рядка.");
+                    "Посилання «Опублікувати в Інтернеті» не підтримується — відкрийте таблицю, перейдіть на вкладку туру й скопіюйте посилання з адресного рядка.");
             }
 
             var path = GoogleSheetPath().Match(uri.AbsolutePath);
@@ -169,7 +169,7 @@ public static partial class ResultsUrlParser
                 if (!gid.Success)
                 {
                     throw new ResultsLoadException(
-                        "У посиланні немає вкладки (gid=…) — відкрийте в таблиці вкладку потрібного кола й скопіюйте посилання з адресного рядка.");
+                        "У посиланні немає вкладки (gid=…) — відкрийте в таблиці вкладку потрібного туру й скопіюйте посилання з адресного рядка.");
                 }
 
                 return new ParsedResultsUrl(ResultsPlatform.GoogleSheets, input,

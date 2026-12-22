@@ -484,9 +484,10 @@ Attach with `POST /api/v1/manage/packages/{id}/results` and body
 `{"url":"https://rating.chgk.info/tournament/13097"}`. Which links load depends on the package's game type:
 
 - **Що?Де?Коли?**: Rating tournament links and OpenQuiz results/audience links.
-- **Своя гра**: one tab of a public «Швагер-ліга» results Google Sheet (the «Аналіз кількості взятих» template) —
+- **Своя гра**: one tab of a public results Google Sheet with question cards in rows and players in columns, grouped by
+  battle, marked `1` / `-1` — the «Швагер-ліга» template («Аналіз кількості взятих») or a similar grid of another tournament:
   `https://docs.google.com/spreadsheets/d/{id}/edit#gid={tab}`. **The `gid` is required** (copy the link with the
-  round's tab open; gids differ per document). A Google Sheets link on a ЩДК package is a display-only link.
+  round's tab open; gids differ per document). Attach every tab (league, round) as its own source. A Google Sheets link on a ЩДК package is a display-only link.
 
 Supported links load **synchronously** before the response. Other HTTP(S) links attach as display-only sources.
 Attach returns **201**, reload returns **200**, both with a source DTO:
@@ -519,10 +520,13 @@ Read-only writes return **403**; exhausted write budgets return **429** with `Re
 
 ЩДК per-question statistics map **positionally** in regular and shoot-out groups. When question counts
 differ, the affected group degrades to standings-only with a warning. Review `warnings` and `statsMapped`.
-Своя гра statistics are per battle (taken / played / wrong answers): sheet theme *i* pairs with the package's
-*i*-th theme, questions by value, each pair confirmed by text. Reserve themes («Запас») are not paired. A tab that
-doesn't match the package (e.g. another round's) fails with `loadError` «Вкладка не відповідає пакету…» and keeps
-any previous data; per-question mismatches appear in `warnings`.
+Своя гра statistics are per battle (taken / played / wrong answers). Themes, then the questions inside each paired theme,
+are paired **by text**, so their order and values may differ from the package's. A question whose text isn't in the
+package gets no statistics (in the «Швагер-ліга» template a rewritten question is still attached by its value). A tab
+with fewer than half of its themes in the package (e.g. another round's) fails with `loadError` «Вкладка не відповідає
+пакету…» and keeps any previous data. `warnings` has at most one line per kind: themes not in the package (their order
+numbers in the tab), questions not in the package and questions attached by value (theme number: values), and the count
+of questions with another value.
 Any attached source (including a failed load or display-only link) makes `hasResults` true and blocks
 structural changesets; field edits remain allowed. Deleting all sources removes that restriction.
 

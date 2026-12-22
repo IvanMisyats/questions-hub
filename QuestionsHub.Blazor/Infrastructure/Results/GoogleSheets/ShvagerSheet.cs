@@ -14,7 +14,7 @@ public sealed record ShvagerSheetQuestion(int Row, int Value, string Text, IRead
 /// <summary>A theme: its header title (may be empty) and its question rows in sheet order.</summary>
 public sealed record ShvagerSheetTheme(string Title, IReadOnlyList<ShvagerSheetQuestion> Questions);
 
-/// <summary>A player column: the name from row 2 and the battle it belongs to (index into <see cref="ShvagerSheet.Battles"/>).</summary>
+/// <summary>A player column: the name from the names row and the battle it belongs to (index into <see cref="ShvagerSheet.Battles"/>).</summary>
 public sealed record ShvagerSheetPlayer(string Name, int BattleIndex);
 
 /// <summary>
@@ -23,9 +23,15 @@ public sealed record ShvagerSheetPlayer(string Name, int BattleIndex);
 /// </summary>
 public sealed record ShvagerSheetBattle(int Number, string Label, string? Division, bool Played, IReadOnlyList<int> PlayerIndexes);
 
-/// <summary>A parsed tab of the «Швагер-ліга» results template.</summary>
+/// <summary>A parsed results tab.</summary>
 public sealed class ShvagerSheet
 {
+    /// <summary>
+    /// The «Швагер-ліга» template: the sheet and the package are the same edition, so its order and values are reliable.
+    /// Another tournament's sheet may hold other values or other questions than the package.
+    /// </summary>
+    public required bool IsLeagueTemplate { get; init; }
+
     public required IReadOnlyList<ShvagerSheetTheme> Themes { get; init; }
 
     public required IReadOnlyList<ShvagerSheetBattle> Battles { get; init; }

@@ -345,8 +345,11 @@ adversarial rounds) for 1–3 (data lifecycle, the lock and access path, privacy
    - Summary box «Ваш результат тренування»: «+X (n) · −Y (m) · разом Z · середній результат гравця: M», with
      «Продовжити тренування» while unfinished and «Табло без мене» (`?mine=0`, as for ЩДК).
    - **Unfinished run:** M is the players re-scored on the questions you played (`ShvagerTrainingComparison`;
-     players whose battle had none of them are left out), and the note says so. **Finished:** the ordinary mean,
-     the number every visitor sees — the same rule as the ЩДК table (§6).
+     players whose battle had none of them are left out), and the note says so. **Finished:** the same calculation,
+     which is the ordinary mean every visitor sees when the sheet is the package itself.
+   - With several sources, a source that played only a part of your questions, or a finished run whose mean differs from
+     the ordinary one (other values), the box has a line per source instead: «за 39 спільними запитаннями: ви 210,
+     гравець у середньому 120».
    - Board: a solid chip per played cell («+30» green, «−30» red, «пас» outlined) so it never reads as the battles'
      red «✗N»; a legend entry; the cell tooltip adds «ваше тренування: …». A played question without stats shows its
      chip in the empty cell.

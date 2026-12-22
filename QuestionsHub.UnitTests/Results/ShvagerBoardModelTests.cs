@@ -87,6 +87,42 @@ public class ShvagerBoardModelTests
     }
 
     [Fact]
+    public void ShowsBattles_OnlyInCellsBelowTheFullestOne()
+    {
+        // Two editions of a round: 29 battles, 29 + 8 and 8. The question without stats doesn't matter
+        var aggregates = new Dictionary<int, ShvagerQuestionAggregate>
+        {
+            [1] = new(9, 37, 0), [2] = new(9, 29, 0), [3] = new(5, 8, 0), [101] = new(0, 37, 0), [102] = new(1, 36, 0)
+        };
+
+        var model = ShvagerBoardModel.Build([Theme("Перша", 1), Theme("Друга", 101)], aggregates);
+
+        model.MaxBattles.Should().Be(37);
+        model.Rows.SelectMany(r => r.Cells).Where(c => c != null && model.ShowsBattles(c)).Select(c => c!.QuestionId).Should().Equal(2, 3, 102);
+    }
+
+    [Fact]
+    public void ShowsBattles_NeverWhenEveryCellHasTheSameCount()
+    {
+        var aggregates = Enumerable.Range(1, 5).ToDictionary(id => id, id => new ShvagerQuestionAggregate(id, 26, 0));
+
+        var model = ShvagerBoardModel.Build([Theme("Т", 1)], aggregates);
+
+        model.Rows.Single().Cells.Should().NotContain(c => model.ShowsBattles(c!));
+        ShvagerBoardModel.Build([Theme("Т", 1)], new Dictionary<int, ShvagerQuestionAggregate>()).MaxBattles.Should().Be(0);
+    }
+
+    [Fact]
+    public void SourceSummary_CountsBattlesPlayersAndTheirMeanPoints()
+    {
+        // Battle 1 with two players, battle 2 with one, and a row without a battle number: a battle of its own
+        var summary = ShvagerSourceSummary.Of("Ліга 1", [(1, 100), (1, -30), (2, 50), (null, 1)]);
+
+        summary.Should().Be(new ShvagerSourceSummary("Ліга 1", Battles: 3, Players: 4, MeanScore: 30));
+        ShvagerSourceSummary.Of("Порожнє", []).Should().Be(new ShvagerSourceSummary("Порожнє", 0, 0, 0));
+    }
+
+    [Fact]
     public void Build_AMissingOrMergedValue_LeavesAnEmptyCell()
     {
         var aggregates = new Dictionary<int, ShvagerQuestionAggregate> { [1] = new(1, 2, 0), [2] = new(1, 2, 0) };

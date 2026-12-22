@@ -38,6 +38,10 @@ public static class TrainingTimerLabels
     public static string Points(int points) =>
         points < 0 ? "−" + (-points).ToString(CultureInfo.InvariantCulture) : points.ToString(CultureInfo.InvariantCulture);
 
+    /// <summary>«за 21 спільним запитанням», «за 39 спільними запитаннями» — the part after «за».</summary>
+    public static string CommonQuestions(int count) =>
+        count.ToString(CultureInfo.InvariantCulture) + (count % 10 == 1 && count % 100 != 11 ? " спільним запитанням" : " спільними запитаннями");
+
     /// <summary>Points with their sign, as a Своя гра mark reads: «+30», «−30», «0».</summary>
     public static string Signed(int points) => points > 0 ? "+" + Points(points) : Points(points);
 }

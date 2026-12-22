@@ -247,6 +247,29 @@ public sealed class TrainingResultsTests(PostgresFixture database)
         return (package, questions);
     }
 
+    /// <summary>
+    /// A second loaded sheet of the package: one battle of two players over the first <paramref name="questions"/> only, played
+    /// at other values than the package's, so the players' own points are no measure for the trainee.
+    /// </summary>
+    private static async Task AddShvagerSource(QuestionsHubAppFactory factory, int packageId, string title, params Question[] questions)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<QuestionsHubDbContext>();
+        string Json(int outcome) => JsonSerializer.Serialize(questions.ToDictionary(q => q.Id, _ => outcome));
+        db.ResultsSources.Add(new ResultsSource
+        {
+            PackageId = packageId, Platform = ResultsPlatform.GoogleSheets, Title = title,
+            Url = $"https://docs.google.com/spreadsheets/d/{Guid.NewGuid():N}/edit#gid=2",
+            LoadedAt = DateTime.UtcNow, TeamsCount = 2, BattlesCount = 1, StatsMapped = true, CreatedAt = DateTime.UtcNow,
+            TeamResults =
+            [
+                new TeamResult { Name = "Гравець Пʼятий", BattleNumber = 1, Points = 700, ResultsByQuestionJson = Json(1) },
+                new TeamResult { Name = "Гравець Шостий", BattleNumber = 1, Points = 0, ResultsByQuestionJson = Json(0) }
+            ]
+        });
+        await db.SaveChangesAsync();
+    }
+
     private static async Task LockShvager(HttpClient browser, int packageId, Question question, string answer, bool pressed)
     {
         var pageUrl = $"/package/{packageId}/training/{question.Id}";
@@ -282,7 +305,8 @@ public sealed class TrainingResultsTests(PostgresFixture database)
         own.Should().MatchRegex(@"разом <strong[^>]*>−10</strong>");
         // Players re-scored on 10–30 only: −10, 50, −10, 10 → 10 (over the whole package it would be 20)
         own.Should().MatchRegex(@"· середній результат гравця: <strong[^>]*>10</strong>");
-        own.Should().Contain("Зіграно 3 з 5 запитань");
+        own.Should().Contain("Зіграно 3 з 5 запитань — середній результат гравця пораховано лише за ними.");
+        own.Should().NotContain("спільним", "one source with every played question needs no line of its own");
         own.Should().Contain("board-mine plus\">+10<").And.Contain("board-mine minus\">−20<").And.Contain("board-mine pass\">пас<");
         own.Should().Contain("Ваші очки").And.MatchRegex(@"<strong[^>]*>−10</strong>\s*<span[^>]*><span[^>]*>за 3 з 5</span> · <span[^>]*>бій: 20</span>");
         own.Should().NotContain("Гравець", "player names never reach the page");
@@ -304,6 +328,82 @@ public sealed class TrainingResultsTests(PostgresFixture database)
     }
 
     [SkippableFact]
+    public async Task Shvager_SeveralSources_ALinePerSourceOverTheCommonQuestions_OnlyForTheTrainee()
+    {
+        await using var factory = CreateFactory();
+        var (package, questions) = await SeedShvagerWithResults(factory);
+        await AddShvagerSource(factory, package.Id, "Ліга 2", questions[1], questions[3]);
+        await AddShvagerSource(factory, package.Id, "Ліга 3", questions[4]);
+        var resultsUrl = $"/package/{package.Id}/results";
+
+        using var trainee = await SignedIn(factory);
+        await LockShvager(trainee, package.Id, questions[0], "Дніпро", pressed: true); // +10
+        await LockShvager(trainee, package.Id, questions[1], "Дунай", pressed: true);  // −20
+        await LockShvager(trainee, package.Id, questions[2], "Дніпро", pressed: true); // +30
+
+        var own = await TestBrowser.GetDecodedHtml(trainee, resultsUrl);
+
+        own.Should().MatchRegex(@"разом <strong[^>]*>20</strong>").And.NotContain("· середній результат гравця:");
+        // The first sheet has all three: the players' −10, 50, −10, 10 there → 10
+        own.Should().MatchRegex(@"Google Таблиці — за 3 спільними запитаннями:\s*ви <strong[^>]*>20</strong>, гравець у середньому <strong[^>]*>10</strong>");
+        // The second one only the question for 20: +20 and 0 at the package's value, not the sheet's 700
+        own.Should().MatchRegex(@"Ліга 2 — за 1 спільним запитанням:\s*ви <strong[^>]*>−20</strong>, гравець у середньому <strong[^>]*>10</strong>");
+        own.Should().NotContain("Ліга 3 — за", "the user hasn't played its question");
+        own.Should().Contain("Зіграно 3 з 5 запитань.").And.NotContain("Гравець Пʼятий").And.NotContain("Гравець Перший");
+
+        // The second sheet alone doesn't have every question they played: one line without its title
+        int secondId;
+        using (var scope = factory.Services.CreateScope())
+            secondId = scope.ServiceProvider.GetRequiredService<QuestionsHubDbContext>().ResultsSources.Single(s => s.PackageId == package.Id && s.Title == "Ліга 2").Id;
+        var second = await TestBrowser.GetDecodedHtml(trainee, $"{resultsUrl}?sources=selected&source={secondId}");
+        second.Should().MatchRegex(@"За 1 спільним запитанням:\s*ви <strong[^>]*>−20</strong>, гравець у середньому <strong[^>]*>10</strong>");
+        second.Should().NotContain("· середній результат гравця:", "the box compares over the common question only");
+
+        // The first sheet and one without a common question: still a titled line, not the one-source form
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<QuestionsHubDbContext>();
+            var ids = db.ResultsSources.Where(s => s.PackageId == package.Id && s.Title != "Ліга 2").Select(s => s.Id).ToList();
+            var firstAndThird = await TestBrowser.GetDecodedHtml(trainee, $"{resultsUrl}?sources=selected&source={ids[0]}&source={ids[1]}");
+            firstAndThird.Should().Contain("Google Таблиці — за 3 спільними запитаннями:").And.NotContain("Ліга 3 — за")
+                .And.NotContain("· середній результат гравця:");
+        }
+
+        using var other = await SignedIn(factory);
+        using var anonymous = TestBrowser.Create(factory);
+        foreach (var page in new[]
+                 {
+                     await TestBrowser.GetDecodedHtml(other, resultsUrl),
+                     await TestBrowser.GetDecodedHtml(anonymous, resultsUrl)
+                 })
+        {
+            page.Should().Contain("Ліга 2: боїв", "the statistics are public");
+            page.Should().NotContain("спільним").And.NotContain("Ваш результат тренування").And.NotContain("board-mine").And.NotContain("Гравець");
+        }
+    }
+
+    [SkippableFact]
+    public async Task Shvager_Finished_ASheetWithOtherValues_SaysWhatIsCompared()
+    {
+        await using var factory = CreateFactory();
+        var (package, questions) = await SeedShvagerWithResults(factory);
+        await AddShvagerSource(factory, package.Id, "Інша редакція", [.. questions]);
+        int sourceId;
+        using (var scope = factory.Services.CreateScope())
+            sourceId = scope.ServiceProvider.GetRequiredService<QuestionsHubDbContext>().ResultsSources.Single(s => s.PackageId == package.Id && s.Title == "Інша редакція").Id;
+        using var trainee = await SignedIn(factory);
+        foreach (var question in questions)
+            await LockShvager(trainee, package.Id, question, "Дніпро", pressed: true); // +150
+
+        var page = await TestBrowser.GetDecodedHtml(trainee, $"/package/{package.Id}/results?sources=selected&source={sourceId}");
+
+        // The players' own points give 350; at the package's values they are 150 and 0 → 75
+        page.Should().Contain("середній результат гравця: <strong>350</strong>");
+        page.Should().MatchRegex(@"За 5 спільними запитаннями:\s*ви <strong[^>]*>150</strong>, гравець у середньому <strong[^>]*>75</strong>");
+        page.Should().NotContain("· середній результат гравця:", "one label never carries two numbers");
+    }
+
+    [SkippableFact]
     public async Task Shvager_TraineeCanHideTheirMarks_Finished_ComparesWithTheOrdinaryMean()
     {
         await using var factory = CreateFactory();
@@ -314,7 +414,7 @@ public sealed class TrainingResultsTests(PostgresFixture database)
 
         var finished = await TestBrowser.GetDecodedHtml(trainee, $"/package/{package.Id}/results");
         finished.Should().MatchRegex(@"разом <strong[^>]*>150</strong>").And.MatchRegex(@"· середній результат гравця: <strong[^>]*>20</strong>");
-        finished.Should().NotContain("Продовжити тренування").And.NotContain("за 5 з 5");
+        finished.Should().NotContain("Продовжити тренування").And.NotContain("за 5 з 5").And.NotContain("спільним");
 
         var hidden = await TestBrowser.GetDecodedHtml(trainee, $"/package/{package.Id}/results?mine=0");
         hidden.Should().Contain("Ваш результат тренування", "the summary stays").And.Contain("Показати мене на табло");

@@ -26,6 +26,7 @@ public class ShvagerSheetParserTests
     {
         var sheet = Parse("shvager_osin2026_kolo1.csv");
 
+        sheet.IsLeagueTemplate.Should().BeTrue();
         sheet.Battles.Should().HaveCount(26).And.OnlyContain(b => b.Played && b.PlayerIndexes.Count == 4);
         sheet.Battles[0].Should().BeEquivalentTo(new { Number = 1, Label = "Ліга А, червоний", Division = "А" });
         sheet.Battles.Select(b => b.Division).Distinct().Should().Equal("А", "Б1", "Б2", "В1", "В2", "В3");
@@ -103,7 +104,7 @@ public class ShvagerSheetParserTests
         sheet.Battles.Select(b => b.Division).Distinct().Should().BeEquivalentTo(["А", "Б", "В", "Г"]);
         sheet.Battles[2].Label.Should().Be("Ліга А, зелений");
         sheet.Battles[2].PlayerIndexes.Should().HaveCount(4);
-        sheet.Warnings.Should().Contain(w => w.Contains("«не грав»"));
+        sheet.Warnings.Should().Contain(w => w.Contains("Приміток у рядку назв боїв: 1")).And.NotContain(w => w.Contains("не грав"));
         sheet.Players.Should().HaveCount(76);
         Stat(sheet, sheet.Questions.First()).Should().Be((17, 1));
     }
@@ -145,13 +146,6 @@ public class ShvagerSheetParserTests
     {
         FluentActions.Invoking(() => Parse("shvager_osin2026_final.csv"))
             .Should().Throw<ResultsLoadException>().WithMessage("*немає запитань*");
-    }
-
-    [Fact]
-    public void Parse_UnsupportedLayout_Throws()
-    {
-        FluentActions.Invoking(() => Parse("shvager_lito2021_final.csv"))
-            .Should().Throw<ResultsLoadException>().WithMessage("*інший формат*");
     }
 
     [Fact]
@@ -243,7 +237,7 @@ public class ShvagerSheetParserTests
         sheet.Battles.Should().ContainSingle().Which.PlayerIndexes.Should().HaveCount(4);
         sheet.Battles[0].Division.Should().Be("Фінал");
         sheet.Players.Should().HaveCount(4, "the helper column M is outside the battle");
-        sheet.Warnings.Should().Contain(w => w.Contains("«не грав»"));
+        sheet.Warnings.Should().Contain(w => w.Contains("Приміток у рядку назв боїв: 1"));
     }
 
     [Fact]

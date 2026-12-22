@@ -31,7 +31,7 @@ public sealed class AgentMcpTools(
     private ClaimsPrincipal Agent =>
         httpContextAccessor.HttpContext?.User ?? throw new McpException("No request context.");
 
-    private const string ResultsDescription = "Що?Де?Коли? packages take rating.chgk.info tournaments (https://rating.chgk.info/tournament/{id}) or OpenQuiz results/audience links; per-question statistics map positionally, and differing question counts degrade to standings-only with a warning. Своя гра packages take one tab of a public «Швагер-ліга» results Google Sheet (https://docs.google.com/spreadsheets/d/{id}/edit#gid={tab} — the gid is required): one row per player, statistics per battle (taken / played / wrong answers, teamsCount = players, battlesCount = battles); questions are paired by theme and value and confirmed by text, and a tab that doesn't match the package fails with loadError. Any other link is kept as a plain link. Loading is synchronous. Attaching results sets hasResults and blocks structural changesets. Failed loads remain attached with loadError (and resultsAvailableAfter for an embargo).";
+    private const string ResultsDescription = "Що?Де?Коли? packages take rating.chgk.info tournaments (https://rating.chgk.info/tournament/{id}) or OpenQuiz results/audience links; per-question statistics map positionally, and differing question counts degrade to standings-only with a warning. Своя гра packages take one tab of a public results Google Sheet (https://docs.google.com/spreadsheets/d/{id}/edit#gid={tab} — the gid is required) with question cards in rows and players in columns, grouped by battle, marked 1 / -1: the «Швагер-ліга» template or a similar grid of another tournament. Statistics are per battle (taken / played / wrong answers, teamsCount = players, battlesCount = battles). Themes and questions are paired by their text, so their order and values may differ; questions the package doesn't have get no statistics and are listed in warnings, and a tab with fewer than half of its themes in the package fails with loadError. Attach every tab (league, round) as its own source. Any other link is kept as a plain link. Loading is synchronous. Attaching results sets hasResults and blocks structural changesets. Failed loads remain attached with loadError (and resultsAvailableAfter for an embargo).";
 
     [McpServerTool(Name = "list_results_sources", ReadOnly = true, Idempotent = true, UseStructuredContent = true)]
     [Description("Lists the package's tournament results sources, oldest first. " + ResultsDescription)]
@@ -39,7 +39,7 @@ public sealed class AgentMcpTools(
         ResultsCall(() => results.List(Agent, packageId, ct));
 
     [McpServerTool(Name = "attach_results_source", Destructive = false, Idempotent = false, UseStructuredContent = true)]
-    [Description("Attaches a results URL and immediately loads Rating/OpenQuiz results. Requires readWrite scope. " + ResultsDescription)]
+    [Description("Attaches a results URL and immediately loads its results. Requires readWrite scope. " + ResultsDescription)]
     public Task<ManageResultsSourceDto> AttachResultsSource(int packageId, string url, CancellationToken ct = default) =>
         ResultsCall(() => results.Attach(Agent, packageId, url, ct), write: true);
 
