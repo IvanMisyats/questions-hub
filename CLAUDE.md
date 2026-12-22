@@ -66,6 +66,7 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 | `docs/QHUB_CONVERSION.md` | Converting external packages (DOCX/TXT/SIGame JSON, old DOC/PDF ЩДК packages) to `.qhub` offline: harness, "bot" layout normalization, 3-way verification, Ivan's conventions (merging rounds, authors, file names) |
 | `docs/LOCAL_DEV.md` | Headless run/verification: ports, dev DB via bash, curl smoke-testing (Cyrillic URLs, SSR encoding), bin locks, Playwright + old-iOS checks, faking external platforms in integration tests, CI's floating .NET patch, end-to-end with real production packages (`.qhub` export + temporary dev token), running app code over real data offline |
 | `docs/RESULTS.md` | Tournament results & question statistics: platform loaders (Rating/OpenQuiz; Своя гра: «Швагер-ліга» Google Sheets tabs), mapping rules, debugging |
+| `docs/RESULTS_UPLOAD_PLAN.md` | Uploaded results (planned): the `qh-results/1` canonical JSON an agent converts arbitrary result tables into, `ResultsPlatform.Upload`, tie-break/per-tour display, agent API + MCP |
 | `docs/SHVAGER_RESULTS_PLAN.md` | Своя гра results (design record): «Швагер-ліга» sheet template research, calibration on all 70 tabs, decisions, phased plan, backfill (`tools/shvager/`) |
 | `docs/RATING_SITE.md` | rating.chgk.info: API, finding the tournaments a package was played at (`tools/rating/find_tournaments.py`), pitfalls, Ivan's conventions for attaching results and play dates |
 | `docs/Stats_plan.md` | Results/statistics feature: design decisions and phased plan |

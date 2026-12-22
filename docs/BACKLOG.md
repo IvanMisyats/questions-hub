@@ -15,6 +15,7 @@ Security findings are **not** listed here: this repository is public, so open vu
    - Orphan author/tag cleanup after changesets.
    - Per-entity REST endpoints, if a UI client ever needs them.
 3. **Results and statistics** (`Stats_plan.md`, `SHVAGER_RESULTS_PLAN.md`, `RESULTS.md` → "Deferred")
+   - **Uploaded results** — the next results feature. Results in any format (club archives, HTML/Word/xls tables) are converted offline by an agent to one canonical JSON and uploaded through the agent API / MCP; standings with a tie-break and per-tour sums. Spec: `RESULTS_UPLOAD_PLAN.md`.
    - Своя гра per-game results with player names (stored already — display only), the per-league (А/Б/В) split,
      season standings (needs a season/series concept), other tournaments' sheets.
    - Statistics in the public API v1.
