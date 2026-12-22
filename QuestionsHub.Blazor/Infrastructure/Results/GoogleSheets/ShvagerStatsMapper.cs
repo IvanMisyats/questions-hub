@@ -23,7 +23,7 @@ public sealed class ShvagerMapping
 /// have, or only a part of the package. A question whose text isn't found gets no stats — stats are never attached to
 /// the wrong question. Only in the «Швагер-ліга» template, where the sheet and the package are the same edition, does
 /// the value help: it supports a weak match, and a rewritten question is attached by it (with a warning).
-/// Calibrated on real tabs (docs/SHVAGER_SHEETS_PLAN.md): the weakest right pair of another tournament's sheet scores 0.52,
+/// Calibrated on real tabs (docs/SHVAGER_RESULTS.md): the weakest right pair of another tournament's sheet scores 0.52,
 /// and no foreign theme shares two questions ≥ 0.5; in the template right pairs start at 0.34, at the same value.
 /// </summary>
 public static partial class ShvagerStatsMapper

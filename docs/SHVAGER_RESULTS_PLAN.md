@@ -3,9 +3,8 @@
 Per-question statistics for Своя гра packages, loaded from the result sheets of «Швагер-ліга».
 **Design record** (kept by Ivan's decision, 2026-12-14): request, research, decisions, phases, verification.
 **Status:** shipped — `main` 4b400d5 (2026-12-14), deployed 2026-12-15; results attached to all 70 packages.
-Operational reference for the feature lives in [RESULTS.md](RESULTS.md#своя-гра-google-sheets).
-Other tournaments' grids, pairing by text (it replaced the pairing by position and value described below) and several
-sources per package: [SHVAGER_SHEETS_PLAN.md](SHVAGER_SHEETS_PLAN.md).
+**How the feature works now: [SHVAGER_RESULTS.md](SHVAGER_RESULTS.md)**, the reference to read first. It covers other
+tournaments' grids too, and pairs by text, which replaced the pairing by position and value described below.
 
 ## Request
 
@@ -44,8 +43,8 @@ results (Google Sheets). ЩДК results ([RESULTS.md](RESULTS.md)) explicitly de
   The sheet's own «Ʃ всего» ignores such a row, so its totals differ from ours by that question's value.
 - 26–27 battles and ~100 players per round in recent seasons; 19–23 in 2021–2022. Battles of 3 occur;
   1–7 listed players per tab have no marks at all (most likely absent).
-- **Variant**: Літо 2021 «Фінал» has no battle header (one game, names in row 2 from column C) — not
-  supported; excluded from the backfill.
+- **Variant**: Літо 2021 «Фінал» has no battle header (one game, names in row 2 from column C), so it
+  isn't recognized as the template: it is read as any other grid. The backfill left it out.
 
 ### Fetching
 
@@ -65,7 +64,7 @@ results (Google Sheets). ЩДК results ([RESULTS.md](RESULTS.md)) explicitly de
   C = battles where the question was taken, and D = total wrong answers. Denominator = battles played.
 - Recomputed per-player totals equal the sheet's «Ʃ всего» exactly on clean tabs (not where a blank-value row
   or an uncovered battle breaks the sheet's formulas). One typo found: a `2` instead of `1`.
-- Finals are mostly empty: only Літо 2021 (unsupported variant), Зима 2022, and Зима 2024 have data.
+- Finals are mostly empty: only Літо 2021 (the variant above), Зима 2022, and Зима 2024 have data.
 
 ### Mapping to site packages
 
@@ -159,7 +158,7 @@ results (Google Sheets). ЩДК results ([RESULTS.md](RESULTS.md)) explicitly de
     one battle on one question → warning; the sheet's own C/D counts are ignored.
   - **tripwire**: computed player totals vs the sheet's last «Ʃ всего» row → one summary warning listing how many
     players differ (expected on tabs with a blank-value row or an uncovered battle; a large count means misread columns).
-  - unsupported layouts (e.g. Літо 2021 «Фінал») fail the template check with a clear message.
+  - a tab that isn't the template (e.g. Літо 2021 «Фінал») is read as any other grid, or refused with a clear message.
 
 ### Mapper (`ShvagerStatsMapper`) — deep review
 

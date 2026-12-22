@@ -6,7 +6,7 @@ namespace QuestionsHub.Blazor.Infrastructure.Results.GoogleSheets;
 /// Which rows and columns of a results tab hold what (0-based). The «Швагер-ліга» template is recognized by its header
 /// and has a fixed layout. Any other tab is read by its content, as long as it is the same kind of grid: a row per
 /// question with the whole question card in one cell, a column per player, players grouped into battles.
-/// Found that way (docs/RESULTS.md): question cards in A or B, count columns «Плюс»/«Мінус» or none, a row of battle
+/// Found that way (docs/SHVAGER_RESULTS.md): question cards in A or B, count columns «Плюс»/«Мінус» or none, a row of battle
 /// labels above the names or none.
 /// </summary>
 public sealed partial record ShvagerSheetLayout

@@ -37,7 +37,7 @@ Platforms:
 ### Shvager game type
 
 Usually no structured results exist (sometimes ad-hoc Google Sheets). **Postponed** — later built for the
-«Швагер-ліга» sheets: [SHVAGER_RESULTS_PLAN.md](SHVAGER_RESULTS_PLAN.md).
+Google Sheets of «Швагер-ліга» and other tournaments: [SHVAGER_RESULTS.md](SHVAGER_RESULTS.md).
 
 ---
 

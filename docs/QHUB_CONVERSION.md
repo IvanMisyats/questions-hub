@@ -91,8 +91,10 @@ indexes stay stable.
 
 ## Conventions agreed with Ivan
 
-- **Multi-round tournaments → one package.** Flatten the themes to 1..N, and record the round
-  split in the package preamble (`Тур 1 — теми 1–8\n…`, or `Півфінал — теми 31–38, перестрілка — теми 39–40.`).
+- **Multi-round tournaments → one package per round.** Title «<Турнір> - <рік>. Тур N», themes numbered from 1 in each.
+  Every round has its own play dates and its own results. Packages that already hold several rounds stay as they are.
+  Several files of **one** round are still merged into one package (`merge`). When all the rounds were played in one day,
+  ask; in a combined package record the split in the preamble (`Півфінал — теми 31–38, перестрілка — теми 39–40.`).
 - **Tie-break themes**: title prefix `Перестрілка: <назва>`. A regular theme that is merely
   *named* «Перестрілка» stays as it is.
 - **Secret themes** («Поки секрет»): keep that title, and put the reveal line («Ваша тема: …»)

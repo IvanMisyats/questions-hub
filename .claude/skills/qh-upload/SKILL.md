@@ -1,6 +1,6 @@
 ---
 name: qh-upload
-description: Upload a question package (DOCX or .qhub) to questions.com.ua — import it as a draft, review the parsed result against the source and fix it, then find its rating.chgk.info tournaments and attach results and play dates. Use when Ivan says "upload this package", "завантаж пакет", "залий на сайт", or hands over a package file for questions.com.ua.
+description: Upload a question package (DOCX or .qhub) to questions.com.ua — import it as a draft, review the parsed result against the source and fix it, then attach results (rating.chgk.info tournaments for ЩДК, Google Sheets tabs for Своя гра) and play dates. Use when Ivan says "upload this package", "завантаж пакет", "залий на сайт", or hands over a package file for questions.com.ua.
 ---
 
 # qh-upload — put a package on questions.com.ua
@@ -83,7 +83,22 @@ with `attach_results_source`; check each source's `warnings`, `statsMapped`, `lo
 `playedFrom`/`playedTo` (min start / max end, Kyiv dates) with an `updatePackage` changeset. Count mismatches are
 listed for Ivan, not attached. Not on the rating → say so, don't force a match.
 
-## 5. Finish
+## 5. Results of a Своя гра package
+
+Results are tabs of a public Google Sheet. The reference is `docs/SHVAGER_RESULTS.md`: which tables load, and what each
+warning means.
+
+- **One tab = one source.** Every league and every round has its own tab: attach each to the package of its round, with the
+  link that has its own `gid` (`…/spreadsheets/d/{id}/edit#gid={tab}`). Skip statistics and standings tabs.
+- **Show the mapping first** (package → tab names with links) and wait for OK. Then `attach_results_source`, one call per tab.
+- Check each source: `loadError` null, `statsMapped` true, `teamsCount` (players) and `battlesCount` as in the tab, and an
+  explanation for every line of `warnings`. Another league's edition of a round shares only a part of the questions, so
+  «Запитань таблиці, яких немає в пакеті» is normal there.
+- «Вкладка не відповідає пакету» = another round's tab: delete the source and attach the right one. Don't edit the package's
+  texts to make a tab fit.
+- A sheet has no dates: set empty `playedFrom`/`playedTo` with an `updatePackage` changeset when the source material tells them.
+
+## 6. Finish
 
 - Links: `https://questions.com.ua/package/<id>` and the editor `https://questions.com.ua/editor/<id>`.
 - The package stays a **Draft**: Ivan publishes it in the UI (publishing posts to the Telegram channel).

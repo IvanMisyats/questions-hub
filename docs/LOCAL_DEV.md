@@ -259,6 +259,25 @@ Captured 2026-11-09 (static public pages for iOS before 16.4).
   check the latest run (`gh run list --branch main`) and the runtime its "Setup .NET" step installed; compare
   patches locally with `dotnet exec --fx-version <ver> <app.dll>` (any version from `dotnet --list-runtimes`).
 
+- **The whole suite in parallel.** One run is slow because all tests share a collection and one database. Build once, then start
+  three processes; each brings up its own container, so they don't disturb each other (about a minute or less instead of two):
+  ```bash
+  N=FullyQualifiedName~IntegrationTests; X=${N/\~/!\~}
+  A="$N.Agent|$N.BlockReorder|$N.Changeset|$N.Favorites"
+  B="$N.Import|$N.Manage"
+  C="$X.Agent&$X.BlockReorder&$X.Changeset&$X.Favorites&$X.Import&$X.Manage"
+  for f in "$A" "$B" "$C"; do dotnet test QuestionsHub.IntegrationTests --no-build --filter "$f" & done; wait
+  ```
+  The last filter is "everything else", so a new test class is never left out. Keep `IntegrationTests.` in the filters: a bare
+  `~.Manage` also matches method names, and those tests run twice. The three totals must add up to the count of `--list-tests`.
+
+## Comparing a local page with the live one
+
+A regression check for a change that must not alter existing pages: load the same package into the local app (next section), curl
+the page from both sites and compare the visible text. Before comparing, drop what differs by design: ids in links and anchors,
+`b-…` scoped-CSS attributes, the hash in `icons.<hash>.svg`, HTML comments, whitespace between tags; then `html.unescape`. An
+empty diff on a page with real data says more than a green fixture test. One request per page is enough: don't loop over the live site.
+
 ## End-to-end check with real production packages
 
 Captured 2026-12-14 (Своя гра results). Real content exercises what fixtures don't, without touching production:

@@ -254,8 +254,8 @@ On startup: creates roles (Admin, Editor, User), creates admin user from environ
 
 ### 18. Tournament Results & Question Statistics
 
-See [RESULTS.md](RESULTS.md) for the full design; plans in [Stats_plan.md](Stats_plan.md) (ЩДК) and
-[SHVAGER_RESULTS_PLAN.md](SHVAGER_RESULTS_PLAN.md), [SHVAGER_SHEETS_PLAN.md](SHVAGER_SHEETS_PLAN.md) (Своя гра).
+See [RESULTS.md](RESULTS.md) and [SHVAGER_RESULTS.md](SHVAGER_RESULTS.md) (Своя гра) for the full design; plans in
+[Stats_plan.md](Stats_plan.md) (ЩДК) and [SHVAGER_RESULTS_PLAN.md](SHVAGER_RESULTS_PLAN.md) («Швагер-ліга»).
 
 - **Своя гра**: a source is one tab of a results Google Sheet (link with `gid`): the «Швагер-ліга» template or a similar grid of
   another tournament, paired with the package by text. Per-question stats
