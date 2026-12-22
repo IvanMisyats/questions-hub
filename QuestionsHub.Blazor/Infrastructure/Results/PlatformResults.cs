@@ -43,6 +43,12 @@ public sealed class PlatformTeam
     /// <summary>Source-reported position; tied teams share an averaged position.</summary>
     public decimal? Position { get; init; }
 
+    /// <summary>Uploaded results: orders teams with equal points, higher is better.</summary>
+    public decimal? Tiebreak { get; init; }
+
+    /// <summary>Uploaded results: correct answers per regular tour, in tour order.</summary>
+    public IReadOnlyList<int>? TourPoints { get; init; }
+
     /// <summary>
     /// Outcome per platform question, aligned with <see cref="PlatformResults.Questions"/>.
     /// Null when the team has no per-question data (standings-only team).
@@ -73,6 +79,12 @@ public sealed class PlatformResults
     /// <summary>Tournament/quiz title as reported by the platform (for the source-icon tooltip).</summary>
     public string? Title { get; init; }
 
+    /// <summary>Uploaded results: what <see cref="PlatformTeam.Tiebreak"/> is; null = the default label.</summary>
+    public string? TiebreakLabel { get; init; }
+
+    /// <summary>Uploaded results: where the data came from (shown only to the package's managers).</summary>
+    public string? Provenance { get; init; }
+
     /// <summary>When the tournament was played, if the platform reports it (fills empty package dates).</summary>
     public TournamentDates? Dates { get; init; }
 
@@ -85,7 +97,7 @@ public sealed class PlatformResults
 
 /// <summary>
 /// Results could not be loaded. The message is user-facing (uk-UA) and safe to show
-/// to the package manager.
+/// to the package manager. Refusals of an uploaded JSON are in English: an agent reads them.
 /// </summary>
 public class ResultsLoadException(string message, Exception? innerException = null)
     : Exception(message, innerException)

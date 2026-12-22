@@ -901,6 +901,10 @@ namespace QuestionsHub.Blazor.Data.Migrations
                         .HasColumnType("integer")
                         .HasDefaultValue(0);
 
+                    b.Property<string>("Provenance")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
                     b.Property<string>("RawPayload")
                         .HasColumnType("jsonb");
 
@@ -912,6 +916,10 @@ namespace QuestionsHub.Blazor.Data.Migrations
 
                     b.Property<int?>("TeamsCount")
                         .HasColumnType("integer");
+
+                    b.Property<string>("TiebreakLabel")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
 
                     b.Property<string>("Title")
                         .HasMaxLength(500)
@@ -993,8 +1001,15 @@ namespace QuestionsHub.Blazor.Data.Migrations
                     b.Property<string>("ResultsByQuestionJson")
                         .HasColumnType("jsonb");
 
+                    b.Property<string>("ResultsByTourJson")
+                        .HasColumnType("jsonb");
+
                     b.Property<int>("ResultsSourceId")
                         .HasColumnType("integer");
+
+                    b.Property<decimal?>("Tiebreak")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
 
                     b.Property<string>("Town")
                         .HasMaxLength(200)

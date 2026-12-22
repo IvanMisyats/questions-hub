@@ -284,6 +284,8 @@ public class QuestionsHubDbContext(DbContextOptions<QuestionsHubDbContext> optio
             entity.Property(s => s.LoadError).HasMaxLength(1000);
             entity.Property(s => s.LoadErrorDetail).HasMaxLength(8000);
             entity.Property(s => s.RawPayload).HasColumnType("jsonb");
+            entity.Property(s => s.TiebreakLabel).HasMaxLength(30);
+            entity.Property(s => s.Provenance).HasMaxLength(1000);
 
             entity.HasOne(s => s.Package)
                 .WithMany(p => p.ResultsSources)
@@ -307,6 +309,8 @@ public class QuestionsHubDbContext(DbContextOptions<QuestionsHubDbContext> optio
             entity.Property(t => t.ResultsByQuestionJson).HasColumnType("jsonb");
             entity.Property(t => t.BattleLabel).HasMaxLength(200);
             entity.Property(t => t.Division).HasMaxLength(50);
+            entity.Property(t => t.Tiebreak).HasPrecision(18, 4);
+            entity.Property(t => t.ResultsByTourJson).HasColumnType("jsonb");
 
             entity.HasIndex(t => t.ResultsSourceId)
                 .HasDatabaseName("IX_TeamResults_ResultsSourceId");

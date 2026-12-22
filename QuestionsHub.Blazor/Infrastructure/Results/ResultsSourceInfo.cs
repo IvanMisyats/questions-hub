@@ -19,7 +19,9 @@ public sealed record ResultsSourceInfo(
     int? TeamsCount,
     bool StatsMapped,
     string? WarningsJson,
-    int? BattlesCount = null)
+    int? BattlesCount = null,
+    string? TiebreakLabel = null,
+    string? Provenance = null)
 {
     /// <summary>
     /// Whether the public link may be shown to site visitors: external-only links always;

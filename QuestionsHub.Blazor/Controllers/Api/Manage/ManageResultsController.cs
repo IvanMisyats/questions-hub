@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -11,8 +12,9 @@ public record AttachResultsSourceRequest(string? Url);
 
 /// <summary>
 /// Agent API for a package's tournament-results sources: list, attach (with a synchronous load), reload
-/// and delete — the operations of the editor's «Результати» card. Everything outside the token's editing
-/// rights is 404; a failed platform load is reported in the returned source, not as an HTTP error.
+/// and delete — the operations of the editor's «Результати» card — plus uploading a results table as
+/// JSON. Everything outside the token's editing rights is 404; a failed platform load is reported in
+/// the returned source, not as an HTTP error.
 /// </summary>
 
 [ApiController]
@@ -34,7 +36,24 @@ public class ManageResultsController(AgentResultsService results) : ControllerBa
     public Task<IActionResult> Attach(int packageId, [FromBody] AttachResultsSourceRequest body, CancellationToken ct) =>
         Execute(async () => StatusCode(StatusCodes.Status201Created, await results.Attach(User, packageId, body.Url, ct)));
 
-    /// <summary>Refetches a source from its platform.</summary>
+    /// <summary>
+    /// Uploads a results table as canonical JSON; 201 with the source. Bound as raw JSON: the default binding would
+    /// drop unknown and repeated properties, which the parser must refuse.
+    /// </summary>
+    [HttpPost("upload")]
+    [Authorize(Policy = AgentPolicies.Write)]
+    [RequestSizeLimit(Infrastructure.Api.ApiErrorResponses.AgentMaxBodyBytes)]
+    public Task<IActionResult> Upload(int packageId, [FromBody] JsonElement body, CancellationToken ct) =>
+        Execute(async () => StatusCode(StatusCodes.Status201Created, await results.Upload(User, packageId, body, ct)));
+
+    /// <summary>Replaces the content of an uploaded source.</summary>
+    [HttpPut("{sourceId:int}/upload")]
+    [Authorize(Policy = AgentPolicies.Write)]
+    [RequestSizeLimit(Infrastructure.Api.ApiErrorResponses.AgentMaxBodyBytes)]
+    public Task<IActionResult> ReplaceUpload(int packageId, int sourceId, [FromBody] JsonElement body, CancellationToken ct) =>
+        Execute(async () => Ok(await results.ReplaceUpload(User, packageId, sourceId, body, ct)));
+
+    /// <summary>Refetches a source from its platform; an uploaded table is mapped onto the package again.</summary>
     [HttpPost("{sourceId:int}/reload")]
     [Authorize(Policy = AgentPolicies.Write)]
     public Task<IActionResult> Reload(int packageId, int sourceId, CancellationToken ct) =>

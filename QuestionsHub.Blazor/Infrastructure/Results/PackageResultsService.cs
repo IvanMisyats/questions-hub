@@ -13,7 +13,8 @@ namespace QuestionsHub.Blazor.Infrastructure.Results;
 /// results from platforms, and keeping the precomputed QuestionStats in sync.
 /// A failed (re)load never touches previously loaded data.
 /// ЩДК packages take Rating/OpenQuiz links; Своя гра packages take Google Sheets tabs
-/// (one stored row per player, grouped by battle); plain «Other» links work for both.
+/// (one stored row per player, grouped by battle); plain «Other» links work for both. ЩДК packages also
+/// take a standings table uploaded as JSON (<see cref="UploadedResultsParser"/>), which has nothing to fetch.
 /// </summary>
 public class PackageResultsService(
     IDbContextFactory<QuestionsHubDbContext> contextFactory,
@@ -32,7 +33,9 @@ public class PackageResultsService(
         string? DisplayUrl,
         string? Title,
         TournamentDates? Dates,
-        int? BattlesCount);
+        int? BattlesCount,
+        string? TiebreakLabel = null,
+        string? Provenance = null);
 
     /// <summary>Keeps Cyrillic readable in stored jsonb (warnings are Blazor-escaped when displayed).</summary>
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -101,6 +104,120 @@ public class PackageResultsService(
     }
 
     /// <summary>
+    /// Creates a source from an uploaded «qh-results/1» JSON and loads it. Throws <see cref="ResultsLoadException"/>
+    /// when the JSON is refused or another upload of the package has its title; nothing is stored then. A failed
+    /// save is reported on the source, like any failed load; its JSON is stored, so a reload can repeat it.
+    /// </summary>
+    public async Task<ResultsSource> UploadSource(int packageId, JsonElement json, CancellationToken cancellationToken = default)
+    {
+        var uploaded = UploadedResultsParser.Parse(json);
+
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // Held from the title check to the write: it also keeps the layout still while tour sums and answers are
+        // mapped onto it, and a new source makes hasResults true, which structural changesets check under this lock.
+        using var layoutLock = await PackageWriteLocks.Acquire(packageId, cancellationToken);
+
+        var packageType = await db.Packages.Where(p => p.Id == packageId).Select(p => (PackageType?)p.Type).FirstOrDefaultAsync(cancellationToken)
+                          ?? throw new ResultsLoadException("Пакет не знайдено.");
+        if (packageType != PackageType.Www)
+        {
+            throw new ResultsLoadException("Завантажити таблицю результатів можна лише до пакета «Що?Де?Коли?».");
+        }
+
+        await EnsureUploadTitleIsFree(db, packageId, uploaded.Title!, exceptSourceId: null, cancellationToken);
+
+        var source = new ResultsSource
+        {
+            PackageId = packageId,
+            Platform = ResultsPlatform.Upload,
+            Url = uploaded.DisplayUrl ?? "",
+            DisplayUrl = uploaded.DisplayUrl,
+            Title = uploaded.Title,
+            TiebreakLabel = uploaded.TiebreakLabel,
+            Provenance = uploaded.Provenance,
+            RawPayload = uploaded.RawPayload,
+            CreatedAt = DateTime.UtcNow
+        };
+        db.ResultsSources.Add(source);
+
+        // Not cancellable from here on: a client that disconnects must not leave a source without its rows
+        await db.SaveChangesAsync(CancellationToken.None);
+        return await MapAndSave(db, source, package => BuildUploadedResults(package, uploaded), CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Replaces the whole content of an upload, keeping its id. Throws <see cref="ResultsLoadException"/> when the JSON
+    /// is refused, and leaves the old content in place then and when the save fails.
+    /// </summary>
+    public async Task<ResultsSource> ReplaceUpload(int sourceId, JsonElement json, CancellationToken cancellationToken = default)
+    {
+        var uploaded = UploadedResultsParser.Parse(json);
+
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var packageId = await FindUploadPackage(db, sourceId, cancellationToken);
+        using var layoutLock = await PackageWriteLocks.Acquire(packageId, cancellationToken);
+
+        var source = await db.ResultsSources.FirstOrDefaultAsync(s => s.Id == sourceId, cancellationToken)
+                     ?? throw new ResultsLoadException("Джерело результатів не знайдено.");
+        await EnsureUploadTitleIsFree(db, packageId, uploaded.Title!, exceptSourceId: sourceId, cancellationToken);
+
+        // The new JSON is stored by the same transaction as its rows, so a failed save keeps both old ones
+        return await MapAndSave(db, source, package => BuildUploadedResults(package, uploaded), cancellationToken);
+    }
+
+    /// <summary>Parses the stored JSON of an upload again and maps it onto the package as it is now.</summary>
+    private async Task<ResultsSource> ReloadUpload(QuestionsHubDbContext db, int sourceId, int packageId, CancellationToken cancellationToken)
+    {
+        using var layoutLock = await PackageWriteLocks.Acquire(packageId, cancellationToken);
+
+        // Read under the lock, and not from the change tracker: a JSON read earlier could overwrite a replacement
+        // committed meanwhile.
+        db.ChangeTracker.Clear();
+        var source = await db.ResultsSources.FirstOrDefaultAsync(s => s.Id == sourceId, cancellationToken)
+                     ?? throw new ResultsLoadException("Джерело результатів не знайдено.");
+
+        PlatformResults uploaded;
+        try
+        {
+            using var json = JsonDocument.Parse(source.RawPayload ?? "null");
+            uploaded = UploadedResultsParser.Parse(json.RootElement);
+        }
+        catch (ResultsLoadException ex)
+        {
+            // Valid when it was uploaded, so the format's rules changed since. The old rows stay.
+            logger.LogWarning(ex, "Stored upload of results source {SourceId} is refused", sourceId);
+            source.LastAttemptAt = DateTime.UtcNow;
+            source.LoadError = Truncate($"Збережені результати не відповідають формату — замініть їх. {ex.Message}", 1000);
+            source.LoadErrorDetail = null;
+            await SaveLoadFailure(db, cancellationToken);
+            return source;
+        }
+
+        return await MapAndSave(db, source, package => BuildUploadedResults(package, uploaded), cancellationToken);
+    }
+
+    private static async Task<int> FindUploadPackage(QuestionsHubDbContext db, int sourceId, CancellationToken cancellationToken) =>
+        await db.ResultsSources
+            .Where(s => s.Id == sourceId && s.Platform == ResultsPlatform.Upload)
+            .Select(s => (int?)s.PackageId)
+            .FirstOrDefaultAsync(cancellationToken)
+        ?? throw new ResultsLoadException("Джерело результатів не знайдено.");
+
+    /// <summary>
+    /// Titles tell the package's uploads apart: in the source selector, and for an agent that repeats an upload after
+    /// a lost response. The caller holds the package lock.
+    /// </summary>
+    private static async Task EnsureUploadTitleIsFree(
+        QuestionsHubDbContext db, int packageId, string title, int? exceptSourceId, CancellationToken cancellationToken)
+    {
+        if (await db.ResultsSources.AnyAsync(s => s.PackageId == packageId && s.Platform == ResultsPlatform.Upload
+                                                  && s.Title == title && s.Id != exceptSourceId, cancellationToken))
+        {
+            throw new ResultsLoadException("Результати з такою назвою вже завантажено — замініть їх.");
+        }
+    }
+
+    /// <summary>
     /// Loads (or reloads) results for a source from its platform. On failure the error is stored
     /// on the source and previously loaded results remain intact. Returns the updated source.
     /// When the package has no play dates, they are filled from the tournament's (Rating; also while
@@ -114,6 +231,11 @@ public class PackageResultsService(
         if (source.Platform == ResultsPlatform.Other)
         {
             throw new ResultsLoadException("Це посилання не завантажується автоматично.");
+        }
+
+        if (source.Platform == ResultsPlatform.Upload)
+        {
+            return await ReloadUpload(db, sourceId, source.PackageId, cancellationToken);
         }
 
         PlatformResults? platformResults = null;
@@ -151,7 +273,7 @@ public class PackageResultsService(
                 // Results hidden (embargo) or not uploaded yet, but the dates are known. Package writes
                 // serialize with agent changesets, whose version covers the dates.
                 using var datesLock = await PackageWriteLocks.Acquire(source.PackageId, cancellationToken);
-                await FillEmptyPlayedDates(db, source.PackageId, ex.Dates, cancellationToken);
+                source.PlayDatesFilled = await FillEmptyPlayedDates(db, source.PackageId, ex.Dates, cancellationToken);
                 await SaveLoadFailure(db, cancellationToken);
                 return source;
             }
@@ -183,6 +305,21 @@ public class PackageResultsService(
             throw new ResultsLoadException("Джерело результатів не знайдено.");
         }
 
+        return await MapAndSave(db, source,
+            package => sheet != null ? BuildShvagerResults(package, sheet, tab!) : BuildWwwResults(package, platformResults!),
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// The part of a load that needs the package's layout: maps the results onto it and replaces the source's rows,
+    /// state and the package statistics in one transaction. A failure is stored on the source and keeps the old data.
+    /// The caller holds the package lock.
+    /// </summary>
+    /// <param name="source">The source, tracked by <paramref name="db"/>.</param>
+    private async Task<ResultsSource> MapAndSave(
+        QuestionsHubDbContext db, ResultsSource source, Func<Package, LoadedResults> build, CancellationToken cancellationToken)
+    {
+        var sourceId = source.Id;
         var package = await db.Packages
             .AsNoTracking()
             .Include(p => p.Tours)
@@ -192,9 +329,7 @@ public class PackageResultsService(
         LoadedResults loaded;
         try
         {
-            loaded = sheet != null
-                ? BuildShvagerResults(package, sheet, tab!)
-                : BuildWwwResults(package, platformResults!);
+            loaded = build(package);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -216,6 +351,7 @@ public class PackageResultsService(
         // so the whole write is wrapped in one (matching PackageDbImporter). The delegate may be
         // retried on a transient fault, so it starts from a clean change tracker each attempt.
         var strategy = db.Database.CreateExecutionStrategy();
+        var playDatesFilled = false;
         try
         {
             await strategy.ExecuteAsync(async () =>
@@ -244,7 +380,9 @@ public class PackageResultsService(
                         ResultsByQuestionJson = row.ResultsByQuestionJson,
                         BattleNumber = row.BattleNumber,
                         BattleLabel = row.BattleLabel,
-                        Division = row.Division
+                        Division = row.Division,
+                        Tiebreak = row.Tiebreak,
+                        ResultsByTourJson = row.ResultsByTourJson
                     });
                 }
 
@@ -260,9 +398,22 @@ public class PackageResultsService(
                 tracked.StatsMapped = loaded.StatsMapped;
                 tracked.WarningsJson = warningsJson;
                 tracked.RawPayload = loaded.RawPayload;
-                tracked.DisplayUrl = loaded.DisplayUrl ?? tracked.DisplayUrl;
-                tracked.Title = Truncate(loaded.Title, 500) ?? tracked.Title;
-                await FillEmptyPlayedDates(db, tracked.PackageId, loaded.Dates, cancellationToken);
+                if (tracked.Platform == ResultsPlatform.Upload)
+                {
+                    // The JSON is the whole truth: a replacement without a link or a label clears the old one
+                    tracked.Url = loaded.DisplayUrl ?? "";
+                    tracked.DisplayUrl = loaded.DisplayUrl;
+                    tracked.Title = loaded.Title;
+                    tracked.TiebreakLabel = loaded.TiebreakLabel;
+                    tracked.Provenance = loaded.Provenance;
+                }
+                else
+                {
+                    tracked.DisplayUrl = loaded.DisplayUrl ?? tracked.DisplayUrl;
+                    tracked.Title = Truncate(loaded.Title, 500) ?? tracked.Title;
+                }
+
+                playDatesFilled = await FillEmptyPlayedDates(db, tracked.PackageId, loaded.Dates, cancellationToken);
 
                 await db.SaveChangesAsync(cancellationToken);
                 await RecomputeQuestionStats(db, tracked.PackageId, cancellationToken);
@@ -290,7 +441,9 @@ public class PackageResultsService(
             sourceId, loaded.Rows.Count, loaded.BattlesCount, loaded.StatsMapped);
 
         // The change tracker was cleared inside the strategy; re-read the committed row for the caller.
-        return await db.ResultsSources.AsNoTracking().FirstAsync(s => s.Id == sourceId, cancellationToken);
+        var saved = await db.ResultsSources.AsNoTracking().FirstAsync(s => s.Id == sourceId, cancellationToken);
+        saved.PlayDatesFilled = playDatesFilled;
+        return saved;
     }
 
     /// <summary>Deletes a source with its team results and re-aggregates the package stats.</summary>
@@ -349,14 +502,16 @@ public class PackageResultsService(
             .Select(s => new ResultsSourceInfo(
                 s.Id, s.Platform, s.Url, s.Title, s.DisplayUrl,
                 s.LoadedAt, s.LoadError, s.LoadErrorDetail, s.ResultsAvailableAfter,
-                s.TeamsCount, s.StatsMapped, s.WarningsJson, s.BattlesCount))
+                s.TeamsCount, s.StatsMapped, s.WarningsJson, s.BattlesCount, s.TiebreakLabel, s.Provenance))
             .ToListAsync();
     }
 
     /// <summary>ЩДК: positional mapping of the platform's answers onto the package (degrades, never throws).</summary>
-    private static LoadedResults BuildWwwResults(Package package, PlatformResults platformResults)
+    private static LoadedResults BuildWwwResults(Package package, PlatformResults platformResults) =>
+        BuildWwwResults(platformResults, QuestionStatsMapper.Map(package, platformResults));
+
+    private static LoadedResults BuildWwwResults(PlatformResults platformResults, QuestionStatsMappingResult mapping)
     {
-        var mapping = QuestionStatsMapper.Map(package, platformResults);
         var rows = mapping.Teams
             .Select(team => new TeamResult
             {
@@ -365,13 +520,49 @@ public class PackageResultsService(
                 ExternalTeamId = team.Team.ExternalTeamId,
                 Points = team.Team.Points,
                 Position = team.Team.Position,
+                Tiebreak = team.Team.Tiebreak,
+                ResultsByTourJson = team.Team.TourPoints is { } tourPoints ? JsonSerializer.Serialize(tourPoints) : null,
                 ResultsByQuestionJson = team.ResultsByQuestion is { Count: > 0 }
                     ? JsonSerializer.Serialize(team.ResultsByQuestion)
                     : null
             })
             .ToList();
         return new LoadedResults(rows, mapping.StatsMapped, platformResults.Warnings.Concat(mapping.Warnings).ToList(),
-            platformResults.RawPayload, platformResults.DisplayUrl, platformResults.Title, platformResults.Dates, null);
+            platformResults.RawPayload, platformResults.DisplayUrl, platformResults.Title, platformResults.Dates, null,
+            platformResults.TiebreakLabel, platformResults.Provenance);
+    }
+
+    /// <summary>
+    /// An uploaded table: its answers are mapped like any platform's. Tour sums are positional too, so when a team has
+    /// another number of them than the package has regular tours, no team's sums are stored.
+    /// </summary>
+    private static LoadedResults BuildUploadedResults(Package package, PlatformResults uploaded)
+    {
+        // Without questions there is nothing to map, and the mapper would warn that 0 questions don't match the package
+        var mapping = uploaded.Questions.Count > 0
+            ? QuestionStatsMapper.Map(package, uploaded)
+            : new QuestionStatsMappingResult
+            {
+                StatsMapped = false,
+                Teams = uploaded.Teams.Select(t => new TeamStatsMapping(t, null)).ToList(),
+                Warnings = []
+            };
+        var loaded = BuildWwwResults(uploaded, mapping);
+
+        var regularTours = package.Tours.Count(t => t.Type == TourType.Regular);
+        var misfits = uploaded.Teams.Where(t => t.TourPoints != null && t.TourPoints.Count != regularTours).ToList();
+        if (UploadedResultsParser.NameTeams(misfits) is { } names)
+        {
+            foreach (var row in loaded.Rows)
+            {
+                row.ResultsByTourJson = null;
+            }
+
+            loaded.Warnings.Add(
+                $"Кількість сум за турами не збігається з кількістю основних турів у пакеті ({regularTours}) — суми за турами не збережено. Команди: {names}.");
+        }
+
+        return loaded;
     }
 
     /// <summary>
@@ -483,24 +674,26 @@ public class PackageResultsService(
     /// Copies the tournament's dates onto the package when both of its dates are empty — dates already
     /// set (by hand or by an earlier source) are never changed. The caller saves changes.
     /// </summary>
-    private async Task FillEmptyPlayedDates(QuestionsHubDbContext db, int packageId, TournamentDates? dates, CancellationToken cancellationToken)
+    /// <returns>Whether this call set them (they are saved by the caller).</returns>
+    private async Task<bool> FillEmptyPlayedDates(QuestionsHubDbContext db, int packageId, TournamentDates? dates, CancellationToken cancellationToken)
     {
         if (dates == null)
         {
-            return;
+            return false;
         }
 
         var package = await db.Packages.FirstOrDefaultAsync(
             p => p.Id == packageId && p.PlayedFrom == null && p.PlayedTo == null, cancellationToken);
         if (package == null)
         {
-            return;
+            return false;
         }
 
         package.PlayedFrom = dates.From;
         package.PlayedTo = dates.To;
         logger.LogInformation("Filled empty play dates of package {PackageId} from its results: {From}..{To}",
             packageId, dates.From, dates.To);
+        return true;
     }
 
     /// <summary>

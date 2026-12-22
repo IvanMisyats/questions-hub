@@ -83,6 +83,17 @@ with `attach_results_source`; check each source's `warnings`, `statsMapped`, `lo
 `playedFrom`/`playedTo` (min start / max end, Kyiv dates) with an `updatePackage` changeset. Count mismatches are
 listed for Ivan, not attached. Not on the rating → say so, don't force a match.
 
+**Results in another format** (a club page, a Word or Excel table):
+
+1. Convert each standings table to `qh-results/1` (`docs/API.md` → "Uploading results"); two leagues are two uploads. Leave out
+   captains and players. A shared place is the average of the places it covers.
+2. Show the user the mapping before the upload: which column became `points`, `position`, `tiebreak` and `tourPoints`, the number
+   of teams, the first and the last three rows, and what the source leaves unclear. Wait for OK.
+3. Upload with `upload_results`, or with `POST …/results/upload` when the JSON is large. After a lost response list the
+   sources first.
+4. Read `warnings`: they usually mean a shifted or misread column. Fix the JSON and send it with `replace_uploaded_results`.
+   `playDatesFilled: true` means that the package's version changed.
+
 ## 5. Results of a Своя гра package
 
 Results are tabs of a public Google Sheet. The reference is `docs/SHVAGER_RESULTS.md`: which tables load, and what each

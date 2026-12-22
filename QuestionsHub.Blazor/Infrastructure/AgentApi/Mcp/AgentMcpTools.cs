@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -43,13 +44,51 @@ public sealed class AgentMcpTools(
     public Task<ManageResultsSourceDto> AttachResultsSource(int packageId, string url, CancellationToken ct = default) =>
         ResultsCall(() => results.Attach(Agent, packageId, url, ct), write: true);
 
+    /// <summary>The service, where a tool argument is named «results».</summary>
+    private AgentResultsService Results => results;
+
+    /// <summary>What an agent needs before it reads the reference; a test keeps the field names in step with the parser.</summary>
+    internal const string UploadDescription = "For a table in any format the site can't load itself (a web page, Word, Excel): convert it to the canonical JSON «qh-results/1» and pass it as 'results', a JSON object. ЩДК packages only. One upload is one standings table; two leagues are two uploads. "
+        + "Required: format \"qh-results/1\"; title (the tournament and the standings, unique among the package's uploads); teams, each with name and points (the total of correct answers). "
+        + "Optional per team: town, position (a shared place is the average: 2–4 → 3), tiebreak (orders equal points, higher is better), tourPoints (correct answers per regular tour), answers (one value per entry of 'questions': 1 correct, 0 wrong, null no data). "
+        + "Optional at the top: sourceUrl, provenance, played {from, to}, tiebreakLabel, questions [{name, kind: regular | warmup | shootout}] in play order (only together with answers), notes. "
+        + "No captains or players. Unknown properties are refused, with the path in the error. A table that disagrees with the package or with itself is stored: check 'warnings'. Limits and rules: get_api_reference, \"Uploading results\".";
+
+    [McpServerTool(Name = "upload_results", Destructive = false, Idempotent = false, UseStructuredContent = true)]
+    [Description("Uploads a results table as a new source of the package. Show the user how you mapped the columns first. Requires readWrite scope. " + UploadDescription)]
+    public Task<ManageResultsSourceDto> UploadResults(int packageId,
+        [Description(ResultsArgumentDescription)] JsonElement results, CancellationToken ct = default) =>
+        ResultsCall(() => Results.Upload(Agent, packageId, results, ct), write: true);
+
+    [McpServerTool(Name = "replace_uploaded_results", Destructive = true, Idempotent = true, UseStructuredContent = true)]
+    [Description("Replaces the whole content of an uploaded source (platform 'upload'), keeping its id: send the complete JSON, not only the changes. Requires readWrite scope. " + UploadDescription)]
+    public Task<ManageResultsSourceDto> ReplaceUploadedResults(int packageId, int sourceId,
+        [Description(ResultsArgumentDescription)] JsonElement results, CancellationToken ct = default) =>
+        ResultsCall(() => Results.ReplaceUpload(Agent, packageId, sourceId, results, ct), write: true);
+
+    private const string ResultsArgumentDescription = "The qh-results/1 JSON object itself, not a string holding it.";
+
+    /// <summary>
+    /// 'results' is bound as raw JSON, so the parser sees it as sent and answers like the REST API. The schema generated
+    /// for raw JSON has no type, and a client may then send an object as a string: declare it.
+    /// </summary>
+    internal static void DeclareResultsAsObject(Tool tool)
+    {
+        if (tool.Name is not ("upload_results" or "replace_uploaded_results"))
+            return;
+
+        var schema = JsonNode.Parse(tool.InputSchema.GetRawText())!;
+        schema["properties"]!["results"]!["type"] = "object";
+        tool.InputSchema = JsonSerializer.SerializeToElement(schema);
+    }
+
     [McpServerTool(Name = "reload_results_source", Destructive = true, Idempotent = false, UseStructuredContent = true)]
-    [Description("Refetches and replaces a source's results synchronously; Other links cannot be loaded. Requires readWrite scope. " + ResultsDescription)]
+    [Description("Refetches and replaces a source's results synchronously (an uploaded table: maps the stored JSON onto the package again, e.g. after its tours changed); Other links cannot be loaded. Requires readWrite scope. " + ResultsDescription)]
     public Task<ManageResultsSourceDto> ReloadResultsSource(int packageId, int sourceId, CancellationToken ct = default) =>
         ResultsCall(() => results.Reload(Agent, packageId, sourceId, ct), write: true);
 
     [McpServerTool(Name = "delete_results_source", Destructive = true, Idempotent = true)]
-    [Description("Deletes a results source and recomputes package statistics. Requires readWrite scope. Removing all sources unblocks structural changesets.")]
+    [Description("Deletes a results source and recomputes package statistics. An uploaded table can't be fetched again: keep its JSON. Requires readWrite scope. Removing all sources unblocks structural changesets.")]
     public Task<string> DeleteResultsSource(int packageId, int sourceId, CancellationToken ct = default) =>
         ResultsCall(async () =>
         {

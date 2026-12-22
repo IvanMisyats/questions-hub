@@ -185,7 +185,7 @@ every new message.
 
 - **One reader with a detected layout**, not a parser per tournament: a new tournament with a similar grid needs no code. Having an
   agent convert each table to JSON would handle any shape, but «Оновити» couldn't refetch it and every table would need an
-  agent. That way is planned for other shapes: [RESULTS_UPLOAD_PLAN.md](RESULTS_UPLOAD_PLAN.md) (ЩДК only so far).
+  agent. ЩДК tables, which come in any shape, are loaded that way: [RESULTS_UPLOAD.md](RESULTS_UPLOAD.md).
 - **The league template keeps a fixed layout**: all its tabs are the same, so nothing has to be guessed.
 - **Text, not position or value**: editions of one round share only a part of the questions and move most of them to another value.
 - **A missing number is better than a wrong one**: in the other grids a left-over question with a free package question of the same

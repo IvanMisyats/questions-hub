@@ -10,6 +10,7 @@ public static class ResultsDisplay
         ResultsPlatform.Rating => "Рейтинг МАК",
         ResultsPlatform.OpenQuiz => "OpenQuiz",
         ResultsPlatform.GoogleSheets => "Google Таблиці",
+        ResultsPlatform.Upload => "Завантажені результати",
         _ => "Інше"
     };
 

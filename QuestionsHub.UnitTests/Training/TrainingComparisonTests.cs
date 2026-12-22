@@ -176,6 +176,27 @@ public class TrainingComparisonTests
     }
 
     [Fact]
+    public void Finished_AnUploadedTablesOwnRanking_GivesWayToPoints()
+    {
+        // The table's own order puts «Бета» first; next to a trainee, who has no place and no tie-break, points decide
+        TeamResult[] teams =
+        [
+            new() { Name = "Альфа", Points = 4, Position = 2, Tiebreak = 10, ResultsByTourJson = "[3,1]" },
+            new() { Name = "Бета", Points = 4, Position = 1, Tiebreak = 20, ResultsByTourJson = "[1,3]" },
+            new() { Name = "Гамма", Points = 1, Position = 3, Tiebreak = 30, ResultsByTourJson = "[0,1]" }
+        ];
+        var standings = StandingsBuilder.Build(Tours, Shootout, teams, sourceRanking: true);
+        standings.Select(r => r.Name).Should().Equal("Бета", "Альфа", "Гамма");
+
+        var result = TrainingComparison.Build(Tours, teams, standings, All(1, 2), finished: true)!;
+
+        result.Rows.Select(r => (r.Name, r.Place)).Should().Equal(
+            ("Альфа", "1–2"), ("Бета", "1–2"), (TrainingComparison.TraineeName, "3"), ("Гамма", "4"));
+        result.Rows.Should().OnlyContain(r => r.Tiebreak == null);
+        result.Rows[0].TourCells.Should().Equal(3, 1);
+    }
+
+    [Fact]
     public void Finished_OnlyStandingsOnlyTeams_TraineeScoredOverEveryPlayedQuestion()
     {
         var teams = new[] { Team("Без даних", 5, null) };

@@ -4,13 +4,14 @@ How Questions Hub loads tournament results from external platforms, computes per
 statistics, and displays them. Design history and the phased plan live in
 [Stats_plan.md](Stats_plan.md) (ЩДК) and [SHVAGER_RESULTS_PLAN.md](SHVAGER_RESULTS_PLAN.md) (Своя гра, «Швагер-ліга»).
 Що?Де?Коли? packages load Rating/OpenQuiz results; Своя гра packages load Google Sheets tabs —
-see [SHVAGER_RESULTS.md](SHVAGER_RESULTS.md) for everything specific to them.
+see [SHVAGER_RESULTS.md](SHVAGER_RESULTS.md) for everything specific to them. Any other ЩДК table can be
+uploaded as JSON: see [Uploaded results](#uploaded-results).
 
 ## Concepts
 
 - **ResultsSource** — one attached link per play of a package on a platform
-  (`ResultsPlatform`: `Other = 0`, `Rating = 1`, `OpenQuiz = 2`, `GoogleSheets = 3`). Rating/OpenQuiz
-  (ЩДК) and GoogleSheets (Своя гра) sources are loaded into the DB; «Other» is display-only. A package may have several sources (played on
+  (`ResultsPlatform`: `Other = 0`, `Rating = 1`, `OpenQuiz = 2`, `GoogleSheets = 3`, `Upload = 4`). Rating/OpenQuiz
+  (ЩДК) and GoogleSheets (Своя гра) sources are loaded into the DB, an Upload (ЩДК) arrives as JSON; «Other» is display-only. A package may have several sources (played on
   2–3 platforms, or twice on one platform); statistics are summed over all of them.
 - **TeamResult** — a team's standing within a source (name at tournament time, town, points,
   source-reported position, platform team id via `ExternalTeamId`, and `ResultsSourceId` →
@@ -97,6 +98,23 @@ re-fetching («load external results only once»); a refetch happens only on exp
 - Question classification by `Name`: `"0"` → warm-up (skipped), integer ≥ 100 → shoot-out,
   anything else (including `"8.1"` slips) → regular.
 
+### Uploaded results
+
+A ЩДК table that no platform holds: an agent converts it offline to the canonical JSON `qh-results/1` and sends it through
+the agent API or MCP. Reference: [RESULTS_UPLOAD.md](RESULTS_UPLOAD.md); the format's fields and limits:
+[API.md](API.md#uploading-results). One upload is one standings table, so two leagues are two sources.
+
+- **Parsing** (`UploadedResultsParser`): the JSON is untrusted. A malformed one is refused with the path of the problem and
+  nothing is stored; one that disagrees with itself or with the package is stored with warnings. The format's rules may only
+  get looser: a stricter rule would break the reload of stored tables, so it needs a new version of the format.
+- **Service** (`PackageResultsService.UploadSource`/`ReplaceUpload`): creates or replaces a source under the package lock and
+  runs the same mapping and write as the other platforms. Titles are unique among a package's uploads.
+- **Storage:** the JSON is `RawPayload`, and «Оновити» maps it again onto the package as it is now — there is nothing to
+  refetch. `TeamResult.Tiebreak` and `ResultsByTourJson` (correct answers per regular tour) exist for uploads only;
+  `ResultsSource.TiebreakLabel` names the tie-break, `Provenance` says where the data came from (managers only).
+- **Ranking** (`StandingsBuilder`): a single selected upload keeps its organizers' places; without a place for every team it is
+  ranked by points, then by the tie-break. With several sources, or with the trainee's row, points alone decide.
+
 ## Mapping rules (`QuestionStatsMapper`)
 
 Positional, in two independent groups:
@@ -143,7 +161,9 @@ Positional, in two independent groups:
   SVG, `DifficultyChart.razor` + `DifficultyChartModel`: one bar per question % correct,
   alternating tour bands, bars link to question anchors, zero-correct = red sliver), then the
   standings re-ranked by points across the selected sources (ties share «3–4», per-tour correct
-  counts, «П» shoot-out column; city not shown). Use case: the same package played in two
+  counts, «П» shoot-out column; city not shown). A single selected upload is ranked by its own places instead, with a
+  tie-break column before «Разом», and a team without per-question data shows the source's tour sums (with only uploads
+  selected and no such sums, the tour columns are left out); when an upload is the only source, its title is printed next to the icon. Use case: the same package played in two
   languages is two Rating tournaments = two distinct sources, so an editor can compare
   per-language question difficulty by toggling.
 - **Training comparison** on the results page (design: [TRAINING_PLAN.md](TRAINING_PLAN.md) §6, §7, §11): when the
@@ -154,20 +174,22 @@ Positional, in two independent groups:
   to the mean player score over the same questions at the package's values (with several sources, or a source that played
   only a part of them, a line per source over the common questions; `ShvagerTrainingComparison`), a chip
   per played board cell and «Ваші очки» per theme (`ShvagerBoardRow.Mine`). `?mine=0` hides the row, marks and chips
-  (the summary stays). The page is `no-store` for signed-in users; integration tests check that another user and an
+  (the summary stays). Over a single upload with its own places a line above the table says that the places here are by
+  points and where the tournament's are. The page is `no-store` for signed-in users; integration tests check that another user and an
   anonymous visitor get none of it.
 - **Manage page** (`ManagePackageDetail.razor`, «Результати» card): a single URL field — the
   platform is auto-detected from the link (`ResultsUrlParser.Detect`); different URL forms of
   one tournament (…/13098, …/13098/statistics, …/13098/tours) dedupe by external id.
   Synchronous load/reload with spinner, delete with confirmation, status line and mapping
   warnings per source; failed loads expose a collapsed «Технічні деталі помилки» section
-  (`ResultsSource.LoadErrorDetail`, the stored exception text). Gated by `CanEditPackage`
+  (`ResultsSource.LoadErrorDetail`, the stored exception text). An upload shows its title and provenance; it is
+  reloaded and deleted here, but uploaded only through the agent API. Gated by `CanEditPackage`
   (owner/admin).
 
 ## Debugging
 
 - `ResultsSources.RawPayload` (jsonb) holds the exact platform response of the last successful
-  load — re-parse offline instead of re-fetching.
+  load, or the uploaded JSON — re-parse offline instead of re-fetching.
 - `WarningsJson` — user-facing mapping/load warnings shown on the manage page.
 - Unit-test fixtures under `QuestionsHub.UnitTests/TestData/Results/` are real captures
   (Rating tournament 13097; OpenQuiz quizzes 25795 incl. shoot-out, 26130 incl. warm-up) —
@@ -199,6 +221,6 @@ What differs from ЩДК in the shared tables: a `TeamResult` is one **player** 
 
 Public API exposure of stats, `.qhub` export of results, per-question team list UI (data already stored),
 auto-polling embargoed tournaments. Своя гра: per-game results with player names (data stored, display only),
-the per-league (А/Б/В) split, season standings, tables of another shape (see
-[RESULTS_UPLOAD_PLAN.md](RESULTS_UPLOAD_PLAN.md)). For any platform: an editable source title, a warning when a reload
+the per-league (А/Б/В) split, season standings, uploading tables of another shape. Uploads: see
+[RESULTS_UPLOAD.md](RESULTS_UPLOAD.md#known-limitations). For any platform: an editable source title, a warning when a reload
 brings fewer questions than before, dropping a source whose first load failed.

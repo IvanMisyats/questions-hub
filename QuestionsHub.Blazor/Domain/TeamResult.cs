@@ -28,6 +28,18 @@ public class TeamResult
     public decimal? Position { get; set; }
 
     /// <summary>
+    /// Uploaded results only: the source's value that orders teams with equal points (higher is better);
+    /// <see cref="ResultsSource.TiebreakLabel"/> names it.
+    /// </summary>
+    public decimal? Tiebreak { get; set; }
+
+    /// <summary>
+    /// Uploaded results only: correct answers per tour as a jsonb array, in the display order of the package's
+    /// regular tours. Used when the team has no per-question data.
+    /// </summary>
+    public string? ResultsByTourJson { get; set; }
+
+    /// <summary>
     /// Per-question outcomes as a jsonb dict QuestionId → outcome. Key present = the team counts in
     /// that question's denominator. ЩДК: 1 = correct, 0 = not. Своя гра: 1 = correct, -1 = wrong,
     /// 0 = played without answering. Null when stats were not mapped for this source.

@@ -342,7 +342,7 @@ Authorization: Bearer qh_pat_…
 | Nginx | Per IP | 150 req/min on `/api/v1/manage/` and `/mcp` (burst 50) |
 | ASP.NET, before authentication | Per IP | 150 req/min |
 | ASP.NET, after authentication | Per token | 120 requests/min (except exports) |
-| Shared write budget | Per token | 40 calls/min across changesets (applies **and** dry runs), media uploads (one each, its changeset included), results attach/reload/delete and draft deletions, REST and MCP combined |
+| Shared write budget | Per token | 40 calls/min across changesets (applies **and** dry runs), media uploads (one each, its changeset included), results attach/upload/replace/reload/delete and draft deletions, REST and MCP combined |
 | Media uploads in progress | Per user (all tokens share it) and per server | At most 2 per user and 4 on the server at once (`429` / `503`, `Retry-After: 5`); the body must arrive within 10 minutes (`408`) |
 | Import uploads | Per user (all tokens share it) | 10/hour, counted only for uploads that pass the checks (scope, package list, unfinished jobs); at most 3 unfinished jobs (queued, running, waiting for retry, or still uploading) |
 | Exports | Per token | 60/min on `GET /packages/{id}/export` (304s included), instead of the 120/min budget |
@@ -369,6 +369,8 @@ Authorization: Bearer qh_pat_…
 | `PUT /api/v1/manage/packages/{id}/questions/{questionId}/media/{target}` | readWrite | Upload a file to a question's Роздатка (`handout`) or Ілюстрація до коментаря (`comment`), applied as a changeset (see [Media upload](#media-upload)) |
 | `GET /api/v1/manage/packages/{id}/results` | read | Results sources, oldest first |
 | `POST /api/v1/manage/packages/{id}/results` | readWrite | Attach a source and synchronously load supported platforms |
+| `POST /api/v1/manage/packages/{id}/results/upload` | readWrite | Upload a results table as JSON (see [Uploading results](#uploading-results)) |
+| `PUT /api/v1/manage/packages/{id}/results/{sourceId}/upload` | readWrite | Replace the content of an uploaded table |
 | `POST /api/v1/manage/packages/{id}/results/{sourceId}/reload` | readWrite | Synchronously reload a source |
 | `DELETE /api/v1/manage/packages/{id}/results/{sourceId}` | readWrite | Delete a source and recompute statistics |
 
@@ -497,11 +499,12 @@ Attach returns **201**, reload returns **200**, both with a source DTO:
   "id": 42, "platform": "rating",
   "url": "https://rating.chgk.info/tournament/13097", "displayUrl": "https://rating.chgk.info/tournament/13097",
   "title": "Назва турніру на платформі", "loadedAt": "2026-10-13T18:40:12Z", "teamsCount": 57, "statsMapped": true,
-  "warnings": [], "loadError": null, "resultsAvailableAfter": null, "battlesCount": null
+  "warnings": [], "loadError": null, "resultsAvailableAfter": null, "battlesCount": null,
+  "playDatesFilled": false
 }
 ```
 
-`platform` is `rating`, `openQuiz`, `googleSheets`, or `other`; dates are UTC. For a `googleSheets` source
+`platform` is `rating`, `openQuiz`, `googleSheets`, `upload` or `other`; dates are UTC. For a `googleSheets` source
 `teamsCount` is the number of **players** and `battlesCount` the number of played battles (games of 2–4 players);
 `battlesCount` is `null` for other platforms. `GET` returns **200** with
 `{"sources":[…]}` in attachment order (oldest first); `warnings` is always a string array.
@@ -511,7 +514,9 @@ For an OpenQuiz audience link the listen token in `url` is masked (`token=***`):
 A failed load is **not an HTTP error**: the source remains attached, `loadError` explains the failure,
 and `resultsAvailableAfter` carries an embargo date when applicable. Reload failures preserve previously loaded data.
 Loading a Rating tournament into a package **without play dates** also sets `playedFrom`/`playedTo` from the tournament
-(Kyiv dates; also when the results are embargoed or not uploaded yet). Dates already set are never changed. The package `version` changes when that happens.
+(Kyiv dates; also when the results are embargoed or not uploaded yet), and an uploaded table sets them from its `played`. Dates already
+set are never changed. `playDatesFilled` is `true` when this request set them: the package `version` changed too, so read it again
+before the next changeset. In a list it is always `false`.
 Invalid/unsupported URLs (a Google Sheets link without `gid`, a Rating/OpenQuiz link on a Своя гра package),
 duplicate sources and reloading `other` return **422**
 `{"error":"…"}` with the results service's message. Missing packages, packages outside the user's rights
@@ -529,6 +534,89 @@ numbers in the tab), questions not in the package and questions attached by valu
 of questions with another value.
 Any attached source (including a failed load or display-only link) makes `hasResults` true and blocks
 structural changesets; field edits remain allowed. Deleting all sources removes that restriction.
+
+### Uploading results
+
+A ЩДК results table that no supported platform holds (a club's web page, a Word or Excel file) can be uploaded: convert it
+to the canonical JSON below and send it. One upload is **one standings table**: two leagues that played the same questions
+are two uploads with different titles.
+
+- `POST /api/v1/manage/packages/{id}/results/upload` creates a source → **201**.
+- `PUT /api/v1/manage/packages/{id}/results/{sourceId}/upload` replaces the whole content of an uploaded source and keeps
+  its id → **200**. Send the complete JSON, not only the changes.
+
+Both answer with the source DTO above (`platform: "upload"`; `url` is `""` without a `sourceUrl`). The request body is the
+JSON itself (over MCP, the `results` argument):
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  --data-binary @results.json https://questions.com.ua/api/v1/manage/packages/42/results/upload
+```
+
+```json
+{
+  "format": "qh-results/1",
+  "title": "Клубна ліга 2003-2004, етап 3, перша ліга",
+  "sourceUrl": "https://example.org/results/stage-3",
+  "provenance": "Archive copy of the club site, season table 2003-04",
+  "played": { "from": "2004-01-17", "to": null },
+  "tiebreakLabel": "Рейтинг",
+  "questions": [
+    { "name": "1", "kind": "regular" },
+    { "name": "2", "kind": "regular" },
+    { "name": "3", "kind": "regular" }
+  ],
+  "teams": [
+    { "name": "Команда А", "town": "Львів", "points": 2, "position": 1, "tiebreak": 312, "tourPoints": [1, 1], "answers": [1, 0, 1] },
+    { "name": "Команда Б", "points": 1, "position": 2.5, "tiebreak": 280, "tourPoints": [1, 0], "answers": [1, 0, 0] },
+    { "name": "Команда В", "points": 1, "position": 2.5, "tiebreak": 280 }
+  ],
+  "notes": ["У джерелі не вказано міста двох команд."]
+}
+```
+
+(A package of two tours with 2 and 1 questions. Most tables have no per-question data: then leave out `questions` and
+`answers`.)
+
+| Field | Required | Meaning and limits |
+|---|---|---|
+| `format` | yes | Exactly `qh-results/1`. |
+| `title` | yes | ≤ 500 characters. The tournament **and** the standings («…, перша ліга», «…, загальний залік»): visitors choose a table by it. Unique among the package's uploads. |
+| `teams` | yes | 1–5000 rows. The same name may occur twice. |
+| `teams[].name` | yes | ≤ 200. For an unnamed team, what the source prints. |
+| `teams[].points` | yes | The total the source prints: correct answers, a number from 0 to 1000, decimals allowed. |
+| `teams[].town` | no | ≤ 200. Stored, not shown. |
+| `teams[].position` | no | The source's place, above 0. A shared place is the average of the places it covers: 2–4 → `3`, 2–3 → `2.5`. Give it for every team or for none. |
+| `teams[].tiebreak` | no | A number that orders teams with equal points, **higher is better**: from −1 000 000 to 1 000 000, at most 4 decimals. Give it for every team or for none. |
+| `teams[].tourPoints` | no | Correct answers per regular tour of the package, in tour order: up to 500 whole numbers from 0 to 1000. |
+| `teams[].answers` | no | One value per entry of `questions`, in the same order: `1` correct, `0` wrong, `null` no data (a removed question, an unknown answer). |
+| `questions` | with `answers` | 1–500, in play order. Both properties are required: `name` (≤ 50, a string) and `kind`: `regular`, `warmup` or `shootout`. Only the regular questions count towards `points` and the package's statistics. |
+| `sourceUrl` | no | The public page with the original table (an archive copy is fine): an absolute `http(s)` URL, ≤ 2000. Shown to every visitor, so no links with a token in them. Attaching the same address as a source of its own is then refused as a duplicate. |
+| `provenance` | no | ≤ 1000. Where the data came from. Shown only to the package's managers. |
+| `played` | no | ISO dates from 1970-01-01 to today: `from` (required) and `to` (not before `from`; `null` or absent for one day). They fill the package's play dates only when both are empty (`playDatesFilled` in the response). |
+| `tiebreakLabel` | no | ≤ 30. What `tiebreak` is; default «Рейтинг». |
+| `notes` | no | ≤ 20 non-empty strings of ≤ 500. Problems of the source that you noticed; they come back as warnings. |
+
+There is no field for people: leave captains and players out. Strings are trimmed; control characters (line breaks, tabs)
+and text-direction overrides are refused. Numbers are plain decimals of at most 30 characters without an exponent, not strings. `null` for an optional field means absent.
+
+**Refused**, and nothing is stored (**422**): an unknown or repeated property, a wrong type, a missing required field, a
+value outside its limits, `answers` without `questions` or the other way round, a wrong number of `answers`. The message starts with the path:
+`teams[3].points: must be a number from 0 to 1000`. Also refused: a Своя гра package, and a title that another upload of the package has —
+replace that upload, or give this table its own title. After a lost response, list the sources first: the upload may be there.
+`PUT` on a source that isn't an upload is **404**. A body over 512 KB is **413**.
+
+**Stored with a warning**, so review `warnings` (in Ukrainian) — they usually mean a shifted or misread column:
+
+- the number of `tourPoints` differs from the package's regular tours: no team's tour sums are stored;
+- `tourPoints`, or the correct answers to the regular questions, don't add up to `points` (not checked when there is a
+  `shootout`, nor the answers of a team with a `null` among them);
+- `position` contradicts the order by `points`, then by `tiebreak`;
+- `position` or `tiebreak` is missing for some teams: it isn't used for ranking;
+- the number of `questions` differs from the package: standings only, `statsMapped` is `false`.
+
+The site keeps the JSON but doesn't give it back, so keep your copy: a deleted upload returns only by uploading it again. Reloading an upload maps it onto the package again — do it after the package's tours or
+questions changed.
 
 ### Changesets
 
@@ -672,7 +760,7 @@ Every property is always present (`null` when not applicable).
 | `409` | `expectedVersion` is stale; `requestId` reused for another request; a concurrent change created the same author/tag (retry) |
 | `413` | Body over 512 KB |
 | `415` | `Content-Type` is not `application/json` |
-| `422` | An operation is invalid: `{ "error": "…", "operationIndex": 3 }` — nothing was saved |
+| `422` | An operation is invalid: `{ "error": "…", "operationIndex": 3 }` — nothing was saved. Results endpoints: a refused link or upload, `{ "error": "…" }` |
 | `429` | Rate limit (`Retry-After`) |
 | `503` | Busy: another change is being applied to this package, or the server is processing the maximum number of changesets (or full package reads) at once (`Retry-After: 5`) |
 
@@ -698,6 +786,8 @@ claude mcp add --transport http questions-hub https://questions.com.ua/mcp \
 | `list_changesets` (`packageId`, `page`?, `pageSize`?), `get_changeset` (`packageId`, `changesetId`) | history endpoints |
 | `list_results_sources` (`packageId`) | `GET /packages/{id}/results` |
 | `attach_results_source` (`packageId`, `url`) | `POST /packages/{id}/results` (readWrite) |
+| `upload_results` (`packageId`, `results`) | `POST /packages/{id}/results/upload` (readWrite) |
+| `replace_uploaded_results` (`packageId`, `sourceId`, `results`) | `PUT /packages/{id}/results/{sourceId}/upload` (readWrite) |
 | `reload_results_source` (`packageId`, `sourceId`) | `POST /packages/{id}/results/{sourceId}/reload` (readWrite) |
 | `delete_results_source` (`packageId`, `sourceId`) | `DELETE /packages/{id}/results/{sourceId}` (readWrite) |
 | `list_imports`, `get_import` (`jobId`) | `GET /imports`, `GET /imports/{jobId}` |

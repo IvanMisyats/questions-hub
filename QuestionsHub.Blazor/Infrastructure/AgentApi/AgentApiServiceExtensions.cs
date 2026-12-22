@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.Unicode;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using ModelContextProtocol.Server;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure.AgentApi.Mcp;
 using QuestionsHub.Blazor.Infrastructure.RateLimiting;
@@ -58,6 +59,11 @@ public static class AgentApiServiceExtensions
                 // longer (and harder to read) for the model. The JSON-RPC envelope still escapes safely.
                 Encoder = JavaScriptEncoder.Create(UnicodeRanges.All)
             });
+        services.PostConfigure<McpServerOptions>(options =>
+        {
+            foreach (var tool in options.ToolCollection ?? [])
+                AgentMcpTools.DeclareResultsAsObject(tool.ProtocolTool);
+        });
 
         return services;
     }

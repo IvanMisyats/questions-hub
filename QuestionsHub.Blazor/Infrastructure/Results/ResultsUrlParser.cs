@@ -229,6 +229,7 @@ public static partial class ResultsUrlParser
             "Не вдалося розпізнати посилання на open-quiz.com — очікується посилання на результати з параметрами quiz і token.");
     }
 
+    // Also checks an uploaded table's sourceUrl, on every reload too: a stricter rule here would refuse stored uploads
     private static ParsedResultsUrl ParseOther(string input)
     {
         if (!TryCreateHttpUri(input, out _))

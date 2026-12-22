@@ -1,9 +1,11 @@
+using System.ComponentModel.DataAnnotations.Schema;
+
 namespace QuestionsHub.Blazor.Domain;
 
 /// <summary>
 /// A tournament-results source attached to a package: one row per play of the package on a
 /// platform. For Rating/OpenQuiz the results are loaded into the local DB; for Other the link
-/// is only displayed.
+/// is only displayed; for Upload the results came as JSON, with or without a link to their source.
 /// </summary>
 public class ResultsSource
 {
@@ -15,7 +17,7 @@ public class ResultsSource
     /// <summary>Platform this source points to. Other means a bare external link.</summary>
     public ResultsPlatform Platform { get; set; } = ResultsPlatform.Other;
 
-    /// <summary>URL as entered by the package manager.</summary>
+    /// <summary>URL as entered by the package manager. Empty for an upload without a public source page.</summary>
     public required string Url { get; set; }
 
     /// <summary>Parsed platform identifier (Rating tournament id / OpenQuiz quiz id / Google Sheets «{spreadsheetId}:{gid}»).</summary>
@@ -51,13 +53,23 @@ public class ResultsSource
     /// <summary>Whether per-question stats were successfully mapped to the package questions.</summary>
     public bool StatsMapped { get; set; }
 
+    /// <summary>What <see cref="TeamResult.Tiebreak"/> is in an uploaded table; null = the default «Рейтинг».</summary>
+    public string? TiebreakLabel { get; set; }
+
+    /// <summary>Where the uploaded data came from. Only for the package's managers, never on a public page.</summary>
+    public string? Provenance { get; set; }
+
     /// <summary>JSON array of load/mapping warnings for the package manager.</summary>
     public string? WarningsJson { get; set; }
 
-    /// <summary>Raw platform response (jsonb) — kept so results can be re-parsed without re-fetching.</summary>
+    /// <summary>Raw platform response, or the uploaded JSON (jsonb) — kept so results can be re-parsed without re-fetching.</summary>
     public string? RawPayload { get; set; }
 
     public DateTime CreatedAt { get; set; }
+
+    /// <summary>Set on the instance a load returns: this load filled the package's empty play dates.</summary>
+    [NotMapped]
+    public bool PlayDatesFilled { get; set; }
 
     // Navigation properties
     public List<TeamResult> TeamResults { get; set; } = [];

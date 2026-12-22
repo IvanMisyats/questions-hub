@@ -64,7 +64,47 @@ public sealed partial class AgentResultsService(
         }
     }
 
-    /// <summary>Refetches a source; a failed reload keeps the previously loaded data and reports <c>loadError</c>.</summary>
+    /// <summary>
+    /// Creates a source from an uploaded «qh-results/1» JSON. A refused JSON, a title another upload of the package has
+    /// and a Своя гра package are 422; nothing is stored then. The service takes the package lock itself.
+    /// </summary>
+    public async Task<ManageResultsSourceDto> Upload(ClaimsPrincipal agent, int packageId, JsonElement json, CancellationToken ct = default)
+    {
+        await CheckAccess(agent, packageId, ct);
+        TakeWritePermit(agent);
+        try
+        {
+            var source = await results.UploadSource(packageId, json, ct);
+            logger.LogInformation("Agent token {TokenId} uploaded results source {SourceId} to package {PackageId}",
+                agent.GetTokenId(), source.Id, packageId);
+            return Map(source);
+        }
+        catch (ResultsLoadException ex)
+        {
+            throw new AgentResultsException(422, ex.Message);
+        }
+    }
+
+    /// <summary>Replaces the whole content of an uploaded source (404 for any other source), keeping its id.</summary>
+    public async Task<ManageResultsSourceDto> ReplaceUpload(
+        ClaimsPrincipal agent, int packageId, int sourceId, JsonElement json, CancellationToken ct = default)
+    {
+        await CheckSource(agent, packageId, sourceId, ct, uploadOnly: true);
+        TakeWritePermit(agent);
+        try
+        {
+            var source = await results.ReplaceUpload(sourceId, json, ct);
+            logger.LogInformation("Agent token {TokenId} replaced uploaded results source {SourceId} in package {PackageId}",
+                agent.GetTokenId(), sourceId, packageId);
+            return Map(source);
+        }
+        catch (ResultsLoadException ex)
+        {
+            throw new AgentResultsException(422, ex.Message);
+        }
+    }
+
+    /// <summary>Refetches a source (parses an upload's stored JSON again); a failed reload keeps the previously loaded data and reports <c>loadError</c>.</summary>
     public async Task<ManageResultsSourceDto> Reload(ClaimsPrincipal agent, int packageId, int sourceId, CancellationToken ct = default)
     {
         await CheckSource(agent, packageId, sourceId, ct);
@@ -100,11 +140,12 @@ public sealed partial class AgentResultsService(
             throw new AgentResultsException(404, "Package not found.");
     }
 
-    private async Task CheckSource(ClaimsPrincipal agent, int packageId, int sourceId, CancellationToken ct)
+    private async Task CheckSource(ClaimsPrincipal agent, int packageId, int sourceId, CancellationToken ct, bool uploadOnly = false)
     {
         await CheckAccess(agent, packageId, ct);
         await using var db = await contextFactory.CreateDbContextAsync(ct);
-        if (!await db.ResultsSources.AnyAsync(s => s.Id == sourceId && s.PackageId == packageId, ct))
+        if (!await db.ResultsSources.AnyAsync(s => s.Id == sourceId && s.PackageId == packageId
+                                                   && (!uploadOnly || s.Platform == ResultsPlatform.Upload), ct))
             throw new AgentResultsException(404, "Results source not found.");
     }
 
@@ -121,7 +162,7 @@ public sealed partial class AgentResultsService(
     private static ManageResultsSourceDto Map(ResultsSource source) => Map(new ResultsSourceInfo(
         source.Id, source.Platform, source.Url, source.Title, source.DisplayUrl, source.LoadedAt,
         source.LoadError, null, source.ResultsAvailableAfter, source.TeamsCount, source.StatsMapped, source.WarningsJson,
-        source.BattlesCount));
+        source.BattlesCount)) with { PlayDatesFilled = source.PlayDatesFilled };
 
     private static ManageResultsSourceDto Map(ResultsSourceInfo source) => new(
         source.Id, JsonNamingPolicy.CamelCase.ConvertName(source.Platform.ToString()), AgentVisibleUrl(source.Platform, source.Url),

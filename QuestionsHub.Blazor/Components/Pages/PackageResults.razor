@@ -77,6 +77,24 @@ else
                     </div>
                 </form>
             }
+            else if (_loadedSources[0] is { Platform: ResultsPlatform.Upload } upload)
+            {
+                @* The title says which standings these are («…, перша ліга»), and a tooltip doesn't exist on a phone *@
+                <div class="d-flex align-items-center gap-2 mb-3">
+                    @if (!string.IsNullOrEmpty(upload.DisplayUrl))
+                    {
+                        <a href="@upload.DisplayUrl" target="_blank" rel="noopener noreferrer"
+                           class="results-source-icon flex-shrink-0" title="Відкрити джерело результатів" aria-label="Відкрити джерело результатів">
+                            <PlatformIcon Platform="upload.Platform" />
+                        </a>
+                    }
+                    else
+                    {
+                        <span class="results-source-icon flex-shrink-0"><PlatformIcon Platform="upload.Platform" /></span>
+                    }
+                    <span class="text-break">@upload.Title</span>
+                </div>
+            }
             else
             {
                 <div class="d-flex flex-wrap gap-2 mb-3">
@@ -203,6 +221,9 @@ else
                 IReadOnlyList<StandingsRow> rows = showComparison ? _comparison!.Rows : _standings;
                 // A partial comparison re-scores the regular questions only; a finished one is the ordinary table
                 var shootoutColumn = _hasShootoutColumn && !(showComparison && _comparison!.Partial);
+                var tiebreakColumn = !showComparison && _standings.Any(r => r.Tiebreak != null);
+                // Most uploaded tables have totals only: columns of dashes would push «Разом» off a phone's screen
+                var tourColumns = !_onlyUploads || rows.Any(r => r.TourCells.Any(c => c != null));
                 @if (rows.Count > 0)
                 {
                     <h2 class="h4 mt-4">Підсумкова таблиця</h2>
@@ -212,19 +233,32 @@ else
                             За @_comparison.QuestionCount зіграними вами запитаннями: команди пораховано лише за ними.
                         </p>
                     }
+                    @if (showComparison && _hasOwnRanking)
+                    {
+                        <p class="text-muted small mb-2">
+                            Місця тут — за кількістю правильних відповідей. Місця турніру — у таблиці без вас.
+                        </p>
+                    }
                     <div class="table-responsive">
                         <table class="table table-sm table-striped align-middle w-auto">
                             <thead>
                                 <tr>
                                     <th class="text-center">Місце</th>
                                     <th>Команда</th>
-                                    @foreach (var tour in _regularTours)
+                                    @if (tourColumns)
                                     {
-                                        <th class="text-center" title="Тур @tour.Number">@tour.Number</th>
+                                        @foreach (var tour in _regularTours)
+                                        {
+                                            <th class="text-center" title="Тур @tour.Number">@tour.Number</th>
+                                        }
                                     }
                                     @if (shootoutColumn)
                                     {
                                         <th class="text-center" title="Перестрілка">П</th>
+                                    }
+                                    @if (tiebreakColumn)
+                                    {
+                                        <th class="text-center" title="@(_tiebreakLabel == null ? "Рейтинг" : null)">@(_tiebreakLabel ?? "Рейт.")</th>
                                     }
                                     <th class="text-center">Разом</th>
                                 </tr>
@@ -235,13 +269,20 @@ else
                                     <tr class="@(row.IsTrainee ? "standings-trainee" : null)" id="@(row.IsTrainee ? "my-training" : null)">
                                         <td class="text-center">@row.Place</td>
                                         <td>@row.Name</td>
-                                        @foreach (var cell in row.TourCells)
+                                        @if (tourColumns)
                                         {
-                                            <td class="text-center">@(cell?.ToString() ?? "—")</td>
+                                            @foreach (var cell in row.TourCells)
+                                            {
+                                                <td class="text-center">@(cell?.ToString() ?? "—")</td>
+                                            }
                                         }
                                         @if (shootoutColumn)
                                         {
                                             <td class="text-center">@(row.ShootoutCell?.ToString() ?? "—")</td>
+                                        }
+                                        @if (tiebreakColumn)
+                                        {
+                                            <td class="text-center">@(row.Tiebreak?.ToString("0.####") ?? "—")</td>
                                         }
                                         <td class="text-center fw-bold">@row.Points.ToString("0.##")</td>
                                     </tr>
@@ -281,6 +322,11 @@ else
 
     private List<StandingsRow> _standings = [];
     private bool _hasShootoutColumn;
+
+    // A single uploaded table is shown as its organizers ranked it
+    private bool _hasOwnRanking;
+    private string? _tiebreakLabel;
+    private bool _onlyUploads;
     private DifficultyChartModel? _chartModel;
 
     /// <summary>«mine=0» shows the ordinary table without the user's training row (a string: a typo must not crash the page).</summary>
@@ -512,7 +558,12 @@ else
             .SelectMany(id => _teamsBySource[id])
             .ToList();
 
-        _standings = StandingsBuilder.Build(_regularTours, _shootoutTours, teams);
+        var selected = _loadedSources.Where(s => _selectedSourceIds.Contains(s.Id)).ToList();
+        _onlyUploads = selected.All(s => s.Platform == ResultsPlatform.Upload);
+        var upload = selected is [{ Platform: ResultsPlatform.Upload } only] ? only : null;
+        _hasOwnRanking = upload != null && StandingsBuilder.HasOwnRanking(teams);
+        _tiebreakLabel = upload?.TiebreakLabel;
+        _standings = StandingsBuilder.Build(_regularTours, _shootoutTours, teams, sourceRanking: upload != null);
         _hasShootoutColumn = _standings.Any(r => r.ShootoutCell != null);
 
         if (_trainingOutcomes is { Count: > 0 })

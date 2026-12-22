@@ -63,7 +63,7 @@ public sealed class AgentMcpTests(PostgresFixture database)
             "whoami", "list_packages", "get_package", "search_authors", "search_tags",
             "apply_changeset", "list_changesets", "get_changeset", "get_api_reference",
             "list_results_sources", "attach_results_source", "reload_results_source", "delete_results_source",
-            "get_qhub_format", "list_imports", "get_import", "delete_package");
+            "upload_results", "replace_uploaded_results", "get_qhub_format", "list_imports", "get_import", "delete_package");
         tools.Single(t => t.Name == "apply_changeset").ProtocolTool.Annotations!.DestructiveHint.Should().BeTrue();
         tools.Single(t => t.Name == "get_package").ProtocolTool.Annotations!.ReadOnlyHint.Should().BeTrue();
         var delete = tools.Single(t => t.Name == "delete_package").ProtocolTool.Annotations!;
@@ -212,6 +212,76 @@ public sealed class AgentMcpTests(PostgresFixture database)
         deleted.IsError.Should().NotBe(true);
         list = await Call(client, "list_results_sources", new() { ["packageId"] = package.Id });
         list.Json!["sources"]!.AsArray().Should().BeEmpty();
+    }
+
+    [SkippableFact]
+    public async Task UploadTools_CreateAndReplace_AndAnswerLikeRest()
+    {
+        await using var factory = CreateFactory(("AgentWritePerMinute", 200));
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var package = await TestData.CreatePackage(factory, editor.Id);
+        var token = await TestData.CreateToken(factory, editor.Id);
+        await using var client = await Connect(factory, token);
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        static string Table(string title, string extra = "") =>
+            $$"""{ "format": "qh-results/1", "title": "{{title}}", "teams": [{ "name": "Команда А", "points": 2 }]{{extra}} }""";
+        static JsonElement Json(string json) => JsonDocument.Parse(json).RootElement;
+
+        var uploaded = await Call(client, "upload_results", new() { ["packageId"] = package.Id, ["results"] = Json(Table("Кубок")) });
+        uploaded.IsError.Should().BeFalse(uploaded.Text);
+        uploaded.Json!["platform"]!.GetValue<string>().Should().Be("upload");
+        var sourceId = uploaded.Json["id"]!.GetValue<int>();
+        var replaced = await Call(client, "replace_uploaded_results", new()
+        {
+            ["packageId"] = package.Id, ["sourceId"] = sourceId, ["results"] = Json(Table("Кубок", ", \"notes\": [\"Примітка\"]"))
+        });
+        replaced.IsError.Should().BeFalse(replaced.Text);
+        replaced.Json!["id"]!.GetValue<int>().Should().Be(sourceId);
+        replaced.Json["warnings"]!.AsArray().Single()!.GetValue<string>().Should().Be("Примітка");
+
+        foreach (var refused in new[]
+                 {
+                     Table("Кубок"), Table("Чемпіонат", ", \"captains\": []"), Table("Чемпіонат", ", \"title\": \"Чемпіонат\""),
+                     Table("Чемпіонат", ", \"played\": { \"from\": \"17.01.2004\" }"), "\"{}\"", "[]", "7", "null"
+                 })
+        {
+            using var rest = await http.PostAsync($"/api/v1/manage/packages/{package.Id}/results/upload",
+                new StringContent(refused, System.Text.Encoding.UTF8, "application/json"));
+            rest.StatusCode.Should().Be(System.Net.HttpStatusCode.UnprocessableEntity);
+            var message = JsonNode.Parse(await rest.Content.ReadAsStringAsync())!["error"]!.GetValue<string>();
+
+            var mcp = await Call(client, "upload_results", new() { ["packageId"] = package.Id, ["results"] = Json(refused) });
+            mcp.IsError.Should().BeTrue();
+            mcp.Text.Should().EndWith(message);
+        }
+
+        var foreign = await Call(client, "replace_uploaded_results", new()
+        {
+            ["packageId"] = package.Id, ["sourceId"] = 999999, ["results"] = Json(Table("Кубок"))
+        });
+        foreign.IsError.Should().BeTrue();
+        foreign.Text.Should().EndWith("Results source not found.");
+    }
+
+    [SkippableFact]
+    public async Task UploadTools_DeclareTheResultsAsAnObject()
+    {
+        await using var factory = CreateFactory();
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        await using var client = await Connect(factory, await TestData.CreateToken(factory, editor.Id));
+
+        var tools = await client.ListToolsAsync();
+
+        foreach (var name in new[] { "upload_results", "replace_uploaded_results" })
+        {
+            var tool = tools.Single(t => t.Name == name);
+            var argument = tool.JsonSchema.GetProperty("properties").GetProperty("results");
+            argument.GetProperty("type").GetString().Should().Be("object", "a client may send an untyped argument as a string");
+            argument.GetProperty("description").GetString().Should().Contain("not a string");
+            tool.JsonSchema.GetProperty("required").EnumerateArray().Select(r => r.GetString()).Should().Contain("results");
+            tool.ProtocolTool.Annotations!.DestructiveHint.Should().Be(name == "replace_uploaded_results");
+        }
     }
 
     [SkippableFact]

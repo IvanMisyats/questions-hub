@@ -255,7 +255,8 @@ On startup: creates roles (Admin, Editor, User), creates admin user from environ
 ### 18. Tournament Results & Question Statistics
 
 See [RESULTS.md](RESULTS.md) and [SHVAGER_RESULTS.md](SHVAGER_RESULTS.md) (Своя гра) for the full design; plans in
-[Stats_plan.md](Stats_plan.md) (ЩДК) and [SHVAGER_RESULTS_PLAN.md](SHVAGER_RESULTS_PLAN.md) («Швагер-ліга»).
+[Stats_plan.md](Stats_plan.md) (ЩДК) and [SHVAGER_RESULTS_PLAN.md](SHVAGER_RESULTS_PLAN.md) («Швагер-ліга»);
+uploaded tables: [RESULTS_UPLOAD.md](RESULTS_UPLOAD.md).
 
 - **Своя гра**: a source is one tab of a results Google Sheet (link with `gid`): the «Швагер-ліга» template or a similar grid of
   another tournament, paired with the package by text. Per-question stats
@@ -266,14 +267,16 @@ See [RESULTS.md](RESULTS.md) and [SHVAGER_RESULTS.md](SHVAGER_RESULTS.md) (Св�
 - **Results sources** attached per package (manage page card «Результати»): Рейтинг МАК
   (rating.chgk.info, official API), OpenQuiz (open-quiz.com, static results.json), «Інше»
   (display-only external link). Loaded synchronously with spinner; reload keeps old data on
-  failure; Rating embargo (hideResultsTo) surfaced with the date.
+  failure; Rating embargo (hideResultsTo) surfaced with the date. «Завантажені результати»: a table from any other
+  source, converted to JSON and uploaded by an agent (API or MCP), with places, a tie-break and per-tour sums.
 - **Per-question stats**: «Взяли: X/Y (Z%)» inside the answer spoiler (package page and
   question permalink), precomputed in the `QuestionStats` table, summed over all sources.
   Warm-up questions never have stats; shoot-out stats shown when a platform provides them
   (own denominator).
 - **Results page** `/package/{id}/results`: aggregated standings across all platforms
   (re-ranked by points, ties share places, per-tour counts, «П» column, platform badges) +
-  question-difficulty SVG chart with tour bands; bars link to question anchors.
+  question-difficulty SVG chart with tour bands; bars link to question anchors. One uploaded table on its own keeps its
+  organizers' places and shows its tie-break column.
 - Package header: primary «Результати» link (internal, preferred) + secondary external
   platform links.
 
@@ -390,7 +393,7 @@ See [TRAINING_PLAN.md](TRAINING_PLAN.md) for the rules, design and decisions.
 | Public API | ✅ (`type` filter, `gameType` fields) | ✅ |
 | Author stats per type | ✅ | ✅ |
 | Authentication, roles, media, tags, admin | ✅ shared | ✅ shared |
-| Tournament results & question stats | ✅ (Rating, OpenQuiz, links) | ✅ (Google Sheets tabs, links) |
+| Tournament results & question stats | ✅ (Rating, OpenQuiz, uploaded tables, links) | ✅ (Google Sheets tabs, links) |
 | Training mode (solo, timer, comparison with the tournament) | ✅ | ✅ |
 | Favorites (hearts, `/favorites`) | ✅ | ✅ |
 | Comments/ratings | ❌ | ❌ |
@@ -401,6 +404,7 @@ See [TRAINING_PLAN.md](TRAINING_PLAN.md) for the rules, design and decisions.
 
 | Date | Version | Changes |
 |------|---------|---------|
+| Dec 22, 2026 | 2.6 | **Uploaded results** (ЩДК): an agent converts a results table of any format to one canonical JSON and uploads it through the agent API or MCP; the results page shows the organizers' places, a tie-break column and per-tour sums |
 | Dec 22, 2026 | 2.5 | **Своя гра results of other tournaments**: Google Sheets tabs of any similar grid, paired by text (another theme order, other values, a part of the package); several sources of one package shown with a mean score per source and battle counts on the board |
 | Dec 16, 2026 | 2.4 | **Training mode**: a signed-in user plays a package alone with the game's timer (ЩДК 60 + 10, duplets, blitzes; Своя гра 7 + 10 with «Відповідаю» / «Пас»), one locked answer per question judged by the site and the user, a private comparison with the tournament on the results page, «Мої тренування» |
 | Dec 14, 2026 | 2.3 | **Своя гра results**: «Швагер-ліга» Google Sheets tabs as a results platform — per-battle question stats («Взяли в боях», мінуси), the board («табло») and themes table on the results page, no player names shown |

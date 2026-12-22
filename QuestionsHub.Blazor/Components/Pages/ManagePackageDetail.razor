@@ -285,7 +285,15 @@
                                                 @* Tabs of one workbook differ only by the gid at the end of the link *@
                                                 <span class="fw-semibold me-2">@source.Title</span>
                                             }
-                                            <a href="@source.Url" target="_blank" rel="noopener noreferrer" class="small text-break">@source.Url</a>
+                                            @* An uploaded table may have no public source; an empty href would open this page *@
+                                            @if (!string.IsNullOrEmpty(source.Url))
+                                            {
+                                                <a href="@source.Url" target="_blank" rel="noopener noreferrer" class="small text-break">@source.Url</a>
+                                            }
+                                            @if (!string.IsNullOrEmpty(source.Provenance))
+                                            {
+                                                <div class="small text-muted text-break">Звідки дані: @source.Provenance</div>
+                                            }
                                             <div class="small mt-1">
                                                 @if (_loadingSourceIds.Contains(source.Id))
                                                 {
@@ -733,13 +741,19 @@
                     <p>
                         Ви впевнені, що хочете видалити джерело
                         <strong>@ResultsDisplay.PlatformName(_sourceToDelete.Platform)</strong>
-                        <span class="text-break">(@_sourceToDelete.Url)</span>?
+                        <span class="text-break">(@(_sourceToDelete.Platform == ResultsPlatform.Upload ? _sourceToDelete.Title : _sourceToDelete.Url))</span>?
                     </p>
                     @if (_sourceToDelete.TeamsCount is > 0)
                     {
                         <p class="text-danger mb-0">
                             <Icon Name="exclamation-triangle" Class="me-2" />
                             Завантажені результати (@(_sourceToDelete.Platform == ResultsPlatform.GoogleSheets ? $"гравців: {_sourceToDelete.TeamsCount}" : $"{_sourceToDelete.TeamsCount} команд")) і відповідна статистика запитань будуть видалені.
+                        </p>
+                    }
+                    @if (_sourceToDelete.Platform == ResultsPlatform.Upload)
+                    {
+                        <p class="mt-2 mb-0">
+                            Сайт не зможе завантажити цю таблицю знову: повернути її можна, лише якщо надіслати її ще раз через API.
                         </p>
                     }
                 </div>

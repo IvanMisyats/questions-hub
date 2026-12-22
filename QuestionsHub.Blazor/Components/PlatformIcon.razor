@@ -1,4 +1,4 @@
-@* Platform favicon (rating.chgk.info / open-quiz.com), a table glyph for Google Sheets, or a generic external-link icon for «Other». *@
+@* Platform favicon (rating.chgk.info / open-quiz.com), a table glyph for Google Sheets and uploaded tables, or a generic external-link icon for «Other». *@
 @using QuestionsHub.Blazor.Domain
 
 @if (Platform == ResultsPlatform.Rating)
@@ -13,6 +13,10 @@ else if (Platform == ResultsPlatform.GoogleSheets)
 {
     @* A neutral table glyph rather than Google's own mark *@
     <Icon Name="table" Size="@Size" Class="text-success" />
+}
+else if (Platform == ResultsPlatform.Upload)
+{
+    <Icon Name="table" Size="@Size" Class="text-muted" />
 }
 else
 {

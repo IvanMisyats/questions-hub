@@ -18,5 +18,11 @@ public enum ResultsPlatform
     /// One tab of a public Google Sheet (Своя гра only): per battle, the players' +/− marks on every question.
     /// The «Швагер-ліга» template or a similar grid of another tournament.
     /// </summary>
-    GoogleSheets = 3
+    GoogleSheets = 3,
+
+    /// <summary>
+    /// A standings table uploaded as canonical JSON through the agent API (ЩДК only). Nothing to fetch: the JSON is
+    /// stored in <see cref="ResultsSource.RawPayload"/> and a reload parses it again.
+    /// </summary>
+    Upload = 4
 }

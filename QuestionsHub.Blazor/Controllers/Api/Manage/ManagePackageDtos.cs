@@ -93,8 +93,12 @@ public record ManageQuestionDto(
 /// is reported in <see cref="LoadError"/> (and <see cref="ResultsAvailableAfter"/> for an embargo), not as an
 /// HTTP error. Raw platform payloads and technical error details are never exposed.
 /// </summary>
-/// <param name="Platform"><c>rating</c>, <c>openQuiz</c> or <c>other</c> (display-only link).</param>
+/// <param name="Platform">
+/// <c>rating</c>, <c>openQuiz</c>, <c>googleSheets</c>, <c>upload</c> (a table sent as JSON) or <c>other</c> (display-only link).
+/// </param>
+/// <param name="Url">The link as attached; empty for an upload without a public source page.</param>
 /// <param name="StatsMapped">Per-question statistics were mapped; false means standings only (see <see cref="Warnings"/>).</param>
+/// <param name="PlayDatesFilled">This request filled the package's empty play dates, so its version changed; false in a list.</param>
 public record ManageResultsSourceDto(
     int Id,
     string Platform,
@@ -107,6 +111,7 @@ public record ManageResultsSourceDto(
     IReadOnlyList<string> Warnings,
     string? LoadError,
     DateTime? ResultsAvailableAfter,
-    int? BattlesCount = null);
+    int? BattlesCount = null,
+    bool PlayDatesFilled = false);
 
 public record ManageResultsSourcesResponse(IReadOnlyList<ManageResultsSourceDto> Sources);

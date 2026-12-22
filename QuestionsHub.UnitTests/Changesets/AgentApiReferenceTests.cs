@@ -2,6 +2,7 @@ using System.Text.Json;
 using FluentAssertions;
 using QuestionsHub.Blazor.Infrastructure.AgentApi.Changesets;
 using QuestionsHub.Blazor.Infrastructure.AgentApi.Mcp;
+using QuestionsHub.Blazor.Infrastructure.Results;
 using Xunit;
 
 namespace QuestionsHub.UnitTests.Changesets;
@@ -123,6 +124,27 @@ public class AgentApiReferenceTests
             .And.Contain("`created` lists new questions, tours and blocks")
             .And.Contain("a block's is `{ id, tourId, orderIndex, name, preamble, editors, questionIds }`")
             .And.Contain("`moveTour`, `setTourType`, `addBlock`, `deleteBlock`, `moveBlock`) are rejected");
+    }
+
+    [Fact]
+    public void UploadedResults_EveryField_IsDocumented_WhereAgentsLook()
+    {
+        AgentApiReference.Text.Should().Contain("### Uploading results")
+            .And.Contain("`POST /api/v1/manage/packages/{id}/results/upload`")
+            .And.Contain("`PUT /api/v1/manage/packages/{id}/results/{sourceId}/upload`");
+        AgentApiReference.Instructions.Should().Contain("upload_results").And.Contain("replace_uploaded_results").And.Contain("Uploading results");
+        AgentMcpTools.UploadDescription.Should().Contain(UploadedResultsParser.Format).And.Contain("get_api_reference");
+        foreach (var field in UploadedResultsParser.RootFields)
+        {
+            AgentApiReference.Text.Should().Contain($"| `{field}` |");
+            AgentMcpTools.UploadDescription.Should().Contain(field);
+        }
+
+        foreach (var field in UploadedResultsParser.TeamFields)
+        {
+            AgentApiReference.Text.Should().Contain($"| `teams[].{field}` |");
+            AgentMcpTools.UploadDescription.Should().Contain(field);
+        }
     }
 
     [Fact]

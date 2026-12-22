@@ -26,10 +26,12 @@ public sealed class AgentResultsTests : IDisposable
 
     private readonly InMemoryDbContextFactory _db = new();
     private readonly ClientRateLimiter _limiter = new(Options.Create(new RateLimitSettings { AgentWritePerMinute = 5 }));
+    private readonly ClientRateLimiter _unlimited = new(Options.Create(new RateLimitSettings { AgentWritePerMinute = 1000 }));
 
     public void Dispose()
     {
         _limiter.Dispose();
+        _unlimited.Dispose();
         using var db = _db.CreateDbContext();
         db.Database.EnsureDeleted();
     }
@@ -62,14 +64,16 @@ public sealed class AgentResultsTests : IDisposable
         return package.Id;
     }
 
-    private AgentResultsService Service(HttpMessageHandler? handler = null)
+    private AgentResultsService Service(ClientRateLimiter limiter) => Service(null, limiter);
+
+    private AgentResultsService Service(HttpMessageHandler? handler = null, ClientRateLimiter? limiter = null)
     {
         var http = new FakeHttpClientFactory(handler ?? new FakeResultsHandler());
         var options = Options.Create(new ResultsOptions());
         var results = new PackageResultsService(_db, new RatingResultsClient(http, options),
             new OpenQuizResultsClient(http, options), new GoogleSheetsResultsClient(http, options), options,
             NullLogger<PackageResultsService>.Instance);
-        return new(_db, results, _limiter, NullLogger<AgentResultsService>.Instance);
+        return new(_db, results, limiter ?? _limiter, NullLogger<AgentResultsService>.Instance);
     }
 
     private static ManageResultsController Controller(AgentResultsService service, ClaimsPrincipal? agent = null) => new(service)
@@ -205,6 +209,144 @@ public sealed class AgentResultsTests : IDisposable
         ((ObjectResult)await controller.Attach(id, new("13097"), default)).StatusCode.Should().Be(404);
         ((ObjectResult)await controller.Reload(id, 1, default)).StatusCode.Should().Be(404);
         ((ObjectResult)await controller.Delete(id, 1, default)).StatusCode.Should().Be(404);
+        ((ObjectResult)await controller.Upload(id, Table("Кубок"), default)).StatusCode.Should().Be(404);
+        ((ObjectResult)await controller.ReplaceUpload(id, 1, Table("Кубок"), default)).StatusCode.Should().Be(404);
+        using var db = _db.CreateDbContext();
+        (await db.ResultsSources.AnyAsync()).Should().BeFalse();
+    }
+
+    private static JsonElement Table(string title, string extra = "") => JsonSerializer.Deserialize<JsonElement>(
+        $$"""{ "format": "qh-results/1", "title": "{{title}}", "teams": [{ "name": "Команда А", "points": 2 }, { "name": "Команда Б", "points": 1 }]{{extra}} }""");
+
+    private static string Error(ObjectResult response) => JsonSerializer.SerializeToElement(response.Value).GetProperty("error").GetString()!;
+
+    [Fact]
+    public async Task Upload_Is201_ReplaceIs200_WithTheSourceDto()
+    {
+        var id = await Seed();
+        var controller = Controller(Service());
+
+        var created = (ObjectResult)await controller.Upload(id, Table("Кубок", ", \"provenance\": \"Архів\", \"notes\": [\"Примітка\"]"), default);
+
+        created.StatusCode.Should().Be(201);
+        var source = (ManageResultsSourceDto)created.Value!;
+        (source.Platform, source.Url, source.DisplayUrl, source.Title, source.TeamsCount, source.StatsMapped, source.LoadError)
+            .Should().Be(("upload", "", null, "Кубок", 2, false, null));
+        source.LoadedAt.Should().NotBeNull();
+        source.Warnings.Should().Equal("Примітка");
+
+        var replaced = (ObjectResult)await controller.ReplaceUpload(id, source.Id, Table("Кубок", ", \"sourceUrl\": \"https://example.org/cup\""), default);
+
+        replaced.StatusCode.Should().Be(200);
+        var after = (ManageResultsSourceDto)replaced.Value!;
+        (after.Id, after.Url, after.DisplayUrl).Should().Be((source.Id, "https://example.org/cup", "https://example.org/cup"));
+        after.Warnings.Should().BeEmpty();
+        ((ObjectResult)await controller.Reload(id, source.Id, default)).StatusCode.Should().Be(200);
+        (await controller.Delete(id, source.Id, default)).Should().BeOfType<NoContentResult>();
+    }
+
+    [Fact]
+    public async Task RefusedUploads_Are422_WithTheReason()
+    {
+        var id = await Seed();
+        var shvager = await Seed(PackageType.Shvager);
+        var controller = Controller(Service(_unlimited));
+        var source = (ManageResultsSourceDto)((ObjectResult)await controller.Upload(id, Table("Кубок"), default)).Value!;
+        var other = (ManageResultsSourceDto)((ObjectResult)await controller.Upload(id, Table("Інша таблиця"), default)).Value!;
+
+        var refused = new (IActionResult Response, string Message)[]
+        {
+            (await controller.Upload(id, Table("Чемпіонат", ", \"captains\": []"), default), "captains: unknown property*"),
+            (await controller.Upload(id, Table("Кубок"), default), "Результати з такою назвою вже завантажено — замініть їх."),
+            (await controller.Upload(shvager, Table("Кубок"), default), "*«Що?Де?Коли?»*"),
+            (await controller.ReplaceUpload(id, source.Id, Table("Кубок", ", \"captains\": []"), default), "captains: unknown property*"),
+            (await controller.ReplaceUpload(id, other.Id, Table("Кубок"), default), "Результати з такою назвою вже завантажено*")
+        };
+
+        foreach (var (response, message) in refused)
+        {
+            ((ObjectResult)response).StatusCode.Should().Be(422);
+            Error((ObjectResult)response).Should().Match(message);
+        }
+
+        (await Service().List(Agent(), id)).Sources.Select(s => s.Title).Should().Equal("Кубок", "Інша таблиця");
+        (await Service().List(Agent(), shvager)).Sources.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ReplaceUpload_OfAnotherKindOfSource_OrAnotherPackages_Is404()
+    {
+        var id = await Seed();
+        var otherPackage = await Seed();
+        var service = Service();
+        var link = await service.Attach(Agent(), id, "https://example.com/results");
+        var foreign = await service.Upload(Agent(), otherPackage, Table("Кубок"));
+        var controller = Controller(service);
+
+        foreach (var sourceId in new[] { link.Id, foreign.Id, 999 })
+        {
+            var response = (ObjectResult)await controller.ReplaceUpload(id, sourceId, Table("Нова назва"), default);
+            response.StatusCode.Should().Be(404);
+            Error(response).Should().Be("Results source not found.");
+        }
+
+        (await service.List(Agent(), otherPackage)).Sources.Single().Title.Should().Be("Кубок");
+    }
+
+    [Fact]
+    public async Task Responses_SayWhenTheRequestFilledThePlayDates()
+    {
+        var id = await Seed();
+        var service = Service();
+        const string played = ", \"played\": { \"from\": \"2004-01-17\" }";
+
+        var undated = await service.Upload(Agent(), id, Table("Кубок"));
+        var dated = await service.ReplaceUpload(Agent(), id, undated.Id, Table("Кубок", played));
+        var again = await service.Reload(Agent(), id, undated.Id);
+
+        new[] { undated, dated, again }.Select(s => s.PlayDatesFilled).Should().Equal(false, true, false);
+        (await service.List(Agent(), id)).Sources.Single().PlayDatesFilled.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ReadOnlyToken_CantUpload_403()
+    {
+        var id = await Seed();
+        var source = await Service().Upload(Agent(), id, Table("Кубок"));
+        var controller = Controller(Service(), Agent(write: false));
+
+        ((ObjectResult)await controller.Upload(id, Table("Інша"), default)).StatusCode.Should().Be(403);
+        ((ObjectResult)await controller.ReplaceUpload(id, source.Id, Table("Інша"), default)).StatusCode.Should().Be(403);
+        (await Service().List(Agent(), id)).Sources.Single().Title.Should().Be("Кубок");
+    }
+
+    [Fact]
+    public async Task Uploads_TakeTheSharedWriteBudget_RefusedOnesToo()
+    {
+        var id = await Seed();
+        var controller = Controller(Service());
+        for (var i = 0; i < 5; i++)
+            ((ObjectResult)await controller.Upload(id, Table("Кубок", ", \"x\": 1"), default)).StatusCode.Should().Be(422);
+
+        var upload = (ObjectResult)await controller.Upload(id, Table("Кубок"), default);
+
+        upload.StatusCode.Should().Be(429);
+        controller.Response.Headers.RetryAfter.ToString().Should().Be("60");
+    }
+
+    [Fact]
+    public async Task Replacements_TakeTheSharedWriteBudgetToo()
+    {
+        var id = await Seed();
+        var controller = Controller(Service());
+        var source = (ManageResultsSourceDto)((ObjectResult)await controller.Upload(id, Table("Кубок"), default)).Value!;
+        for (var i = 0; i < 4; i++)
+            ((ObjectResult)await controller.ReplaceUpload(id, source.Id, Table("Кубок"), default)).StatusCode.Should().Be(200);
+
+        var replacement = (ObjectResult)await controller.ReplaceUpload(id, source.Id, Table("Кубок"), default);
+
+        replacement.StatusCode.Should().Be(429);
+        controller.Response.Headers.RetryAfter.ToString().Should().Be("60");
     }
 
     [Fact]
@@ -322,7 +464,11 @@ public sealed class AgentResultsTests : IDisposable
         var id = await Seed();
         var accessor = new HttpContextAccessor { HttpContext = new DefaultHttpContext { User = Agent(write: false) } };
         var mcp = new AgentMcpTools(accessor, null!, null!, Service(), null!, null!);
-        Func<Task>[] writes = [() => mcp.AttachResultsSource(id, "13097"), () => mcp.ReloadResultsSource(id, 1), () => mcp.DeleteResultsSource(id, 1)];
+        Func<Task>[] writes =
+        [
+            () => mcp.AttachResultsSource(id, "13097"), () => mcp.ReloadResultsSource(id, 1), () => mcp.DeleteResultsSource(id, 1),
+            () => mcp.UploadResults(id, Table("Кубок")), () => mcp.ReplaceUploadedResults(id, 1, Table("Кубок"))
+        ];
         foreach (var write in writes)
             await write.Should().ThrowAsync<McpException>().WithMessage("*read-only token*");
         (await mcp.ListResultsSources(id)).Sources.Should().BeEmpty();

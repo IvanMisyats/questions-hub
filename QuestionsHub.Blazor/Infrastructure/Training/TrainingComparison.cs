@@ -23,7 +23,8 @@ public sealed record TrainingComparisonResult(
 /// <item>A finished run joins the ordinary standings: the teams keep their totals, places and shoot-out cells, and the
 /// trainee's row is placed among them by points. Not re-scored: the table must read like the public one, and a
 /// platform total can differ from the per-question sum for good reasons (OpenQuiz partial credit, appeals). A total
-/// already leaves out a question removed at its tournament, as the trainee's set does.</item>
+/// already leaves out a question removed at its tournament, as the trainee's set does. Only an uploaded table ranked by
+/// its own places changes its order: here it is ranked by points too.</item>
 /// <item>An unfinished run is compared fairly: every team with per-question data is re-scored over the same played
 /// questions — each over the ones its own row holds, as at its tournament; a team holding none of them is left out
 /// for now. Teams without per-question data (standings-only sources, or a row holding no regular question) can't be
@@ -125,7 +126,8 @@ public static class TrainingComparison
 
     /// <summary>
     /// By points; tied rows share a place range («3–4»), the trainee first among them so the row is easy to find.
-    /// The same tie rule as <see cref="StandingsBuilder"/>, so a finished run moves only the teams below the trainee.
+    /// The same tie rule as <see cref="StandingsBuilder"/> without a source's own ranking, so a finished run moves only
+    /// the teams below the trainee. An uploaded table's places and tie-breaks don't apply here: the trainee has neither.
     /// </summary>
     private static List<StandingsRow> Rank(List<Entry> entries)
     {
