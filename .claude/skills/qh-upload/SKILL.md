@@ -111,6 +111,6 @@ warning means.
 
 ## 6. Finish
 
-- Links: `https://questions.com.ua/package/<id>` and the editor `https://questions.com.ua/editor/<id>`.
+- Links: `https://questions.com.ua/package/<id>` and the editor `https://questions.com.ua/manage/package/<id>`.
 - The package stays a **Draft**: Ivan publishes it in the UI (publishing posts to the Telegram channel).
 - One-paragraph summary: what was imported, fixed, attached, and anything left for Ivan.
