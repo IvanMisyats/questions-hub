@@ -34,6 +34,12 @@ public class Tour
     public string? Title { get; set; }
 
     /// <summary>
+    /// Своя гра only: a stage («Етап 1», «Фінал») starts at this theme and lasts until the next theme with a value.
+    /// Null for most themes. Read it through <see cref="Utils.ShvagerStages"/>.
+    /// </summary>
+    public string? Stage { get; set; }
+
+    /// <summary>
     /// Display name for a Своя гра theme: «Тема {Number}. {Title}», or «Тема {Number}» when untitled.
     /// </summary>
     [NotMapped]

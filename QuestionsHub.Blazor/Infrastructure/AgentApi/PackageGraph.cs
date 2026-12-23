@@ -61,6 +61,7 @@ public static class PackageGraph
                 t.Type,
                 t.Number,
                 t.Title,
+                t.Stage,
                 t.Preamble,
                 t.Comment,
                 Editors = Ids(t.Editors),

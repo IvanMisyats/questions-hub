@@ -1207,6 +1207,45 @@ public class QhubExtractorTests : IDisposable
     }
 
     [Fact]
+    public async Task Extract_Stage_Format13_IsNormalized_WithoutWarnings()
+    {
+        var package = (Dictionary<string, object?>)ShvagerPackageJson(tourOverrides: new Dictionary<string, object?>
+        {
+            ["stage"] = "  Етап   1 "
+        });
+        package["formatVersion"] = "1.3";
+        var extractor = CreateExtractor();
+
+        var result = await extractor.Extract(CreateQhubZip(package), _assetsDir, CancellationToken.None);
+
+        result.Tours[0].Stage.Should().Be("Етап 1");
+        result.Warnings.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    public async Task Extract_EmptyStage_IsNull(string? stage)
+    {
+        var zip = CreateQhubZip(ShvagerPackageJson(tourOverrides: new Dictionary<string, object?> { ["stage"] = stage }));
+
+        var result = await CreateExtractor().Extract(zip, _assetsDir, CancellationToken.None);
+
+        result.Tours[0].Stage.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Extract_StageInWww_IsIgnoredWithAWarning()
+    {
+        var zip = CreateQhubZip(ShvagerPackageJson(gameType: "www", tourOverrides: new Dictionary<string, object?> { ["stage"] = "Етап 1" }));
+
+        var result = await CreateExtractor().Extract(zip, _assetsDir, CancellationToken.None);
+
+        result.Tours[0].Stage.Should().BeNull();
+        result.Warnings.Should().ContainSingle(w => w.Contains("етапи"));
+    }
+
+    [Fact]
     public async Task Extract_MissingGameType_DefaultsToWww()
     {
         var zip = CreateQhubZip(MinimalPackageJson());

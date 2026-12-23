@@ -171,6 +171,29 @@ public class PackageDbImporterTests : IDisposable
     }
 
     [Fact]
+    public async Task Import_Stage_IsSaved_AndCutTo100WithAWarning()
+    {
+        var importer = CreateImporter();
+        var parseResult = new ParseResult
+        {
+            Type = PackageType.Shvager,
+            Title = "Швагер-пакет",
+            Tours =
+            [
+                new TourDto { Number = "1", OrderIndex = 0, Stage = "Етап 1" },
+                new TourDto { Number = "2", OrderIndex = 1 },
+                new TourDto { Number = "3", OrderIndex = 2, Stage = new string('е', 120) }
+            ]
+        };
+
+        await importer.Import(parseResult, OwnerId, Guid.NewGuid(), _tempDir, CancellationToken.None);
+
+        using var db = _dbFactory.CreateDbContext();
+        db.Tours.OrderBy(t => t.OrderIndex).Select(t => t.Stage).Should().Equal("Етап 1", null, new string('е', 100));
+        parseResult.Warnings.Should().ContainSingle(w => w.Contains("Етап теми 3"));
+    }
+
+    [Fact]
     public async Task Import_WwwPackage_LeavesTitleAndFormNull()
     {
         var importer = CreateImporter();

@@ -20,6 +20,7 @@ public static partial class ChangeDisplay
         ["acceptedAnswers"] = "Залік", ["rejectedAnswers"] = "Незалік", ["answerForm"] = "Форма",
         ["commentAttachmentUrl"] = "Ілюстрація до коментаря", ["source"] = "Джерело", ["authors"] = "Автори",
         ["number"] = "Номер", ["orderIndex"] = "Позиція", ["location"] = "Розташування", ["type"] = "Тип туру",
+        ["stage"] = "Етап",
     };
 
     private static readonly Dictionary<string, string> ValueLabels = new()
@@ -167,6 +168,7 @@ public static partial class ChangeDisplay
         Add("Тип туру", "type", tour["type"]);
         Add("Номер", "number", tour["number"]);
         Add("Назва", "title", tour["title"]);
+        Add("Етап", "stage", tour["stage"]);
         Add("Преамбула", "preamble", tour["preamble"]);
         Add("Коментар", "comment", tour["comment"]);
         Add("Редактори", "editors", tour["editors"]);

@@ -99,8 +99,8 @@ listed for Ivan, not attached. Not on the rating → say so, don't force a match
 Results are tabs of a public Google Sheet. The reference is `docs/SHVAGER_RESULTS.md`: which tables load, and what each
 warning means.
 
-- **One tab = one source.** Every league and every round has its own tab: attach each to the package of its round, with the
-  link that has its own `gid` (`…/spreadsheets/d/{id}/edit#gid={tab}`). Skip statistics and standings tabs.
+- **One tab = one source.** Every league and every round has its own tab: attach each to the package that holds its round (all
+  of them to one package with stages), with the link that has its own `gid` (`…/spreadsheets/d/{id}/edit#gid={tab}`). Skip statistics and standings tabs.
 - **Show the mapping first** (package → tab names with links) and wait for OK. Then `attach_results_source`, one call per tab.
 - Check each source: `loadError` null, `statsMapped` true, `teamsCount` (players) and `battlesCount` as in the tab, and an
   explanation for every line of `warnings`. Another league's edition of a round shares only a part of the questions, so

@@ -136,7 +136,7 @@ public class QhubExporter
 
         return new QhubPackage
         {
-            FormatVersion = "1.2",
+            FormatVersion = "1.3",
             GameType = package.Type == PackageType.Shvager ? "shvager" : null,
             SourceUrl = NullIfEmpty(package.SourceUrl),
             Title = package.Title,
@@ -167,6 +167,7 @@ public class QhubExporter
         {
             Number = tour.Number,
             Title = NullIfEmpty(tour.Title),
+            Stage = NullIfEmpty(tour.Stage),
             IsWarmup = tour.IsWarmup ? true : null,
             IsShootout = tour.IsShootout ? true : null,
             Editors = editors,

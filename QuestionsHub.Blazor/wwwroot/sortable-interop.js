@@ -36,6 +36,35 @@ window.sortableInterop = {
         return result;
     },
 
+    // Helper: Put the dragged item back where Blazor rendered it. Blazor moves its own elements when it renders the saved
+    // order; a DOM it didn't make itself ends up in a wrong order. The item is taken out first: until then
+    // children[oldIndex] is off by one when it was dragged up.
+    undoDrag: function (evt) {
+        evt.item.remove();
+        evt.from.insertBefore(evt.item, evt.from.children[evt.oldIndex] ?? null);
+    },
+
+    // Helper: Make the element sortable, unless it already is. The page asks for all its lists after every save, and
+    // destroying any instance breaks a drag in progress in any list: Sortable.js keeps the drag in shared variables.
+    create: function (key, element, options) {
+        const existing = this.instances[key];
+        if (existing?.el === element) {
+            return;
+        }
+
+        existing?.destroy();
+        this.instances[key] = new Sortable(element, options);
+    },
+
+    // Helper: Save a move. No other drag starts until the page shows it: rendering would move the items under the drag.
+    save: function (dotNetRef, method, ...args) {
+        const lists = Object.values(this.instances);
+        lists.forEach(sortable => sortable.option('disabled', true));
+
+        dotNetRef.invokeMethodAsync(method, ...args)
+            .finally(() => lists.forEach(sortable => sortable.option('disabled', false)));
+    },
+
     // Initialize sortable for tours
     initToursSortable: function (elementId, dotNetRef) {
         const element = document.getElementById(elementId);
@@ -50,12 +79,7 @@ window.sortableInterop = {
             return;
         }
 
-        // Destroy existing instance if any
-        if (this.instances[elementId]) {
-            this.instances[elementId].destroy();
-        }
-
-        this.instances[elementId] = new Sortable(element, {
+        this.create(elementId, element, {
             animation: 150,
             handle: '.tour-drag-handle',
             ghostClass: 'sortable-ghost',
@@ -69,14 +93,15 @@ window.sortableInterop = {
                     return;
                 }
 
-                // Only select direct children accordion items with data-tour-id
-                const tourIds = Array.from(element.querySelectorAll(':scope > .accordion-item[data-tour-id]'))
-                    .map(el => parseInt(el.dataset.tourId));
-                dotNetRef.invokeMethodAsync('OnToursReordered', tourIds);
+                const tourId = parseInt(evt.item.dataset.tourId);
+                const previous = evt.item.previousElementSibling;
+                const afterTourId = previous ? parseInt(previous.dataset.tourId) : null;
+
+                window.sortableInterop.undoDrag(evt);
+
+                window.sortableInterop.save(dotNetRef, 'OnTourMoved', tourId, afterTourId);
             }
         });
-
-        console.log('Tours sortable initialized for:', elementId);
     },
 
     // Initialize sortable for blocks in a tour (supports dragging between tours)
@@ -95,12 +120,7 @@ window.sortableInterop = {
 
         const instanceKey = `blocks_${elementId}`;
 
-        // Destroy existing instance if any
-        if (this.instances[instanceKey]) {
-            this.instances[instanceKey].destroy();
-        }
-
-        this.instances[instanceKey] = new Sortable(element, {
+        this.create(instanceKey, element, {
             group: 'blocks', // Allow dragging between tours
             animation: 150,
             handle: '.block-drag-handle',
@@ -125,32 +145,17 @@ window.sortableInterop = {
                 const toTourBlockIds = Array.from(evt.to.querySelectorAll(':scope > .block-item[data-block-id]'))
                     .map(el => parseInt(el.dataset.blockId));
 
-                // Revert the DOM change - Blazor will re-render the correct state
-                if (evt.from !== evt.to) {
-                    if (evt.oldIndex < evt.from.children.length) {
-                        evt.from.insertBefore(evt.item, evt.from.children[evt.oldIndex]);
-                    } else {
-                        evt.from.appendChild(evt.item);
-                    }
-                } else if (evt.oldIndex !== evt.newIndex) {
-                    if (evt.oldIndex < evt.from.children.length) {
-                        evt.from.insertBefore(evt.item, evt.from.children[evt.oldIndex]);
-                    } else {
-                        evt.from.appendChild(evt.item);
-                    }
-                }
+                window.sortableInterop.undoDrag(evt);
 
                 if (fromTourId !== toTourId) {
                     // Block moved between tours
-                    dotNetRef.invokeMethodAsync('OnBlockMovedBetweenTours', blockId, fromTourId, toTourId, newIndex);
+                    window.sortableInterop.save(dotNetRef, 'OnBlockMovedBetweenTours', blockId, fromTourId, toTourId, newIndex);
                 } else {
                     // Reordering within same tour
-                    dotNetRef.invokeMethodAsync('OnBlocksReordered', tourId, toTourBlockIds);
+                    window.sortableInterop.save(dotNetRef, 'OnBlocksReordered', tourId, toTourBlockIds);
                 }
             }
         });
-
-        console.log('Blocks sortable initialized for:', elementId);
     },
 
     // Initialize sortable for questions in a tour (without blocks)
@@ -169,12 +174,7 @@ window.sortableInterop = {
 
         const instanceKey = `questions_${elementId}`;
 
-        // Destroy existing instance if any
-        if (this.instances[instanceKey]) {
-            this.instances[instanceKey].destroy();
-        }
-
-        this.instances[instanceKey] = new Sortable(element, {
+        this.create(instanceKey, element, {
             group: 'questions', // Allow dragging between tours/blocks
             animation: 150,
             handle: '.question-drag-handle',
@@ -209,28 +209,12 @@ window.sortableInterop = {
                     fromTourOrder = window.sortableInterop.collectTourQuestionOrder(fromTourId);
                 }
 
-                // Revert the DOM change - move the item back to its original position
-                // Blazor will re-render the correct state
-                if (evt.from !== evt.to) {
-                    if (evt.oldIndex < evt.from.children.length) {
-                        evt.from.insertBefore(evt.item, evt.from.children[evt.oldIndex]);
-                    } else {
-                        evt.from.appendChild(evt.item);
-                    }
-                } else if (evt.oldIndex !== evt.newIndex) {
-                    if (evt.oldIndex < evt.from.children.length) {
-                        evt.from.insertBefore(evt.item, evt.from.children[evt.oldIndex]);
-                    } else {
-                        evt.from.appendChild(evt.item);
-                    }
-                }
+                window.sortableInterop.undoDrag(evt);
 
                 // Send full order to .NET
-                dotNetRef.invokeMethodAsync('OnTourQuestionsReordered', toTourId, toTourOrder, fromTourId, fromTourOrder);
+                window.sortableInterop.save(dotNetRef, 'OnTourQuestionsReordered', toTourId, toTourOrder, fromTourId, fromTourOrder);
             }
         });
-
-        console.log('Questions sortable initialized for:', elementId);
     },
 
     // Initialize sortable for questions in a block
@@ -249,12 +233,7 @@ window.sortableInterop = {
 
         const instanceKey = `blockquestions_${elementId}`;
 
-        // Destroy existing instance if any
-        if (this.instances[instanceKey]) {
-            this.instances[instanceKey].destroy();
-        }
-
-        this.instances[instanceKey] = new Sortable(element, {
+        this.create(instanceKey, element, {
             group: 'questions', // Same group allows dragging between blocks and tours
             animation: 150,
             handle: '.question-drag-handle',
@@ -289,28 +268,12 @@ window.sortableInterop = {
                     fromTourOrder = window.sortableInterop.collectTourQuestionOrder(fromTourId);
                 }
 
-                // Revert the DOM change - move the item back to its original position
-                // Blazor will re-render the correct state
-                if (evt.from !== evt.to) {
-                    if (evt.oldIndex < evt.from.children.length) {
-                        evt.from.insertBefore(evt.item, evt.from.children[evt.oldIndex]);
-                    } else {
-                        evt.from.appendChild(evt.item);
-                    }
-                } else if (evt.oldIndex !== evt.newIndex) {
-                    if (evt.oldIndex < evt.from.children.length) {
-                        evt.from.insertBefore(evt.item, evt.from.children[evt.oldIndex]);
-                    } else {
-                        evt.from.appendChild(evt.item);
-                    }
-                }
+                window.sortableInterop.undoDrag(evt);
 
                 // Send full order to .NET
-                dotNetRef.invokeMethodAsync('OnTourQuestionsReordered', toTourId, toTourOrder, fromTourId, fromTourOrder);
+                window.sortableInterop.save(dotNetRef, 'OnTourQuestionsReordered', toTourId, toTourOrder, fromTourId, fromTourOrder);
             }
         });
-
-        console.log('Block questions sortable initialized for:', elementId);
     },
 
     // Destroy all sortable instances

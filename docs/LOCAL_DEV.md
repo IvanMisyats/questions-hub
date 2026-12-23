@@ -217,6 +217,14 @@ Captured 2026-11-09 (static public pages for iOS before 16.4).
     onto the target (its top edge to drop above, its bottom edge to drop below), then `mouse.up()`.
   - Then compare the page's order with the database. Before blocks had `@key`, an upward drag saved but the
     page still showed the old order.
+  - **First check that the drag happened** (the order in the database changed). A target outside the viewport takes no
+    drop: the order stays as it was, the page equals the database, and the check passes for nothing. Scroll the list into
+    view before reading the coordinates.
+  - **Try two drags in a row** without waiting in between. SortableJS keeps the drag in progress in variables shared by all
+    lists, so destroying any instance breaks it and leaves a ghost item. That is why `sortable-interop.js` keeps an instance
+    while its element is the same (`create`) and lets no drag start during a save (`save`).
+  - To run several scripts at once, give each its own user and packages. Seed a package with one SQL call (a `DO` block):
+    every `docker exec` takes a noticeable part of a second.
 - **Check what JS rebuilds, not only the server HTML.** `home-filters.js` redraws the home pagination
   after a filter change. Its links once pointed to `/2`, which returns 404, while the server-rendered
   links were fine. After clicking a filter, check the links again.

@@ -24,7 +24,7 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 
 ## Domain Model
 
-**Package → Tours → (optional) Blocks → Questions**. Each entity has `OrderIndex` (0-based, ordering source of truth) and `Number` (display string). Key flags: `NumberingMode` (Global/PerTour/Manual), `SharedEditors`, `IsWarmup`, `AccessLevel` (All/RegisteredOnly/EditorsOnly), `PackageStatus` (Draft/Published/Archived).
+**Package → Tours → (optional) Blocks → Questions**. Each entity has `OrderIndex` (0-based, ordering source of truth) and `Number` (display string). Key flags: `NumberingMode` (Global/PerTour/Manual), `SharedEditors`, `IsWarmup`, `Stage` (Своя гра: the name of the stage that starts at this theme), `AccessLevel` (All/RegisteredOnly/EditorsOnly), `PackageStatus` (Draft/Published/Archived).
 
 ## Testing
 
@@ -40,6 +40,7 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 - **Public pages are static SSR without `blazor.web.js`** (it needs Safari 16.4+): links/query strings, GET/POST forms, `wwwroot/*.js`; no `[StreamRendering]`. `@rendermode InteractiveServer` only for editor/admin tools — `App.razor` loads the script only on `@rendermode` pages (a static page with an interactive island renders `<BlazorScript />` next to it), with enhanced navigation off, so **`NavigateTo` always needs `forceLoad: true`** and state that must survive a navigation (filters, page) lives in the URL (details: `docs/PROJECT_CONTEXT.md`)
 - Icons: `<Icon Name="check" Class="text-success" />` (SVG sprite in `wwwroot/icons.svg`)
 - **Browser JS calling a cookie-auth JSON endpoint:** follow the favorites pattern (`docs/FAVORITES_PLAN.md` → "Authentication & CSRF": cookie-only policy, `[ValidateAntiForgeryToken]`, token from the layout's logout form sent as the `RequestVerificationToken` header)
+- **`[JSInvokable]` handlers take ids from the browser**, where anyone with the page open can send any: every id must belong to the page's package. Check it in the service, which takes the page's package id next to them (`MoveTour(packageId, tourId, …)`), so that a unit test covers the refusal
 - **No local paths in tracked files** (code, docs, comments): no OS username, no local folder (`C:\…`, OneDrive, the checkout path) — use `<repo>`, `/tmp`, an env var or a placeholder like `<user>`, or just say "kept outside the repo"
 - **No realistic-looking secrets in docs examples** — write `qh_pat_…` / `<token>`. A random 32-hex example token in `docs/API.md` was reported by a secret scanner as a leaked bearer token (2026-10). Test fixtures use obvious patterns (`qh_pat_000…`, `0123…`)
 
@@ -59,6 +60,7 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 | `docs/SITE_SPECIFICATION.md` | Complete feature spec (both game types), routes, UI details |
 | `docs/SHVAGER_PLAN.md` | Своя гра (Shvager) feature: design decisions, subsystem designs, phased implementation plan |
 | `docs/shvager.md` | Своя гра game rules and DOCX source-format reference |
+| `docs/SHVAGER_STAGES.md` | Stages (етапи) of a Своя гра package, the reference: which rounds go into one package, where the names are shown, the rules when themes move, storage and exchange, decisions |
 | `docs/AUTHENTICATION.md` | Roles, access control, registration flow |
 | `docs/PACKAGE_FORMAT.md` | `.qhub` interchange format schema |
 | `docs/PACKAGE_IMPORT.md` | DOCX import pipeline |

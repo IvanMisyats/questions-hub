@@ -147,7 +147,7 @@ public sealed class AgentMcpTools(
         'authors' / 'editors' are arrays of {"id": n} or {"firstName": "…", "lastName": "…"}; they and 'tags' REPLACE the whole list (send the existing entries too when adding one; [] clears). Positions are 0-based within the tour (or block); omitted = append.
         - updatePackage: set {title, description, preamble, playedFrom, playedTo (yyyy-MM-dd)}
         - setPackageEditors: authors | setSharedEditors: value (bool) | setNumberingMode: mode (global, perTour, manual) | setTags: tags (names)
-        - updateTour: tourId, set {title (Своя гра theme name), preamble, comment} | setTourEditors: tourId, authors | setTourType: tourId, type (regular, warmup, shootout)
+        - updateTour: tourId, set {title (Своя гра theme name), stage (Своя гра: name of the stage that starts at this theme, e.g. «Етап 2»; null = none starts here), preamble, comment} | setTourEditors: tourId, authors | setTourType: tourId, type (regular, warmup, shootout)
         - updateBlock: blockId, set {name, preamble} | setBlockEditors: blockId, authors
         - updateQuestion: questionId, set {text, answer, acceptedAnswers, rejectedAnswers, comment, source, handoutText, hostInstructions, answerForm, number (manual numbering only), handoutUrl, commentAttachmentUrl}
           Media (handoutUrl, commentAttachmentUrl): null removes the file; otherwise the URL of a media file already used in this package (to move, copy or swap it). A new file is uploaded over REST (PUT …/questions/{questionId}/media/handout|comment).

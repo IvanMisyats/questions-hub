@@ -6,6 +6,20 @@
     padding-right: 1rem;
 }
 
+/* The name of a stage (Своя гра), above its themes */
+.stage-link {
+    margin-bottom: 0.25rem;
+    padding: 0.25rem 0;
+    border-bottom: 2px solid var(--app-primary);
+    font-weight: 700;
+    color: var(--app-text);
+    overflow-wrap: anywhere;
+}
+
+.stage-link:hover {
+    color: var(--app-primary);
+}
+
 .tour-link {
     font-weight: 600;
     color: var(--app-text-secondary);

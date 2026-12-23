@@ -34,6 +34,14 @@
     margin-bottom: 3rem;
 }
 
+/* The name of a stage (Своя гра), above its first theme */
+.stage-heading {
+    margin-bottom: 1rem;
+    padding-bottom: 0.25rem;
+    border-bottom: 2px solid var(--app-primary);
+    overflow-wrap: anywhere;
+}
+
 /* Tour heading with copy-link button */
 .tour-heading {
     display: flex;

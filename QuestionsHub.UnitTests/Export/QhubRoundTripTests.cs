@@ -122,13 +122,18 @@ public sealed class QhubRoundTripTests : IDisposable
             [
                 new Tour
                 {
-                    Id = 20, OrderIndex = 0, Number = "1", Title = "Річки", Editors = [author],
+                    Id = 20, OrderIndex = 0, Number = "1", Title = "Річки", Stage = "Етап 1", Editors = [author],
                     Questions =
                     [
                         new Question { Id = 200, OrderIndex = 0, Number = "10", Text = "Дніпро?", Answer = "Так", AnswerForm = "Назва річки" },
                         new Question { Id = 201, OrderIndex = 1, Number = "20", Text = "Десна?", Answer = "Так" },
                         new Question { Id = 202, OrderIndex = 2, Number = "10-30", Text = "Запасне", Answer = "Ні" },
                     ]
+                },
+                new Tour
+                {
+                    Id = 21, OrderIndex = 1, Number = "2", Title = "Гори",
+                    Questions = [new Question { Id = 210, OrderIndex = 0, Number = "10", Text = "Говерла?", Answer = "Так" }]
                 }
             ]
         };
@@ -214,6 +219,18 @@ public sealed class QhubRoundTripTests : IDisposable
         JsonNode.DeepEquals(Normalized(imported), Normalized(original)).Should().BeTrue(
             $"expected {Normalized(original).ToJsonString()}\nactual   {Normalized(imported).ToJsonString()}");
         imported.Type.Should().Be(PackageType.Shvager);
+        // Checked on the package itself: a field the exporter drops is missing on both sides of the comparison above
+        imported.Tours.OrderBy(t => t.OrderIndex).Select(t => t.Stage).Should().Equal("Етап 1", null);
+    }
+
+    [Fact]
+    public void Manifest_CarriesAStageOnlyWhereOneStarts()
+    {
+        var manifest = JsonNode.Parse(_exporter.BuildManifest(Shvager()).Json)!;
+
+        manifest["formatVersion"]!.GetValue<string>().Should().Be("1.3");
+        manifest["tours"]![0]!["stage"]!.GetValue<string>().Should().Be("Етап 1");
+        manifest["tours"]![1]!.AsObject().Should().NotContainKey("stage");
     }
 
     private sealed class NoNetwork : HttpMessageHandler

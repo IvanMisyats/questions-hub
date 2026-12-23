@@ -527,6 +527,37 @@ public class TrainingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetSession_Stages_AStageWithoutAnOfferedFirstTheme_StartsAtItsFirstOfferedOne()
+    {
+        var user = await CreateUser();
+        Question Scored(string text) => new() { Number = "10", Text = text, Answer = "так" };
+        Question Reserve(string text) => new() { Number = "10-30", Text = text, Answer = "так" };
+        int packageId;
+        using (var context = _dbFactory.CreateDbContext())
+        {
+            var package = new Package
+            {
+                Title = "Своя гра", Type = PackageType.Shvager, Status = PackageStatus.Published,
+                Tours =
+                [
+                    new Tour { Number = "1", Title = "А", Stage = "Етап 1", OrderIndex = 0, Questions = [Scored("а")] },
+                    new Tour { Number = "2", Title = "Запас", Stage = "Етап 2", OrderIndex = 1, Questions = [Reserve("б")] },
+                    new Tour { Number = "3", Title = "В", OrderIndex = 2, Questions = [Scored("в")] },
+                    new Tour { Number = "4", Title = "Г", OrderIndex = 3, Questions = [Scored("г")] },
+                    new Tour { Number = "5", Title = "Запас 2", Stage = "Запасні", OrderIndex = 4, Questions = [Reserve("ґ")] }
+                ]
+            };
+            context.Packages.Add(package);
+            await context.SaveChangesAsync();
+            packageId = package.Id;
+        }
+
+        var session = await _service.GetSession(user, packageId);
+
+        session!.Tours.Select(t => (t.Title, t.Stage)).Should().Equal(("А", "Етап 1"), ("В", "Етап 2"), ("Г", null));
+    }
+
+    [Fact]
     public async Task GetSession_Invisible_OrCannotTrain_Null()
     {
         var user = await CreateUser();

@@ -1051,6 +1051,10 @@ namespace QuestionsHub.Blazor.Data.Migrations
                     b.Property<string>("Preamble")
                         .HasColumnType("text");
 
+                    b.Property<string>("Stage")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<string>("Title")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");

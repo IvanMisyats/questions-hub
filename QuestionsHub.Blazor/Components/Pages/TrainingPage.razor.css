@@ -169,6 +169,7 @@
 
 /* --- Question */
 .training-heading {
+    overflow-wrap: anywhere;
     font-size: 0.875rem;
     color: var(--app-text-secondary);
     margin-bottom: 0.25rem;
@@ -252,6 +253,18 @@
 }
 
 /* --- Question list */
+.training-list-stage {
+    margin-top: 1rem;
+    padding-bottom: 0.125rem;
+    border-bottom: 2px solid var(--app-primary);
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+.training-list-stage:first-child {
+    margin-top: 0;
+}
+
 .training-list-tour {
     font-weight: 600;
     font-size: 0.875rem;

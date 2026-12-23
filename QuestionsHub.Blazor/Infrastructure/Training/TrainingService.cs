@@ -21,7 +21,8 @@ public enum LockResult
 /// <summary>A user's training of one package.</summary>
 /// <param name="Tours">
 /// The tours that hold offered questions, in display order, slim (no texts), for headings. The question list is built
-/// from <paramref name="Order"/>: a tour's own question list also holds questions training doesn't offer.
+/// from <paramref name="Order"/>: a tour's own question list also holds questions training doesn't offer. Their
+/// <see cref="Tour.Stage"/> is the stage name to print before them, also when the stage's first theme isn't offered.
 /// </param>
 /// <param name="Order">The questions the training offers, in order of play.</param>
 /// <param name="Answers">The user's locked answers by QuestionId — only for questions in <paramref name="Order"/>.</param>
@@ -130,6 +131,7 @@ public class TrainingService(IDbContextFactory<QuestionsHubDbContext> dbContextF
                 PackageId = t.PackageId,
                 Number = t.Number,
                 Title = t.Title,
+                Stage = t.Stage,
                 Type = t.Type,
                 OrderIndex = t.OrderIndex,
                 Blocks = t.Blocks.Select(b => new Block { Id = b.Id, OrderIndex = b.OrderIndex, Name = b.Name }).ToList(),
@@ -153,11 +155,16 @@ public class TrainingService(IDbContextFactory<QuestionsHubDbContext> dbContextF
             .ToListAsync();
 
         var toursInDisplayOrder = TourOrdering.ForDisplay(tours, package.Type);
+        // A stage whose first theme isn't offered starts at its first offered one
+        var offeredInOrder = ShvagerStages.WithHeadings(toursInDisplayOrder, t => offeredTours.Contains(t.Id)).ToList();
+        foreach (var (tour, stage) in offeredInOrder)
+            tour.Stage = stage;
+
         return new TrainingSession(
             package.Id,
             package.Title,
             package.Type,
-            toursInDisplayOrder.Where(t => offeredTours.Contains(t.Id)).ToList(),
+            offeredInOrder.Select(t => t.Theme).ToList(),
             order,
             answers.Where(a => offered.Contains(a.QuestionId)).ToDictionary(a => a.QuestionId),
             PackageLabels.BlockNumbers(toursInDisplayOrder));

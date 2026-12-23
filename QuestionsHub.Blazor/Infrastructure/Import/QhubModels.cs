@@ -61,6 +61,10 @@ public class QhubTour
     [JsonPropertyName("title")]
     public string? Title { get; set; }
 
+    /// <summary>Name of the stage that starts at this theme (Своя гра packages). Added in format 1.3.</summary>
+    [JsonPropertyName("stage")]
+    public string? Stage { get; set; }
+
     [JsonPropertyName("isWarmup")]
     public bool? IsWarmup { get; set; }
 

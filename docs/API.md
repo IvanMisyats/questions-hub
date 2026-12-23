@@ -132,6 +132,7 @@ Returns `404` if the package does not exist or is not public.
       "id": 101,
       "number": "1",
       "title": null,
+      "stage": null,
       "type": "regular",
       "preamble": null,
       "comment": null,
@@ -383,6 +384,7 @@ Like the public detail, plus everything needed to address changes: ids, `orderIn
 #### Package model
 
 - **Game types.** «Що? Де? Коли?» (ЩДК, `gameType: "www"`): tours of numbered questions; one tour may be the warmup (`type: "warmup"`, розминка, always first) and one the shootout (`"shootout"`, перестрілка, always last). «Своя гра» (`"shvager"`): every tour is a theme — its `title` is the theme name and a question's `number` is its value, set by position (normally five questions: 10, 20, 30, 40, 50; a sixth would be 60). Non-numeric values such as a reserve question's `10-30` are kept as they are.
+- **Stages (Своя гра).** A package may be divided into stages («Етап 1», «Фінал»), as a ЩДК package is into tours. `stage` on a theme is the name of the stage that starts at it; the stage lasts until the next theme with a `stage`, or the end of the package. It is `null` on the other themes and in packages without stages. Theme numbers run through the whole package.
 - **Structure.** Package → tours → optional blocks → questions. A tour either has blocks (then every question belongs to one) or none. `numberingMode` (ЩДК): `global` (numbers run through the regular tours and the shootout), `perTour` (restart at 1 in each tour) or `manual` (numbers are typed by hand and never recomputed). The warmup always restarts at 1 and does not advance the global count, so a package can have both a warmup question 1 and a regular question 1 — identify a question by its tour as well.
 - **Finding what to change.** People name questions by tour and displayed number («тур 2, питання 17», «тема "Річки", 30»). Look the `id` up in the package tree — never guess ids.
 - **Question fields** (label in the editor → field): Текст → `text`; Відповідь → `answer`; Залік → `acceptedAnswers`; Незалік → `rejectedAnswers`; Коментар → `comment`; Джерело → `source`; Автори → `authors`; Роздатка → `handoutText` (its picture: `handoutUrl`); Вказівка ведучому → `hostInstructions` (ЩДК); Форма → `answerForm` (Своя гра); Ілюстрація до коментаря → `commentAttachmentUrl`. Media URLs are absolute in the tree; a changeset can remove, move or copy them ([Media fields](#media-fields)), a new file is uploaded separately ([Media upload](#media-upload)).
@@ -659,8 +661,8 @@ Common rules (violations → `422` with the operation index):
 - Author references (≤ 20 per array): `{ "id": n }` or `{ "firstName", "lastName" }` — both names required, trimmed; an existing author with exactly that name is reused, otherwise one is created. Duplicates are ignored.
 - `authors`, `editors` and `tags` **replace the whole list**; `[]` clears it. To add one co-author or tag, send the current entries (ids from the package tree) plus the new one; to remove one, send the rest. Example — keep author 3 and add a new co-author: `{ "op": "setQuestionAuthors", "questionId": 501, "authors": [ { "id": 3 }, { "firstName": "Олена", "lastName": "Коваленко" } ] }`.
 - Ids are positive integers. Unknown operation names and properties are rejected.
-- Text: question fields and Своя гра theme titles are normalized like in the editor (apostrophes, dashes, special whitespace; `source` keeps apostrophes for URLs); package fields, tour preamble/comment and block fields are trimmed. Whitespace-only optional text is stored as `null`.
-- Lengths: package `title` 500, `description` 2000; author names 100 each; tag 100; tour `title` 200, `comment` 2000; block `name` 200; question `number` 20; `answer`, `hostInstructions`, `acceptedAnswers`, `rejectedAnswers`, `answerForm` 1000 each.
+- Text: question fields, Своя гра theme titles and stages are normalized like in the editor (apostrophes, dashes, special whitespace; `source` keeps apostrophes for URLs); package fields, tour preamble/comment and block fields are trimmed. Whitespace-only optional text is stored as `null`.
+- Lengths: package `title` 500, `description` 2000; author names 100 each; tag 100; tour `title` 200, `stage` 100, `comment` 2000; block `name` 200; question `number` 20; `answer`, `hostInstructions`, `acceptedAnswers`, `rejectedAnswers`, `answerForm` 1000 each.
 
 | Operation | Fields | Notes |
 |---|---|---|
@@ -669,7 +671,7 @@ Common rules (violations → `422` with the operation index):
 | `setSharedEditors` | `value` (bool) | Turning on with no package editors copies the editors in use |
 | `setNumberingMode` | `mode`: `global` / `perTour` / `manual` | ЩДК only; renumbers |
 | `setTags` | `tags`: names (≤ 30) | Case-insensitive reuse of existing tags |
-| `updateTour` | `tourId`, `set`: `title` (Своя гра theme name only), `preamble`, `comment` | |
+| `updateTour` | `tourId`, `set`: `title` (Своя гра theme name only), `stage` (Своя гра only), `preamble`, `comment` | `stage`: the name of the stage that starts at this theme; `null` = none starts here, its themes join the previous stage. Allowed with results attached |
 | `setTourEditors` | `tourId`, `authors` | Своя гра: a theme that had no editor fills its author-less questions |
 | `updateBlock` | `blockId`, `set`: `name`, `preamble` | |
 | `setBlockEditors` | `blockId`, `authors` | |
@@ -679,14 +681,16 @@ Common rules (violations → `422` with the operation index):
 | `deleteQuestion` | `questionId` | Media files are kept |
 | `moveQuestion` | `questionId`, `tourId`, `blockId`?, `position`? | Across tours and blocks |
 | `addTour` | `position`?, `type`?, `set`?, `editors`?, `questions`? (≤ 30 × `{ set?, authors? }`) | A new tour/theme with its questions in one operation. A second warmup/shootout is rejected (use `setTourType`). |
-| `deleteTour` | `tourId` | Deletes its blocks and questions; media files are kept |
-| `moveTour` | `tourId`, `position` (required) | Reported as `orderIndex` changes |
+| `deleteTour` | `tourId` | Deletes its blocks and questions; media files are kept. A stage that started at the theme starts at its next theme; a stage with no other theme disappears |
+| `moveTour` | `tourId`, `position` (required) | Reported as `orderIndex` changes. Stage names stay in their places (below) |
 | `setTourType` | `tourId`, `type`: `regular` / `warmup` / `shootout` | At most one warmup and one shootout: the tour that had the type becomes regular. Своя гра themes are always regular. |
 | `addBlock` | `tourId`, `position`?, `set`? (`name`, `preamble`), `editors`?, `questionIds`? (≤ 200) | ЩДК only. A tour **without** blocks: the new block takes all of the tour's questions in order (numbers unchanged), and `questionIds` must be omitted. A tour **with** blocks: the block takes the listed questions of this tour (also ones a block added earlier in the changeset took), keeping their order in the tour; omitted = an empty block. `position` is 0-based among the tour's blocks. Question authors are not changed. |
 | `deleteBlock` | `blockId` | The tour's only block: its questions return to the tour, numbers unchanged. Any other block must be empty: move its questions to another block first (`moveQuestion`) or delete them. |
 | `moveBlock` | `blockId`, `position` (required) | Reorders the tour's blocks; its questions are renumbered in the new order. Reported as `orderIndex` changes |
 
 Positions are 0-based within the target container (a tour's questions outside blocks, or one block); omitted (where optional) = append; past the end = append. After structural operations questions and tours are renumbered (warmup first, shootout last; Своя гра values follow positions, ranges like `10-30` are kept). In `manual` numbering existing numbers are kept and a new question gets `"0"` unless `set.number` is given. Entities created by a changeset cannot be referenced by later operations of the same changeset — use `addTour.questions` to create a theme with its questions, and `addBlock.questionIds` to fill a new block (no later `addQuestion` or `moveQuestion` can name it).
+
+**Stages when themes move.** A stage's name stays where it is, and what it changes is reported as `stage` changes of the same operation: a theme that started a stage and is moved away leaves the name to the next theme of the stage; the only theme of a stage takes the name along. A theme put right before a stage's first theme joins the previous stage; a theme that starts no stage itself, put before the package's first theme, takes over the stage that starts there. To start a stage at another theme, set `stage` on it and clear the old one.
 
 **Structural operations** (`addQuestion`, `deleteQuestion`, `moveQuestion`, `addTour`, `deleteTour`, `moveTour`, `setTourType`, `addBlock`, `deleteBlock`, `moveBlock`) are rejected when tournament results are attached to the package (`hasResults: true`): per-question statistics are mapped by position. Make such changes in the editor.
 

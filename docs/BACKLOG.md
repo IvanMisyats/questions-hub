@@ -54,10 +54,6 @@ Security findings are **not** listed here: this repository is public, so open vu
 
 - **Concurrency for the editor's own saves** (e.g. `xmin` on `Question`). An editor tab left open while an agent works can overwrite the agent's changes. The risk is accepted for now and the history panel warns about it (`AGENT_API_PLAN.md` → "Risks & Notes").
 - **One implementation of the save rules.** Move `ManagePackageDetail.razor` onto the changeset engine; today the engine re-implements the editor's rules.
-- **Tour drag shows a wrong order until a reload** (found 2026-12-19). In the package editor, dragging a tour saves the right order, but the page then shows the tours in a wrong one: «Тур 3, Тур 1, Тур 2» after moving tour 3 to the top, or the old order with the new numbers after a downward drag. A reload shows the saved order. Up and down drags are both affected.
-  - **Cause:** the same one as the block drag fixed on the same day. `initToursSortable` (`sortable-interop.js`) leaves the dragged DOM in place, and the tour items (`.accordion-item` in `ManagePackageDetail.razor`) have no `@key`. Blazor then patches them in place by position.
-  - **Fix:** `@key="tour.Id"` on the tour item, like blocks and questions. Separately, the shared undo step in `sortable-interop.js` (`insertBefore(item, children[oldIndex])`) is a no-op for upward moves: remove the item first, then insert it before `children[oldIndex] ?? null`.
-  - **Check:** in Playwright, drag up and down and compare the page with the database (`LOCAL_DEV.md` → "The package editor").
 - **Displayed times.** Use one site-wide time zone instead of server-local `ToLocalTime()`.
 - **Import config.** Make `PackageImport:AllowedExtensions` explicit. `appsettings.json` lists only `.docx`, but the configuration binder appends it to the code default, so `.qhub` is in fact allowed.
 - **Import job folders.** `uploads/jobs/*` (input, extracted assets, parse dumps) is never cleaned, for site and agent uploads alike. Add a retention job (e.g. delete finished jobs' folders after 30 days, keep the DB rows) and watch the volume's free space.

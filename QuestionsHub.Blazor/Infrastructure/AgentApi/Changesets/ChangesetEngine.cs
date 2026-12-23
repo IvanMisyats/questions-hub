@@ -253,7 +253,7 @@ public sealed class ChangesetEngine(
 
     private void ApplyTourFields(Tour tour, FieldSet fields, int opIndex)
     {
-        fields.EnsureOnly("title", "preamble", "comment");
+        fields.EnsureOnly("title", "stage", "preamble", "comment");
 
         if (fields.Has("title"))
         {
@@ -262,6 +262,15 @@ public sealed class ChangesetEngine(
                 throw new ChangesetValidationException(opIndex, "'title' is a Своя гра theme name; Що?Де?Коли? tours have no title.");
             CheckLength<Tour>(nameof(Tour.Title), title, opIndex, "title");
             SetField(opIndex, ChangeEntities.Tour, tour, "title", tour.Title, title, v => tour.Title = v);
+        }
+
+        if (fields.Has("stage"))
+        {
+            var stage = ShvagerStages.Normalize(fields.GetString("stage"));
+            if (stage != null && !IsShvager)
+                throw new ChangesetValidationException(opIndex, "'stage' («Етап») divides a Своя гра package; Що?Де?Коли? tours have no stages.");
+            CheckLength<Tour>(nameof(Tour.Stage), stage, opIndex, "stage");
+            SetStage(tour, stage, opIndex);
         }
 
         if (fields.Has("preamble"))
@@ -276,6 +285,22 @@ public sealed class ChangesetEngine(
             CheckLength<Tour>(nameof(Tour.Comment), value, opIndex, "comment");
             SetField(opIndex, ChangeEntities.Tour, tour, "comment", tour.Comment, value, v => tour.Comment = v);
         }
+    }
+
+    /// <summary>Sets the stage that starts at the theme; a theme added by this changeset is recorded as a whole.</summary>
+    private void SetStage(Tour theme, string? stage, int opIndex)
+    {
+        if (_added.Contains(theme))
+            theme.Stage = stage;
+        else
+            SetField(opIndex, ChangeEntities.Tour, theme, "stage", theme.Stage, stage, v => theme.Stage = v);
+    }
+
+    /// <summary>Stage names stay in their places when a theme is moved or added (<see cref="ShvagerStages.AfterMove"/>).</summary>
+    private void KeepStagesInPlace(IReadOnlyList<Tour> before, IReadOnlyList<Tour> after, Tour moved, int opIndex)
+    {
+        foreach (var (theme, stage) in ShvagerStages.AfterMove(before, after, moved))
+            SetStage(theme, stage, opIndex);
     }
 
     private async Task SetTourEditors(SetTourEditorsOp op, CancellationToken ct)
@@ -565,8 +590,10 @@ public sealed class ChangesetEngine(
         }
 
         var others = package.Tours.Where(t => t != tour).OrderBy(t => t.OrderIndex).ThenBy(t => t.Id).ToList();
+        var before = others.ToList();
         others.Insert(Math.Min(op.Position ?? others.Count, others.Count), tour);
         ReindexTours(others, op.Index);
+        KeepStagesInPlace(before, others, tour, op.Index);
 
         _changes.Add(new ChangeRecord { OperationIndex = op.Index, Entity = ChangeEntities.Tour, Target = tour, Kind = "added" });
         PackageListAffected = true;
@@ -628,10 +655,13 @@ public sealed class ChangesetEngine(
             context.Questions.Remove(question);
         foreach (var block in tour.Blocks.ToList())
             context.Blocks.Remove(block);
+        var heir = ShvagerStages.Heir(package.Tours.OrderBy(t => t.OrderIndex).ThenBy(t => t.Id).ToList(), tour);
         package.Tours.Remove(tour);
         context.Tours.Remove(tour);
 
         ReindexTours(package.Tours.OrderBy(t => t.OrderIndex).ThenBy(t => t.Id).ToList(), op.Index);
+        if (heir != null)
+            SetStage(heir, tour.Stage, op.Index);
         PackageListAffected = true;
         _renumber = true;
     }
@@ -641,9 +671,11 @@ public sealed class ChangesetEngine(
         RequireNoResults(op.Index);
         var tour = FindTour(op.TourId, op.Index);
 
-        var others = package.Tours.Where(t => t != tour).OrderBy(t => t.OrderIndex).ThenBy(t => t.Id).ToList();
-        others.Insert(Math.Min(op.Position, others.Count), tour);
-        ReindexTours(others, op.Index);
+        var before = package.Tours.OrderBy(t => t.OrderIndex).ThenBy(t => t.Id).ToList();
+        var after = before.Where(t => t != tour).ToList();
+        after.Insert(Math.Min(op.Position, after.Count), tour);
+        ReindexTours(after, op.Index);
+        KeepStagesInPlace(before, after, tour, op.Index);
         _renumber = true;
     }
 

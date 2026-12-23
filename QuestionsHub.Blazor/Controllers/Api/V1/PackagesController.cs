@@ -184,6 +184,7 @@ public class PackagesController : ControllerBase
             Id: tour.Id,
             Number: tour.Number,
             Title: tour.Title,
+            Stage: tour.Stage,
             Type: tourType,
             Preamble: tour.Preamble,
             Comment: tour.Comment,

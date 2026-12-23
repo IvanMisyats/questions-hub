@@ -67,6 +67,7 @@ public class PackageGraphFingerprintTests
         { "question authors", p => p.Tours[0].Questions[0].Authors.Clear() },
         { "question handout", p => p.Tours[0].Questions[0].HandoutUrl = "/media/x.png" },
         { "tour title", p => p.Tours[0].Title = "Тема" },
+        { "tour stage", p => p.Tours[0].Stage = "Етап 1" },
         { "tour editors", p => p.Tours[0].Editors.RemoveAt(0) },
         { "tour type", p => p.Tours[1].Type = TourType.Shootout },
         { "block preamble", p => p.Tours[0].Blocks[0].Preamble = "Преамбула" },

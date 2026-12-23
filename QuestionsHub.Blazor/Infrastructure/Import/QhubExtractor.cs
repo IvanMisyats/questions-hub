@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure.Media;
+using QuestionsHub.Blazor.Utils;
 
 namespace QuestionsHub.Blazor.Infrastructure.Import;
 
@@ -118,9 +119,9 @@ public class QhubExtractor
         {
             warnings.Add("Відсутнє поле formatVersion");
         }
-        else if (package.FormatVersion is not ("1.0" or "1.1" or "1.2"))
+        else if (package.FormatVersion is not ("1.0" or "1.1" or "1.2" or "1.3"))
         {
-            warnings.Add($"Невідома версія формату: {ImportDiagnostics.Label(package.FormatVersion)}. Очікувалося 1.0, 1.1 або 1.2");
+            warnings.Add($"Невідома версія формату: {ImportDiagnostics.Label(package.FormatVersion)}. Очікувалося 1.0, 1.1, 1.2 або 1.3");
         }
 
         // Parse game type (added in format 1.1; absent means Що?Де?Коли?)
@@ -165,6 +166,14 @@ public class QhubExtractor
             {
                 warnings.Add($"Тема {ImportDiagnostics.Label(tour.Number)}: розминка/перестрілка не підтримуються у Своїй грі — тип скинуто");
                 tour.Type = TourType.Regular;
+            }
+        }
+        else
+        {
+            foreach (var tour in tours.Where(t => t.Stage != null))
+            {
+                warnings.Add($"Тур {ImportDiagnostics.Label(tour.Number)}: етапи (stage) бувають лише у Своїй грі — поле проігноровано");
+                tour.Stage = null;
             }
         }
 
@@ -232,6 +241,7 @@ public class QhubExtractor
         {
             Number = qhubTour.Number ?? (index + 1).ToString(),
             Title = qhubTour.Title,
+            Stage = ShvagerStages.Normalize(qhubTour.Stage),
             OrderIndex = index,
             Type = qhubTour.IsShootout == true ? TourType.Shootout
                  : qhubTour.IsWarmup == true ? TourType.Warmup

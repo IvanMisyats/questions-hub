@@ -49,6 +49,7 @@ public record ManagePackageDto(
     IReadOnlyList<ManageTagDto> Tags,
     IReadOnlyList<ManageTourDto> Tours);
 
+/// <param name="Stage">Своя гра: the name of the stage that starts at this theme; null for the other themes.</param>
 /// <param name="Questions">Questions not in any block; questions in blocks are listed under <c>Blocks</c>.</param>
 public record ManageTourDto(
     int Id,
@@ -56,6 +57,7 @@ public record ManageTourDto(
     string Number,
     string Type,
     string? Title,
+    string? Stage,
     string? Preamble,
     string? Comment,
     IReadOnlyList<ManageAuthorDto> Editors,

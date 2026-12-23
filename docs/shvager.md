@@ -18,7 +18,7 @@ Each theme has:
 * a preamble. It can be a description of the theme, or a comment for players, which should be read before playing the theme.
 * 5 questions of 10, 20, 30, 40 and 50 values in this order. Instead of a number/index, one uses the value of the question.
 
-A package is a set of themes. A game of Shvager consists of one package. A package can have any number of themes, but usually it has 6-8 themes. A package has:
+A package is a set of themes. A game of Shvager consists of one package. A package can have any number of themes, but usually it has 6-8 themes. A tournament played in several rounds without a break is one package, its themes divided into named stages (етапи), one per round. A package has:
 * a title
 * an author (one or many) - optionally
 * a preamble. It can be a description of the package, the list of testers, or a comment for players, which should be read before playing the package. Often it conatains the fuyll list of themes in the package - titles only.

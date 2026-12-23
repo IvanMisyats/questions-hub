@@ -95,38 +95,78 @@ public class PackageManagementServiceTests : IDisposable
 
     #region Tour Reordering Tests
 
-    [Fact]
-    public async Task ReorderTours_ReverseOrder_UpdatesOrderIndices()
+    /// <summary>The tours in order by number before the test: "2 3 1".</summary>
+    private async Task<string> Order(Package package) =>
+        string.Join(' ', (await GetPackageWithToursAndQuestions(package.Id)).Tours.OrderBy(t => t.OrderIndex)
+            .Select(t => package.Tours.Single(original => original.Id == t.Id).Number));
+
+    private static int TourId(Package package, int number) => package.Tours.Single(t => t.Number == $"{number}").Id;
+
+    [Theory]
+    [InlineData(1, 2, "2 1 3 4")] // down
+    [InlineData(1, 4, "2 3 4 1")] // to the end
+    [InlineData(4, 1, "1 4 2 3")] // up
+    [InlineData(3, null, "3 1 2 4")] // to the front
+    [InlineData(3, 2, "1 2 3 4")] // where it was
+    public async Task MoveTour_PutsTheTourAfterTheGivenOne(int moved, int? after, string expected)
     {
-        // Arrange
-        var package = await CreatePackage(tourCount: 3, questionsPerTour: 2);
-        var originalTourIds = package.Tours.OrderBy(t => t.OrderIndex).Select(t => t.Id).ToArray();
-        var reversedTourIds = originalTourIds.Reverse().ToArray();
+        var package = await CreatePackage(tourCount: 4);
 
-        // Act
-        var result = await _service.ReorderTours(package.Id, reversedTourIds);
+        var result = await _service.MoveTour(package.Id, TourId(package, moved), after is { } number ? TourId(package, number) : null);
 
-        // Assert
         result.Success.Should().BeTrue();
-
-        var reloaded = await GetPackageWithToursAndQuestions(package.Id);
-        var reorderedTours = reloaded.Tours.OrderBy(t => t.OrderIndex).ToList();
-
-        reorderedTours[0].Id.Should().Be(reversedTourIds[0]);
-        reorderedTours[1].Id.Should().Be(reversedTourIds[1]);
-        reorderedTours[2].Id.Should().Be(reversedTourIds[2]);
+        (await Order(package)).Should().Be(expected);
+        (await GetPackageWithToursAndQuestions(package.Id)).Tours.OrderBy(t => t.OrderIndex)
+            .Select(t => t.Number).Should().Equal("1", "2", "3", "4");
     }
 
     [Fact]
-    public async Task ReorderTours_WithQuestions_RenumbersQuestionsCorrectly()
+    public async Task MoveTour_KeepsAnOrderChangedSinceThePageWasOpened()
+    {
+        var package = await CreatePackage(tourCount: 4);
+
+        // Two tabs opened at "1 2 3 4": one moves 4 to the front, the other moves 1 after 2
+        await _service.MoveTour(package.Id, TourId(package, 4), null);
+        await _service.MoveTour(package.Id, TourId(package, 1), TourId(package, 2));
+
+        (await Order(package)).Should().Be("4 2 1 3");
+    }
+
+    [Fact]
+    public async Task MoveTour_OfAnotherPackageOrDeleted_IsRefused()
+    {
+        var package = await CreatePackage(tourCount: 2);
+        var other = await CreatePackage(tourCount: 2);
+
+        (await _service.MoveTour(package.Id, TourId(other, 2), null)).Success.Should().BeFalse();
+        (await _service.MoveTour(package.Id, TourId(other, 1), TourId(other, 2))).Success.Should().BeFalse();
+        (await _service.MoveTour(package.Id, 99999, null)).Success.Should().BeFalse();
+
+        (await Order(package)).Should().Be("1 2");
+        (await Order(other)).Should().Be("1 2");
+    }
+
+    [Fact]
+    public async Task MoveTour_AfterATourOfAnotherPackageOrDeleted_IsRefused()
+    {
+        var package = await CreatePackage(tourCount: 2);
+        var other = await CreatePackage(tourCount: 1);
+
+        (await _service.MoveTour(package.Id, TourId(package, 1), TourId(other, 1))).Success.Should().BeFalse();
+        (await _service.MoveTour(package.Id, TourId(package, 1), 99999)).Success.Should().BeFalse();
+        (await _service.MoveTour(package.Id, TourId(package, 1), TourId(package, 1))).Success.Should().BeFalse();
+
+        (await Order(package)).Should().Be("1 2");
+    }
+
+    [Fact]
+    public async Task MoveTour_WithQuestions_RenumbersQuestionsCorrectly()
     {
         // Arrange - Package with 2 tours, 3 questions each (1-3, 4-6)
         var package = await CreatePackage(tourCount: 2, questionsPerTour: 3);
-        var originalTourIds = package.Tours.OrderBy(t => t.OrderIndex).Select(t => t.Id).ToArray();
-        var reversedTourIds = originalTourIds.Reverse().ToArray();
 
-        // Act - Reverse tour order (second tour becomes first)
-        var result = await _service.ReorderTours(package.Id, reversedTourIds);
+        // Act - The second tour becomes first
+        var result = await _service.MoveTour(package.Id, TourId(package, 2), null);
 
         // Assert
         result.Success.Should().BeTrue();
@@ -135,15 +175,108 @@ public class PackageManagementServiceTests : IDisposable
         var firstTour = reloaded.Tours.OrderBy(t => t.OrderIndex).First();
         var secondTour = reloaded.Tours.OrderBy(t => t.OrderIndex).Last();
 
-        // First tour (originally second) should now have questions 1-3
-        firstTour.Questions.OrderBy(q => q.OrderIndex)
-            .Select(q => q.Number)
-            .Should().BeEquivalentTo(["1", "2", "3"]);
+        firstTour.Id.Should().Be(TourId(package, 2));
+        firstTour.Questions.OrderBy(q => q.OrderIndex).Select(q => q.Number).Should().Equal("1", "2", "3");
+        secondTour.Questions.OrderBy(q => q.OrderIndex).Select(q => q.Number).Should().Equal("4", "5", "6");
+    }
 
-        // Second tour (originally first) should now have questions 4-6
-        secondTour.Questions.OrderBy(q => q.OrderIndex)
-            .Select(q => q.Number)
-            .Should().BeEquivalentTo(["4", "5", "6"]);
+    #endregion
+
+    #region Stage Tests
+
+    /// <summary>Themes 1–4; stages start at 1 («Етап 1») and 3 («Етап 2»).</summary>
+    private async Task<Package> CreateStagedPackage()
+    {
+        var package = await CreatePackage(tourCount: 4, questionsPerTour: 5, type: PackageType.Shvager);
+        (await _service.SetTourStage(TourId(package, 1), "Етап 1")).Success.Should().BeTrue();
+        (await _service.SetTourStage(TourId(package, 3), "Етап 2")).Success.Should().BeTrue();
+        return package;
+    }
+
+    /// <summary>The themes in order, by number before the test, with the stages that start at them: "1[Етап 1] 2 3[Етап 2] 4".</summary>
+    private async Task<string> Layout(Package package) =>
+        string.Join(' ', (await GetPackageWithToursAndQuestions(package.Id)).Tours.OrderBy(t => t.OrderIndex)
+            .Select(t => package.Tours.Single(original => original.Id == t.Id).Number + (t.Stage == null ? "" : $"[{t.Stage}]")));
+
+    [Theory]
+    [InlineData(1, 2, "2[Етап 1] 1 3[Етап 2] 4")] // a stage's first theme inside its stage
+    [InlineData(1, 4, "2[Етап 1] 3[Етап 2] 4 1")] // out of the stage
+    [InlineData(3, 1, "1[Етап 1] 3 2 4[Етап 2]")] // out, upwards
+    [InlineData(3, null, "3[Етап 1] 1 2 4[Етап 2]")] // to the front
+    [InlineData(4, 2, "1[Етап 1] 2 4 3[Етап 2]")] // right before a stage: joins the previous one
+    [InlineData(2, null, "2[Етап 1] 1 3[Етап 2] 4")] // before the first theme
+    [InlineData(3, 2, "1[Етап 1] 2 3[Етап 2] 4")] // where it was
+    public async Task MoveTour_LeavesStageNamesInPlace(int moved, int? after, string expected)
+    {
+        var package = await CreateStagedPackage();
+
+        await _service.MoveTour(package.Id, TourId(package, moved), after is { } number ? TourId(package, number) : null);
+
+        (await Layout(package)).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task MoveTour_KeepsAStageRenamedSinceThePageWasOpened()
+    {
+        var package = await CreateStagedPackage();
+        await _service.SetTourStage(TourId(package, 3), "Фінал");
+
+        await _service.MoveTour(package.Id, TourId(package, 2), TourId(package, 4));
+        await _service.MoveTour(package.Id, TourId(package, 3), null);
+
+        (await Layout(package)).Should().Be("3[Етап 1] 1 4[Фінал] 2");
+    }
+
+    [Theory]
+    [InlineData(1, "2[Етап 1] 3[Етап 2] 4")]
+    [InlineData(2, "1[Етап 1] 3[Етап 2] 4")]
+    [InlineData(3, "1[Етап 1] 2 4[Етап 2]")]
+    public async Task DeleteTour_HandsTheStageToItsNextTheme(int deleted, string expected)
+    {
+        var package = await CreateStagedPackage();
+
+        (await _service.DeleteTour(TourId(package, deleted))).Success.Should().BeTrue();
+
+        (await Layout(package)).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task DeleteTour_TheOnlyThemeOfItsStage_LeavesTheNextStageAlone()
+    {
+        var package = await CreateStagedPackage();
+        await _service.SetTourStage(TourId(package, 2), "Півфінал");
+
+        await _service.DeleteTour(TourId(package, 2));
+
+        (await Layout(package)).Should().Be("1[Етап 1] 3[Етап 2] 4");
+    }
+
+    [Fact]
+    public async Task SetTourStage_NormalizesTheName_AndEmptyClearsIt()
+    {
+        var package = await CreateStagedPackage();
+
+        await _service.SetTourStage(TourId(package, 2), "  Коло   2 ");
+        (await Layout(package)).Should().Be("1[Етап 1] 2[Коло 2] 3[Етап 2] 4");
+
+        await _service.SetTourStage(TourId(package, 2), "  ");
+        await _service.SetTourStage(TourId(package, 3), null);
+        (await Layout(package)).Should().Be("1[Етап 1] 2 3 4");
+    }
+
+    [Fact]
+    public async Task SetTourStage_ForAWwwTour_OrTooLong_IsRefused()
+    {
+        var www = await CreatePackage(tourCount: 1);
+        var package = await CreateStagedPackage();
+
+        (await _service.SetTourStage(TourId(www, 1), "Етап 1")).Success.Should().BeFalse();
+        (await _service.SetTourStage(TourId(package, 2), new string('е', 101))).Success.Should().BeFalse();
+        (await _service.SetTourStage(99999, "Етап 1")).Success.Should().BeFalse();
+
+        (await Layout(www)).Should().Be("1");
+        (await Layout(package)).Should().Be("1[Етап 1] 2 3[Етап 2] 4");
+        (await _service.SetTourStage(TourId(package, 2), new string('е', 100))).Success.Should().BeTrue();
     }
 
     #endregion
@@ -736,17 +869,6 @@ public class PackageManagementServiceTests : IDisposable
     #region Edge Cases
 
     [Fact]
-    public async Task ReorderTours_InvalidPackageId_ReturnsSuccess()
-    {
-        // Note: With in-memory database, non-existent package just means no tours found
-        // Act
-        var result = await _service.ReorderTours(99999, [1, 2, 3]);
-
-        // Assert - Still succeeds, just no tours updated
-        result.Success.Should().BeTrue();
-    }
-
-    [Fact]
     public async Task CreateQuestion_InvalidTourId_ReturnsFail()
     {
         // Act
@@ -814,11 +936,8 @@ public class PackageManagementServiceTests : IDisposable
         var newTourResult = await _service.CreateTour(package.Id);
         var newTourId = newTourResult.Entity!.Id;
 
-        // Step 3: Drag to first position (reorder)
-        var reloaded = await GetPackageWithToursAndQuestions(package.Id);
-        var newOrder = new[] { newTourId }.Concat(
-            reloaded.Tours.Where(t => t.Id != newTourId).Select(t => t.Id)).ToArray();
-        await _service.ReorderTours(package.Id, newOrder);
+        // Step 3: Drag to first position
+        await _service.MoveTour(package.Id, newTourId, null);
 
         // Step 4: Add question to new tour
         var questionResult = await _service.CreateQuestion(newTourId);
@@ -861,10 +980,7 @@ public class PackageManagementServiceTests : IDisposable
         await _service.CreateQuestion(newTourId);
 
         // Step 3: Drag to first position
-        var reloaded = await GetPackageWithToursAndQuestions(package.Id);
-        var originalTourId = reloaded.Tours.First(t => t.Id != newTourId).Id;
-        var newOrder = new[] { newTourId, originalTourId };
-        await _service.ReorderTours(package.Id, newOrder);
+        await _service.MoveTour(package.Id, newTourId, null);
 
         // Assert
         var final = await GetPackageWithToursAndQuestions(package.Id);

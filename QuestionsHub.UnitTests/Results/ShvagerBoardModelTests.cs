@@ -6,8 +6,21 @@ namespace QuestionsHub.UnitTests.Results;
 
 public class ShvagerBoardModelTests
 {
-    private static (string, IReadOnlyList<(int, string)>) Theme(string title, int firstId) =>
-        (title, [(firstId, "10"), (firstId + 1, "20"), (firstId + 2, "30"), (firstId + 3, "40"), (firstId + 4, "50")]);
+    private static ShvagerBoardTheme Theme(string title, int firstId, string? stage = null) =>
+        new(title, [(firstId, "10"), (firstId + 1, "20"), (firstId + 2, "30"), (firstId + 3, "40"), (firstId + 4, "50")], stage);
+
+    [Fact]
+    public void Build_StageHeading_IsOnTheFirstRowOfTheStage_EvenWhenItsFirstThemeHasNoStats()
+    {
+        var aggregates = new Dictionary<int, ShvagerQuestionAggregate> { [1] = new(1, 2, 0), [21] = new(1, 2, 0), [41] = new(1, 2, 0) };
+
+        var model = ShvagerBoardModel.Build(
+        [
+            Theme("А", 1, "Етап 1"), Theme("Б", 11, "Етап 2"), Theme("В", 21), Theme("Г", 31, "Етап 3"), Theme("Ґ", 41, "Етап 4")
+        ], aggregates);
+
+        model.Rows.Select(r => (r.Theme, r.Stage)).Should().Equal(("А", "Етап 1"), ("В", "Етап 2"), ("Ґ", "Етап 4"));
+    }
 
     [Fact]
     public void Build_PlacesCellsByValue_AndSkipsThemesWithoutStats()
@@ -127,7 +140,7 @@ public class ShvagerBoardModelTests
     {
         var aggregates = new Dictionary<int, ShvagerQuestionAggregate> { [1] = new(1, 2, 0), [2] = new(1, 2, 0) };
 
-        var model = ShvagerBoardModel.Build([("Т", [(1, "10"), (2, "20-30")])], aggregates);
+        var model = ShvagerBoardModel.Build([new ShvagerBoardTheme("Т", [(1, "10"), (2, "20-30")])], aggregates);
 
         model.Rows.Single().Cells.Select(c => c?.QuestionId).Should().Equal(1, null, null, null, null);
     }

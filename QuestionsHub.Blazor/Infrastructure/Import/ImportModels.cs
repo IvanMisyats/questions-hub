@@ -105,6 +105,9 @@ public class TourDto
     /// <summary>Theme title (Своя гра packages). Null for Що?Де?Коли? tours.</summary>
     public string? Title { get; set; }
 
+    /// <summary>Name of the stage that starts at this theme (Своя гра); only .qhub files carry it.</summary>
+    public string? Stage { get; set; }
+
     /// <summary>Order index within the package (0-based).</summary>
     public int OrderIndex { get; set; }
 

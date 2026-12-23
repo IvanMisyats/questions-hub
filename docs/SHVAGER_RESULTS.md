@@ -175,6 +175,8 @@ every new message.
   total, then a line per source with its own mean.
 - **Board cell**: percentage of battles that took the question, «✗N» wrong answers. A cell played by fewer battles than the
   fullest cell of the board also prints «боїв: N», explained in the legend.
+- **Stages**: in a package divided into stages (етапи) a row with the stage name precedes its first theme that has statistics,
+  in both tables.
 - **Training box**: the user's total next to the players' mean over the questions the user played, at the package's values. This
   form takes one source that has all of those questions; on a finished run the mean must also equal the one in the summary, so that
   one label never carries two numbers. Otherwise there is a line per source over the common questions: «за 39 спільними

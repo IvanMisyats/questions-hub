@@ -1,4 +1,5 @@
 using QuestionsHub.Blazor.Domain;
+using QuestionsHub.Blazor.Utils;
 
 namespace QuestionsHub.Blazor.Infrastructure.Results;
 
@@ -20,8 +21,10 @@ public sealed record ShvagerBoardCell(int QuestionId, int Value, int Taken, int 
 /// Null for everyone else — another user's training never reaches the board.
 /// </param>
 /// <param name="QuestionCount">Columns the theme has a question for (with or without stats).</param>
+/// <param name="Stage">The stage («Етап 1») whose first row this is: its heading is printed above the row.</param>
 public sealed record ShvagerBoardRow(
-    string Theme, IReadOnlyList<ShvagerBoardCell?> Cells, IReadOnlyList<int?>? Mine = null, int QuestionCount = 0)
+    string Theme, IReadOnlyList<ShvagerBoardCell?> Cells, IReadOnlyList<int?>? Mine = null, int QuestionCount = 0,
+    string? Stage = null)
 {
     public int Taken => Cells.Sum(c => c?.Taken ?? 0);
 
@@ -57,6 +60,10 @@ public sealed record ShvagerBoardRow(
         .Sum(c => (double)c!.Value * (c.Taken - c.Wrong) / c.Battles));
 }
 
+/// <summary>A theme of the package as the board needs it.</summary>
+/// <param name="Stage">The stage that starts at this theme (<see cref="Domain.Tour.Stage"/>).</param>
+public sealed record ShvagerBoardTheme(string Title, IReadOnlyList<(int Id, string Number)> Questions, string? Stage = null);
+
 /// <summary>
 /// The Своя гра results board («табло»): a row per theme that has stats, columns 10…50 — the game board itself,
 /// shaded by how often each question was taken. Built from the battle aggregates; never sees player names.
@@ -79,18 +86,19 @@ public sealed class ShvagerBoardModel
     /// </summary>
     public bool ShowsBattles(ShvagerBoardCell cell) => cell.Battles < MaxBattles;
 
-    /// <param name="tours">Themes in package order (by OrderIndex): title and questions (id, number).</param>
+    /// <param name="themes">Themes in package order (by OrderIndex).</param>
     /// <param name="trainingOutcomes">
     /// The signed-in user's own training (QuestionId → 1 | −1 | 0), only on that user's own page; null for everyone else.
     /// </param>
     public static ShvagerBoardModel Build(
-        IEnumerable<(string Title, IReadOnlyList<(int Id, string Number)> Questions)> tours,
+        IEnumerable<ShvagerBoardTheme> themes,
         IReadOnlyDictionary<int, ShvagerQuestionAggregate> aggregates,
         IReadOnlyDictionary<int, int>? trainingOutcomes = null)
     {
-        var rows = new List<ShvagerBoardRow>();
-        foreach (var (title, questions) in tours)
+        var rows = new List<(string? Stage, ShvagerBoardRow? Row)>();
+        foreach (var (title, questions, stage) in themes)
         {
+            ShvagerBoardRow? row = null;
             var columns = Values
                 .Select(value => questions.FirstOrDefault(q => q.Number.Trim() == value.ToString()))
                 .ToList();
@@ -107,10 +115,18 @@ public sealed class ShvagerBoardModel
                     : columns
                         .Select(q => q.Number != null && trainingOutcomes.TryGetValue(q.Id, out var outcome) ? (int?)outcome : null)
                         .ToList();
-                rows.Add(new ShvagerBoardRow(title, cells, mine, columns.Count(q => q.Number != null)));
+                row = new ShvagerBoardRow(title, cells, mine, columns.Count(q => q.Number != null));
             }
+
+            rows.Add((stage, row));
         }
 
-        return new ShvagerBoardModel { Rows = rows };
+        // A stage whose first theme has no stats is still named, above its first row
+        return new ShvagerBoardModel
+        {
+            Rows = ShvagerStages.WithHeadings(rows, r => r.Stage, r => r.Row != null)
+                .Select(r => r.Theme.Row! with { Stage = r.Heading })
+                .ToList()
+        };
     }
 }

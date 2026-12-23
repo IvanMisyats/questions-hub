@@ -158,9 +158,15 @@ else
                 @{
                     var blockNumbers = PackageLabels.BlockNumbers(_package.Tours);
                 }
-                @foreach (var tour in _package.Tours)
+                @foreach (var (tour, stage) in ShvagerStages.WithHeadings(_package.Tours))
                 {
                     <div id="tour-@tour.Id" class="tour-section">
+                        @if (stage != null)
+                        {
+                            @* Inside the theme's section: the link to a stage is the link to its first theme *@
+                            <h2 class="stage-heading">@stage</h2>
+                            <StageLinks Package="_package" CurrentThemeId="tour.Id" />
+                        }
                         <div class="tour-heading">
                             <h2 class="mb-0">@PackageLabels.TourName(tour, _package.Type)</h2>
                             <button class="btn btn-sm copy-link-btn"

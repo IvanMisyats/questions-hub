@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure.AgentApi;
+using QuestionsHub.Blazor.Utils;
 
 namespace QuestionsHub.Blazor.Infrastructure;
 
@@ -49,29 +50,73 @@ public class PackageManagementService(
     #region Tour Operations
 
     /// <summary>
-    /// Reorders tours within a package based on the provided order.
+    /// Moves a tour of the package right after another one; null = to the front. Only this move is applied, to the order
+    /// the database has now: a page opened before someone else's change doesn't undo it. In a Своя гра package the names of
+    /// the stages stay in their places (<see cref="ShvagerStages.AfterMove"/>).
     /// </summary>
-    public async Task<OperationResult> ReorderTours(int packageId, int[] tourIds)
+    /// <param name="packageId">The package the user may edit. The tour ids come from the browser: both must be in it.</param>
+    public async Task<OperationResult> MoveTour(int packageId, int tourId, int? afterTourId)
     {
         try
         {
             await using var context = await dbContextFactory.CreateDbContextAsync();
 
-            var tours = await context.Tours
-                .Where(t => t.PackageId == packageId)
-                .ToListAsync();
+            var tours = await ToursInOrder(context, packageId);
+            var tour = tours.FirstOrDefault(t => t.Id == tourId);
+            if (tour == null)
+                return OperationResult.Fail("Tour not found");
 
-            for (int i = 0; i < tourIds.Length; i++)
+            var reordered = tours.Where(t => t != tour).ToList();
+            var previous = reordered.FindIndex(t => t.Id == afterTourId);
+            if (afterTourId != null && previous < 0)
+                return OperationResult.Fail("The tour to put it after is not in the package");
+
+            reordered.Insert(previous + 1, tour);
+            for (var i = 0; i < reordered.Count; i++)
             {
-                var tour = tours.FirstOrDefault(t => t.Id == tourIds[i]);
-                if (tour != null)
-                {
-                    tour.OrderIndex = i;
-                }
+                reordered[i].OrderIndex = i;
+            }
+
+            foreach (var (theme, stage) in ShvagerStages.AfterMove(tours, reordered, tour))
+            {
+                theme.Stage = stage;
             }
 
             await context.SaveChangesAsync();
             await renumberingService.RenumberPackage(packageId);
+
+            return OperationResult.Ok();
+        }
+        catch (Exception ex)
+        {
+            return OperationResult.Fail(ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Sets the name of the stage that starts at a Своя гра theme (empty = none starts there). Writes only this field.
+    /// </summary>
+    public async Task<OperationResult> SetTourStage(int tourId, string? stage)
+    {
+        try
+        {
+            stage = ShvagerStages.Normalize(stage);
+            if (stage?.Length > ShvagerStages.MaxLength)
+                return OperationResult.Fail($"The stage name is longer than {ShvagerStages.MaxLength} characters");
+
+            await using var context = await dbContextFactory.CreateDbContextAsync();
+
+            var tour = await context.Tours
+                .Include(t => t.Package)
+                .FirstOrDefaultAsync(t => t.Id == tourId);
+            if (tour == null)
+                return OperationResult.Fail("Tour not found");
+
+            if (stage != null && tour.Package.Type != PackageType.Shvager)
+                return OperationResult.Fail("Only Svoya Gra packages have stages");
+
+            tour.Stage = stage;
+            await context.SaveChangesAsync();
 
             return OperationResult.Ok();
         }
@@ -125,7 +170,8 @@ public class PackageManagementService(
     }
 
     /// <summary>
-    /// Deletes a tour and all its questions.
+    /// Deletes a tour and all its questions. In a Своя гра package a stage that started at the theme starts at its next
+    /// theme (<see cref="ShvagerStages.Heir"/>).
     /// </summary>
     public async Task<OperationResult> DeleteTour(int tourId)
     {
@@ -139,6 +185,11 @@ public class PackageManagementService(
 
             if (tour == null)
                 return OperationResult.Fail("Tour not found");
+
+            if (ShvagerStages.Heir(await ToursInOrder(context, tour.PackageId), tour) is { } heir)
+            {
+                heir.Stage = tour.Stage;
+            }
 
             var questionCount = tour.Questions.Count;
             var packageId = tour.PackageId;
@@ -581,6 +632,13 @@ public class PackageManagementService(
     #endregion
 
     #region Private Helpers
+
+    private static Task<List<Tour>> ToursInOrder(QuestionsHubDbContext context, int packageId) =>
+        context.Tours
+            .Where(t => t.PackageId == packageId)
+            .OrderBy(t => t.OrderIndex)
+            .ThenBy(t => t.Id)
+            .ToListAsync();
 
     private static void ReorderWithinSameContainer(
         ICollection<Question> tourQuestions,

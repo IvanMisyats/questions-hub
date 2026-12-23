@@ -233,6 +233,7 @@ public class AgentPackageReader(
                 t.Number,
                 AgentApiNames.Of(t.Type),
                 t.Title,
+                t.Stage,
                 t.Preamble,
                 t.Comment,
                 Authors(t.Editors),

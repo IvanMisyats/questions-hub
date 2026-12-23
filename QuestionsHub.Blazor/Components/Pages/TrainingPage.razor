@@ -136,6 +136,10 @@ else
                 {
                     <section class="training-card">
                         <div class="training-heading">
+                            @if (ShvagerStages.StageOf(_session.Tours, _question.TourId) is { } stage)
+                            {
+                                <span class="fw-semibold">@stage</span><text> ·@(" ")</text>
+                            }
                             <span class="training-tour">@PackageLabels.TourName(_question.Tour, _session.Type)</span>
                             @if (_question.Block != null)
                             {
@@ -248,6 +252,10 @@ else
                     @foreach (var tour in _session.Tours)
                     {
                         var questions = _session.Order.Where(q => q.TourId == tour.Id).ToList();
+                        @if (tour.Stage != null)
+                        {
+                            <div class="training-list-stage">@tour.Stage</div>
+                        }
                         <div class="training-list-tour">
                             @PackageLabels.TourName(tour, _session.Type)
                             @if (questions.Count > 0 && !questions[0].Scored)

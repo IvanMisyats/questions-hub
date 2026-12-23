@@ -1,7 +1,9 @@
 # Package Interchange Format (`.qhub`)
 
-**Version**: 1.2  
-**Last Updated**: October 16, 2026
+**Version**: 1.3  
+**Last Updated**: December 23, 2026
+
+**Changes in 1.3**: added the optional `stage` (tour = theme of a Своя гра package): the name of the stage that starts at this theme.
 
 **Changes in 1.2**: a person (author/editor) may also be an object `{"firstName": "…", "lastName": "…"}` when a first or last name has several words — the string form must be exactly two words. The exporter writes the object only for such names. Readers of 1.2 accept both forms.
 
@@ -63,7 +65,7 @@ When all media is available via external URLs, the `assets/` folder can be omitt
 
 ```jsonc
 {
-  "formatVersion": "1.2",
+  "formatVersion": "1.3",
   "gameType": "www",                        // optional: "www" (default) | "shvager" (Своя гра)
 
   // Optional metadata
@@ -90,6 +92,7 @@ When all media is available via external URLs, the `assets/` folder can be omitt
 {
   "number": "1",                            // display number (string)
   "title": "Жереб",                         // theme title (Своя гра), optional
+  "stage": "Етап 1",                        // the stage that starts at this theme (Своя гра), optional
   "isWarmup": false,                        // optional, default false
   "editors": ["Ім'я Прізвище"],             // tour editors (when sharedEditors=false)
   "preamble": "Преамбула туру",             // optional
@@ -100,6 +103,8 @@ When all media is available via external URLs, the `assets/` folder can be omitt
 ```
 
 **Своя гра** (`"gameType": "shvager"`): tours represent themes — each should have a `title` and 5 questions whose `number` holds the value (`"10"`…`"50"`). Warmup/shootout tours and blocks are **not allowed** (blocks fail the import; special tour types are coerced to regular with a warning).
+
+**Stages** (Своя гра): `stage` on a theme starts a stage («Етап 1», «Фінал») that lasts until the next theme with a `stage`, or the end of the package. Leave it out on the other themes and in packages without stages. In a ЩДК package it is ignored with a warning; a name over 100 characters is cut with a warning.
 
 **Ordering**: Tours are ordered by their position in the `tours` array (index 0 = first tour). No explicit `orderIndex` field is needed — array position is the source of truth.
 
@@ -168,7 +173,7 @@ If both local and URL variants are provided for the same slot, the local file ta
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `formatVersion` | string | ✅ | `"1.0"`, `"1.1"` or `"1.2"` |
+| `formatVersion` | string | ✅ | `"1.0"`, `"1.1"`, `"1.2"` or `"1.3"` |
 | `gameType` | string | — | `"www"` (default) or `"shvager"` (Своя гра). Added in 1.1 |
 | `sourceUrl` | string | — | URL where the package was obtained |
 | `title` | string | ✅ | Package title |
@@ -188,6 +193,7 @@ If both local and URL variants are provided for the same slot, the local file ta
 |-------|------|----------|-------------|
 | `number` | string | ✅ | Display number (`"0"` for warmup, `"1"`, `"2"`, …) |
 | `title` | string | — | Theme title (Своя гра). Added in 1.1 |
+| `stage` | string | — | Name of the stage that starts at this theme (Своя гра), at most 100 characters. Added in 1.3 |
 | `isWarmup` | boolean | — | `true` if this is a warmup tour. Default: `false`. Not allowed for Своя гра |
 | `editors` | person[] | — | Tour editors (when `sharedEditors=false`) |
 | `preamble` | string | — | Preamble text |
@@ -449,7 +455,7 @@ Key rules:
 
 A valid package file must satisfy:
 
-1. `formatVersion` is `"1.0"`, `"1.1"` or `"1.2"` (another value imports with a warning)
+1. `formatVersion` is `"1.0"`, `"1.1"`, `"1.2"` or `"1.3"` (another value imports with a warning)
 2. `title` is a non-empty string
 3. `tours` is a non-empty array
 4. Each tour has a non-empty `number`

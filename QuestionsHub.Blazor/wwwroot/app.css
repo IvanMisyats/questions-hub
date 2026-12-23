@@ -219,6 +219,14 @@ h1:focus {
     align-self: stretch;
 }
 
+/* The name of a stage (Своя гра), above the theme it starts at */
+.editor-stage {
+    padding: 0.5rem 1rem;
+    font-weight: 600;
+    background-color: var(--app-sortable-chosen);
+    border-bottom: 1px solid var(--app-border);
+}
+
 /* Blocks container for drag-and-drop between tours */
 .blocks-container {
     min-height: 20px;
@@ -720,6 +728,21 @@ h1:focus {
     color: var(--bs-body-color);
 }
 
+/* The name of a stage, above its first row in both tables */
+.shvager-board th.stage,
+.shvager-themes th.stage {
+    max-width: 0; /* a long name wraps: it doesn't widen the columns */
+    padding-top: 0.75rem;
+    overflow-wrap: anywhere;
+    font-weight: 700;
+    text-align: left;
+    color: var(--bs-body-color);
+}
+
+.shvager-themes tbody tr > th.stage {
+    --bs-table-bg-type: transparent; /* no stripes: only every other stage would get one */
+}
+
 .shvager-board td {
     min-width: 3.75rem;
     padding: 0;
@@ -858,6 +881,10 @@ h1:focus {
         max-width: 6rem;
         padding: 0.25rem;
         overflow-wrap: anywhere;
+    }
+
+    .shvager-board th.stage {
+        padding-left: 0.25rem;
     }
 
     .shvager-board td {

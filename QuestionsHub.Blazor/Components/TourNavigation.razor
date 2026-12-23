@@ -4,9 +4,13 @@
     @{
         var blockNumbers = PackageLabels.BlockNumbers(Package.Tours);
     }
-    @foreach (var tour in Package.Tours)
+    @foreach (var (tour, stage) in ShvagerStages.WithHeadings(Package.Tours))
     {
         var tourElementId = $"tour-{tour.Id}";
+        @if (stage != null)
+        {
+            <a href="/package/@Package.Id#@tourElementId" class="nav-link stage-link" onclick="scrollToElement('@tourElementId'); return false;">@stage</a>
+        }
         <div class="tour-group mb-3">
             <a href="/package/@Package.Id#@tourElementId" class="nav-link tour-link" onclick="scrollToElement('@tourElementId'); return false;">
                 @if (Package.Type == PackageType.Shvager)

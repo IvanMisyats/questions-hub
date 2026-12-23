@@ -73,6 +73,7 @@ Both types share: statuses (Draft/Published/Archived), access levels, owners, ed
 - **Tour (Тур / Тема)** - A round within a ЩДК package, or a theme within a Shvager package
   - Has OrderIndex (0-based, source of truth for order) and Number for display
   - Has optional **Title** — the theme name; used by Shvager (required for a complete theme), null for ЩДК
+  - Has optional **Stage** — the name of the stage («Етап 1», «Фінал») that starts at this theme and lasts until the next theme with one — **Shvager only**; see [SHVAGER_STAGES.md](SHVAGER_STAGES.md)
   - Has Type: Regular / Warmup / Shootout — **ЩДК only**; Shvager themes are always Regular
   - Has optional Preamble; has many-to-many Editors (for Shvager these are the theme authors)
   - Can optionally contain Blocks — **ЩДК only**
@@ -113,7 +114,7 @@ Single scrollable page with the full package; a prominent type badge sits next t
 
 **ЩДК rendering**: tours headed «Розминка» / «Тур N» / «Перестрілка», optional blocks, questions headed «Запитання N».
 
-**Shvager rendering**: themes headed «Тема N. {Назва}» with theme authors and preamble; questions headed by their **value badge** (10/20/30/40/50). The sidebar lists theme titles.
+**Shvager rendering**: themes headed «Тема N. {Назва}» with theme authors and preamble; questions headed by their **value badge** (10/20/30/40/50). The sidebar lists theme titles. In a package divided into **stages** (етапи) the stage name is a heading above its first theme and above its themes in the sidebar; where the sidebar is hidden (below 992 px), links to all stages follow every stage heading. The link to a stage is the link to its first theme.
 
 ### 3. Question Card Component
 
@@ -190,11 +191,11 @@ Single-page editor; the header shows the package's type badge. Common to both ty
 
 **Shvager mode**:
 - No NumberingMode select, no warmup/shootout, no blocks
-- Themes accordion: «Додати тему»; each theme has a **Title** input, authors (theme editors), preamble
+- Themes accordion: «Додати тему»; each theme has a **Title** input, authors (theme editors), preamble, and «Тут починається етап» — the name of the stage that starts at it (empty = none does). The name is shown above the theme in the list and stays in its place when themes are moved or deleted
 - Questions within a theme get values automatically by position (10, 20, 30, 40, 50, …); drag & drop reordering reassigns values; themes reorder freely («Тема N» renumbers)
 - **Pinned values survive renumbering.** Reserve and shoot-out questions — the substitutes printed after the last theme — carry a *range* value («10-30», «40-50») meaning they may replace any question in that band. Any value that isn't a plain integer is treated as chosen rather than positional, so `PackageRenumberingService` leaves it alone while the question still occupies its slot (`[10, 20, 10-30, 40, 50]` stays exactly that; neighbours keep the value their own position gives them). Such values can only arrive from the import — the modal's value field is read-only
 - Question editor modal: value (read-only), Text, Answer, Залік, Незалік, **Форма**, Comment + media, Source, handout text/media, authors (no HostInstructions)
-- **Soft validation on publish**: warnings (non-blocking) for themes without a title, themes with ≠5 questions. A **reserve theme is exempt from the count warning** — a theme holding at least one range-valued question holds however many substitutes the editors printed. Same rule at import time (`ShvagerValues.IsReserveTheme`); an empty theme is never a reserve theme, so it still warns
+- **Soft validation on publish**: warnings (non-blocking) for themes without a title, themes with ≠5 questions. A **reserve theme is exempt from the count warning** — a theme holding at least one range-valued question holds however many substitutes the editors printed. Same rule at import time (`ShvagerValues.IsReserveTheme`); an empty theme is never a reserve theme, so it still warns. Themes before the first stage and stages with the same name are warned about too, also above the list of themes
 
 **Package Status**: Draft (owner/admin only) → Published (visible per access level) → Archived (hidden from lists, direct link only). The editor shows a publication bar in the package card's footer: the current state (and publication date — editable only while Published) plus one button per status the package can move to (Опублікувати / Архівувати / У чернетки).
 
@@ -313,6 +314,7 @@ See [TRAINING_PLAN.md](TRAINING_PLAN.md) for the rules, design and decisions.
   not scored.
 - **Своя гра:** after «Старт», 7 s to press «Відповідаю», then 10 s to type; «Пас» or no press is a pass (0).
   Right +value, wrong or blank −value. A running «+X (n) · −Y (m) · разом Z». Reserve themes are not played.
+  The stage of the package is named before the theme on the card and above its themes in the question list.
 - Like every question card, the question has «Скопіювати посилання» (its `/question/{id}` page) and the heart
   (Обране); neither stops the clock.
 - Pause, early hand-in (Enter, never a blank answer), sound signals with a mute switch. The clock runs on wall time
@@ -404,6 +406,7 @@ See [TRAINING_PLAN.md](TRAINING_PLAN.md) for the rules, design and decisions.
 
 | Date | Version | Changes |
 |------|---------|---------|
+| Dec 23, 2026 | 2.7 | **Stages (етапи) in Своя гра packages**: a tournament played in rounds is one package, its themes divided by stage names on the package page, in the sidebar, the results tables, training and the editor; `stage` in `.qhub` 1.3 and the APIs |
 | Dec 22, 2026 | 2.6 | **Uploaded results** (ЩДК): an agent converts a results table of any format to one canonical JSON and uploads it through the agent API or MCP; the results page shows the organizers' places, a tie-break column and per-tour sums |
 | Dec 22, 2026 | 2.5 | **Своя гра results of other tournaments**: Google Sheets tabs of any similar grid, paired by text (another theme order, other values, a part of the package); several sources of one package shown with a mean score per source and battle counts on the board |
 | Dec 16, 2026 | 2.4 | **Training mode**: a signed-in user plays a package alone with the game's timer (ЩДК 60 + 10, duplets, blitzes; Своя гра 7 + 10 with «Відповідаю» / «Пас»), one locked answer per question judged by the site and the user, a private comparison with the tournament on the results page, «Мої тренування» |

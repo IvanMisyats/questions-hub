@@ -53,6 +53,12 @@ else if (Sources.Count > 1)
         <tbody>
             @foreach (var row in Board.Rows)
             {
+                @if (row.Stage != null)
+                {
+                    <tr>
+                        <th class="stage" scope="colgroup" colspan="@(1 + ShvagerBoardModel.Values.Length)">@row.Stage</th>
+                    </tr>
+                }
                 <tr>
                     <th scope="row" class="theme">@row.Theme</th>
                     @for (var i = 0; i < row.Cells.Count; i++)
@@ -138,6 +144,12 @@ else if (Sources.Count > 1)
         <tbody>
             @foreach (var row in Board.Rows)
             {
+                @if (row.Stage != null)
+                {
+                    <tr>
+                        <th class="stage" scope="colgroup" colspan="@(ShowMine ? 5 : 4)">@row.Stage</th>
+                    </tr>
+                }
                 <tr>
                     <td>@row.Theme</td>
                     @* Only the taken count is green; «/130 (46%)» keeps the default text color *@

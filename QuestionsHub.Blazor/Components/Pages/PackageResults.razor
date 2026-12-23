@@ -348,7 +348,7 @@ else
     private sealed record ShvagerRow(int SourceId, int? BattleNumber, decimal Points, string? ResultsByQuestionJson);
 
     private bool _isShvager;
-    private List<(string Title, IReadOnlyList<(int Id, string Number)> Questions)> _shvagerTours = [];
+    private List<ShvagerBoardTheme> _shvagerTours = [];
     private Dictionary<int, List<ShvagerRow>> _shvagerRowsBySource = [];
     private ShvagerBoardModel? _board;
     private List<ShvagerSourceSummary> _shvagerSummaries = [];
@@ -373,12 +373,13 @@ else
             {
                 t.Number,
                 t.Title,
+                t.Stage,
                 Questions = t.Questions.OrderBy(q => q.OrderIndex).Select(q => new { q.Id, q.Number }).ToList()
             })
             .ToListAsync();
         _shvagerTours = tours
-            .Select(t => (string.IsNullOrWhiteSpace(t.Title) ? $"Тема {t.Number}" : t.Title,
-                (IReadOnlyList<(int Id, string Number)>)t.Questions.Select(q => (q.Id, q.Number)).ToList()))
+            .Select(t => new ShvagerBoardTheme(string.IsNullOrWhiteSpace(t.Title) ? $"Тема {t.Number}" : t.Title,
+                t.Questions.Select(q => (q.Id, q.Number)).ToList(), t.Stage))
             .ToList();
         _allQuestionIds = tours.SelectMany(t => t.Questions).Select(q => q.Id).ToHashSet();
 

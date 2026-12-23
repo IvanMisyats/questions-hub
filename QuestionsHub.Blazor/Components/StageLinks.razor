@@ -1,0 +1,28 @@
+@* Links to all stages of a Своя гра package, printed under every stage heading where the sidebar is hidden: a reader
+   anywhere in a long package is at most one stage away from them. *@
+@using QuestionsHub.Blazor.Utils
+
+@{
+    var stages = ShvagerStages.WithHeadings(Package.Tours).Where(t => t.Heading != null).ToList();
+}
+@if (stages.Count > 1)
+{
+    <nav class="stage-links d-lg-none" aria-label="Етапи">
+        @foreach (var (theme, stage) in stages)
+        {
+            var elementId = $"tour-{theme.Id}";
+            <a href="/package/@Package.Id#@elementId" class="stage-link @(theme.Id == CurrentThemeId ? "current" : "")"
+               aria-current="@(theme.Id == CurrentThemeId ? "true" : null)"
+               onclick="scrollToElement('@elementId'); return false;">@stage</a>
+        }
+    </nav>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public required Package Package { get; set; }
+
+    /// <summary>The first theme of the stage the links are printed under.</summary>
+    [Parameter, EditorRequired]
+    public required int CurrentThemeId { get; set; }
+}

@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure.Media;
+using QuestionsHub.Blazor.Utils;
 
 namespace QuestionsHub.Blazor.Infrastructure.Import;
 
@@ -126,6 +127,7 @@ public partial class PackageDbImporter
                     {
                         Number = TruncateWithWarning(tourDto.Number, 50, $"Номер туру {ImportDiagnostics.Label(tourDto.Number)}", parseResult.Warnings) ?? tourDto.Number,
                         Title = TruncateWithWarning(NullIfEmpty(tourDto.Title), 200, $"Назва теми {ImportDiagnostics.Label(tourDto.Number)}", parseResult.Warnings),
+                        Stage = TruncateWithWarning(NullIfEmpty(tourDto.Stage), ShvagerStages.MaxLength, $"Етап теми {ImportDiagnostics.Label(tourDto.Number)}", parseResult.Warnings),
                         OrderIndex = tourDto.OrderIndex,
                         Type = tourDto.Type,
                         Preamble = tourDto.Preamble,

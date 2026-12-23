@@ -21,6 +21,7 @@ public record ApiTourDto(
     int Id,
     string Number,
     string? Title,
+    string? Stage,
     string Type,
     string? Preamble,
     string? Comment,
