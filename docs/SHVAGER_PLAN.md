@@ -133,7 +133,7 @@ The page needs `Package.Type` (already loaded — the whole aggregate is fetched
 
 ### 9. Author statistics (`AuthorService`, `Authors.razor`, `EditorProfile.razor`)
 
-- Stats queries group by `Package.Type`: `/editors` columns — Автор | ЩДК: пакети | ЩДК: запитання | Своя гра: пакети | Своя гра: запитання; ranked by total questions. On narrow screens collapse to two combined columns with per-type detail in the cell.
+- Stats queries group by `Package.Type`: `/editors` columns — Автор | ЩДК: пакети | ЩДК: запитання | Своя гра: пакети | Своя гра: запитання; ranked by total packages, then total questions. On narrow screens collapse to two combined columns with per-type detail in the cell.
 - Profile: packages grouped into per-type sections; Shvager section links «Пакет → Тема «Назва»» for per-theme editors.
 
 ### 10. Branding

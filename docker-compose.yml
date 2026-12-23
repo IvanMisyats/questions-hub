@@ -71,6 +71,7 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    # JIT is off: the queries are short, so compiling one (up to 2 s) costs far more than it saves.
     command: >
       postgres
       -c shared_buffers=128MB
@@ -78,6 +79,7 @@ services:
       -c maintenance_work_mem=64MB
       -c effective_cache_size=256MB
       -c max_connections=20
+      -c jit=off
 
   db-setup:
     profiles: ["dev", "full"]

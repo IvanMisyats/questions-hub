@@ -365,6 +365,26 @@ EOF
 With only a handful of rows Postgres picks sequential scans whatever the indexes, so tiny tables prove
 nothing about indexes.
 
+## Query times at production size
+
+The dev database is too small to show a slow query. The daily `.qhub` export of the site (`BACKUPS.md`)
+holds everything the public pages count, and rebuilds a full-size database in under a minute:
+
+1. **A throwaway container with production's limits**, on its own port: copy the `command:` flags, `mem_limit` and
+   `cpus` of `postgres` from `infra/docker-compose.yml`, mount the two dictionaries as the compose file does, and run
+   `01-extensions.sql` and `03-fts-setup.sql` before the migrations. Without the limits a fast PC hides the problem.
+2. **A scratch console project** (see above) that calls `MigrateAsync`, reads `package.json` from each archive and adds
+   the packages through the `DbContext`. The import pipeline is not needed. Then run `ANALYZE`.
+3. **Call the real service** and log `RelationalEventId.CommandExecuted` for the time of each command. Pass
+   `Options=-c jit=off` in the connection string to compare a setting without restarting the server.
+4. **Before replacing a query**, keep the old method in the scratch project and compare the results in order, for every
+   kind of visitor (anonymous, verified, editor, owner, admin), with some packages archived and restricted.
+
+**Read the `JIT:` section at the end of `EXPLAIN ANALYZE`.** PostgreSQL compiles a query when its *estimated* cost passes
+100,000 (`jit_above_cost`) and optimises the compiled code fully above 500,000 (`jit_optimize_above_cost`), on every
+execution. A page can so become several times slower from one import to the next, with the same plan. The authors list
+went from 0.3 s to 2 s this way, 1.8 s of it JIT. The compose files set `jit=off`; a test container has it on.
+
 ## Import job artifacts
 
 Uploaded packages leave replayable artifacts under `uploads/jobs/{jobId}/` at the **repo

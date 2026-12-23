@@ -147,7 +147,7 @@ Full-text search across all published questions of **both game types** with Ukra
 ### 6. Authors List (Автори)
 **Route**: `/editors` (paginated)
 
-Public list of all authors with **per-type statistics** — separate columns for ЩДК (packages, questions) and Своя гра (packages, questions), ranked by total question count. Only content from published packages is counted.
+Public list of all authors with **per-type statistics** — separate columns for ЩДК (packages, questions) and Своя гра (packages, questions), ranked by total package count, then by total question count. Only content from published packages is counted.
 
 ### 7. Author Profile (Профіль автора)
 **Route**: `/editor/{id}`

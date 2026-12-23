@@ -78,6 +78,26 @@ These are first-line defenses before requests reach ASP.NET, which has its own p
 
 Cloudflare answers `403` with **error code 1010** to Python's default `User-Agent` (`Python-urllib/…`) — on every path, including `/api/v1` and `/mcp`. Scripts must send another User-Agent. curl, Node (Claude Code), httpx (Python MCP SDK), reqwest (Codex) and an empty User-Agent pass (checked 2026-10-10).
 
+## Response times per page
+
+The GraphQL Analytics API (`POST /client/v4/graphql`, dataset `httpRequestsAdaptiveGroups`) shows how long the origin
+took per path, without sending the site a single request:
+
+```graphql
+{ viewer { zones(filter: {zoneTag: "<zone id>"}) {
+  httpRequestsAdaptiveGroups(limit: 50, orderBy: [count_DESC], filter: {
+    datetime_geq: "<from>", datetime_leq: "<to>",
+    requestSource: "eyeball", clientRequestPath_like: "/editors%"
+  }) { count avg { originResponseDurationMs } dimensions { clientRequestPath edgeResponseStatus } }
+} } }
+```
+
+- **Always filter on `requestSource: "eyeball"`** (visitors). Without it, half of the rows are **504s that are not errors**:
+  Cloudflare's own lookups in the Early Hints cache (`earlyHintsCache`), logged as 504 when nothing is cached.
+- `499` means the visitor gave up waiting, `524` that the origin took longer than Cloudflare waits. Many 499s on one path
+  are the first sign of a slow page.
+- A duration of `-1` means that no answer came from the origin.
+
 ## Email (receiving and sending)
 
 Set up 2026-11-14 through the Cloudflare API MCP server (`https://mcp.cloudflare.com/mcp`, user scope, OAuth login).

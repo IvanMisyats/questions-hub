@@ -140,6 +140,7 @@ services:
     # The database is small (~70 MB), so shared_buffers already holds all of it. effective_cache_size
     # is only a planner hint for the OS cache actually available. Parallel workers are off: with
     # one CPU they add little speed but multiply the processes (and memory) of every heavy query.
+    # JIT is off: the queries are short, so compiling one (up to 2 s) costs far more than it saves.
     command: >
       postgres
       -c shared_buffers=128MB
@@ -148,6 +149,7 @@ services:
       -c effective_cache_size=1GB
       -c max_parallel_workers_per_gather=0
       -c max_connections=20
+      -c jit=off
 
   # One-shot: extensions -> app user/permissions -> full-text search config. Idempotent.
   db-setup:

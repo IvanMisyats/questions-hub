@@ -394,7 +394,7 @@ public class AuthorServiceTests : IDisposable
 
     #endregion
 
-    #region GetAuthorsWithCountsPaginated Tests - Regression Test
+    #region GetAuthorsWithCountsPaginated Tests
 
     [Fact]
     public async Task GetAuthorsWithCountsPaginated_AuthorWithQuestionsButNotEditor_IncludedInList()
@@ -422,6 +422,160 @@ public class AuthorServiceTests : IDisposable
         authorInList.Should().NotBeNull("author with questions should appear in the list");
         authorInList!.QuestionCount.Should().Be(7, "author should have 7 questions");
         authorInList.PackageCount.Should().Be(0, "author is not an editor");
+    }
+
+    private static PackageAccessContext CreateUserAccessContext(
+        string userId = "user", bool isEditor = false, bool hasVerifiedEmail = true) =>
+        new(IsAdmin: false, IsEditor: isEditor, HasVerifiedEmail: hasVerifiedEmail, UserId: userId);
+
+    private static Author NewAuthor(string lastName) => new() { FirstName = "Автор", LastName = lastName };
+
+    /// <summary>A package with one tour, holding as many questions as there are <paramref name="questionAuthors"/>.</summary>
+    private static Package NewPackage(Author[] tourEditors, Author[] questionAuthors, PackageType type = PackageType.Www) => new()
+    {
+        Title = "Пакет",
+        Type = type,
+        Status = PackageStatus.Published,
+        Tours =
+        [
+            new Tour
+            {
+                Number = "1",
+                Editors = [.. tourEditors],
+                Questions = [.. questionAuthors.Select(a => new Question { Number = "1", Text = "Т", Answer = "В", Authors = [a] })]
+            }
+        ]
+    };
+
+    private async Task Save(params Package[] packages)
+    {
+        using var context = _dbFactory.CreateDbContext();
+        context.Packages.AddRange(packages);
+        await context.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task GetAuthorsWithCountsPaginated_SplitsCountsByGameType()
+    {
+        var author = NewAuthor("Перший");
+        await Save(
+            NewPackage([author], [author, author]),
+            NewPackage([author], [author, author, author], PackageType.Shvager),
+            NewPackage([author], [], PackageType.Shvager));
+
+        var result = await _service.GetAuthorsWithCountsPaginated(CreateAnonymousAccessContext());
+
+        result.Items.Should().ContainSingle().Which.Should().BeEquivalentTo(new
+        {
+            author.Id, author.FullName,
+            WwwPackageCount = 1, WwwQuestionCount = 2, ShvagerPackageCount = 2, ShvagerQuestionCount = 3
+        });
+    }
+
+    [Fact]
+    public async Task GetAuthorsWithCountsPaginated_CountsAPackageOnce_HoweverManyOfItsPartsTheAuthorEdited()
+    {
+        var author = NewAuthor("Перший");
+        var package = NewPackage([author], []);
+        package.SharedEditors = true;
+        package.PackageEditors = [author];
+        package.Tours.Add(new Tour { Number = "2", Editors = [author] });
+        package.Tours.Add(new Tour { Number = "3", Blocks = [new Block { Editors = [author] }, new Block { OrderIndex = 1, Editors = [author] }] });
+        await Save(package);
+
+        var result = await _service.GetAuthorsWithCountsPaginated(CreateAnonymousAccessContext());
+
+        result.Items.Should().ContainSingle().Which.WwwPackageCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GetAuthorsWithCountsPaginated_CountsBlockEditors_AndPackageEditorsOnlyWhenShared()
+    {
+        var (block, shared, notShared) = (NewAuthor("Блоковий"), NewAuthor("Спільний"), NewAuthor("Зайвий"));
+        var withBlock = NewPackage([], []);
+        withBlock.Tours[0].Blocks = [new Block { Editors = [block] }];
+        var withShared = NewPackage([], []);
+        withShared.SharedEditors = true;
+        withShared.PackageEditors = [shared];
+        var withoutShared = NewPackage([], []);
+        withoutShared.PackageEditors = [notShared];
+        await Save(withBlock, withShared, withoutShared);
+
+        var result = await _service.GetAuthorsWithCountsPaginated(CreateAnonymousAccessContext());
+
+        result.Items.Select(a => (a.Id, a.PackageCount)).Should().BeEquivalentTo([(block.Id, 1), (shared.Id, 1)]);
+    }
+
+    [Theory]
+    [InlineData(PackageStatus.Draft)]
+    [InlineData(PackageStatus.Archived)]
+    public async Task GetAuthorsWithCountsPaginated_CountsPublishedPackagesOnly_ForAnAdminToo(PackageStatus status)
+    {
+        var (published, other) = (NewAuthor("Перший"), NewAuthor("Другий"));
+        var hidden = NewPackage([published, other], [published, other]);
+        hidden.Status = status;
+        await Save(NewPackage([published], [published]), hidden);
+
+        var result = await _service.GetAuthorsWithCountsPaginated(CreateAdminAccessContext());
+
+        var author = result.Items.Should().ContainSingle("an author without published content is not listed").Subject;
+        (author.Id, author.PackageCount, author.QuestionCount).Should().Be((published.Id, 1, 1));
+        result.TotalCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task GetAuthorsWithCountsPaginated_CountsOnlyPackagesTheUserMayOpen()
+    {
+        var author = NewAuthor("Перший");
+        var registered = NewPackage([author], [author]);
+        registered.AccessLevel = PackageAccessLevel.RegisteredOnly;
+        registered.OwnerId = "owner";
+        var editors = NewPackage([author], [author]);
+        editors.AccessLevel = PackageAccessLevel.EditorsOnly;
+        await Save(NewPackage([author], [author]), registered, editors);
+
+        async Task<(int, int)> CountsFor(PackageAccessContext access)
+        {
+            var item = (await _service.GetAuthorsWithCountsPaginated(access)).Items.Single();
+            return (item.PackageCount, item.QuestionCount);
+        }
+
+        (await CountsFor(CreateAnonymousAccessContext())).Should().Be((1, 1));
+        (await CountsFor(CreateUserAccessContext())).Should().Be((2, 2));
+        (await CountsFor(CreateUserAccessContext("owner", hasVerifiedEmail: false))).Should().Be((2, 2), "owners open their own packages");
+        (await CountsFor(CreateUserAccessContext(isEditor: true))).Should().Be((3, 3));
+        (await CountsFor(CreateAdminAccessContext())).Should().Be((3, 3));
+    }
+
+    [Fact]
+    public async Task GetAuthorsWithCountsPaginated_RanksByPackagesThenQuestions_AndPages()
+    {
+        var (packages, questions, fewer) = (NewAuthor("Я"), NewAuthor("Ю"), NewAuthor("А"));
+        await Save(
+            NewPackage([packages], []),
+            NewPackage([packages, questions, fewer], [questions, questions, fewer]));
+
+        var first = await _service.GetAuthorsWithCountsPaginated(CreateAnonymousAccessContext(), page: 1, pageSize: 2);
+        var last = await _service.GetAuthorsWithCountsPaginated(CreateAnonymousAccessContext(), page: 2, pageSize: 2);
+
+        first.Items.Select(a => a.Id).Should().Equal(packages.Id, questions.Id);
+        (first.TotalCount, first.HasNextPage).Should().Be((3, true));
+        last.Items.Select(a => a.Id).Should().Equal(fewer.Id);
+        (last.TotalCount, last.HasNextPage).Should().Be((3, false));
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(100_000_000)]
+    [InlineData(int.MaxValue)]
+    public async Task GetAuthorsWithCountsPaginated_PastTheLastPage_IsEmpty(int page)
+    {
+        await Save(NewPackage([NewAuthor("Перший")], []));
+
+        var result = await _service.GetAuthorsWithCountsPaginated(CreateAnonymousAccessContext(), page);
+
+        result.Items.Should().BeEmpty();
+        (result.TotalCount, result.HasNextPage).Should().Be((1, false));
     }
 
     #endregion

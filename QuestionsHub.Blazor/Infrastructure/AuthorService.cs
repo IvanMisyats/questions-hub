@@ -125,9 +125,12 @@ public class AuthorService
 
     /// <summary>
     /// Gets a paginated list of authors with their question and package counts.
-    /// Uses optimized database queries for better performance.
-    /// Sorted by package count descending, then by question count descending.
+    /// Sorted by package count descending, then by question count descending, then by name.
     /// </summary>
+    /// <remarks>
+    /// Everything is counted once, grouped by author, and combined in memory. Counting per author in
+    /// subqueries instead takes a hundred times longer: they run for every author, whatever the page.
+    /// </remarks>
     /// <param name="accessContext">User access context for filtering by access level.</param>
     /// <param name="page">Page number (1-based).</param>
     /// <param name="pageSize">Number of items per page.</param>
@@ -141,107 +144,80 @@ public class AuthorService
     {
         await using var context = await _dbContextFactory.CreateDbContextAsync();
 
-        // Build the base query for accessible packages based on access context
-        var accessiblePackageIds = GetAccessiblePackageIdsQuery(context, accessContext);
+        var packages = context.Packages
+            .Where(accessContext.GetAccessFilter())
+            .Where(p => p.Status == PackageStatus.Published);
 
-        // Build the query for authors with per-game-type counts
-        var query = context.Authors
-            .Select(a => new
-            {
-                a.Id,
-                a.FirstName,
-                a.LastName,
-                // Count questions from accessible published packages, split by game type
-                WwwQuestionCount = a.Questions.Count(q =>
-                    q.Tour.Package.Status == PackageStatus.Published &&
-                    q.Tour.Package.Type == PackageType.Www &&
-                    accessiblePackageIds.Contains(q.Tour.PackageId)),
-                ShvagerQuestionCount = a.Questions.Count(q =>
-                    q.Tour.Package.Status == PackageStatus.Published &&
-                    q.Tour.Package.Type == PackageType.Shvager &&
-                    accessiblePackageIds.Contains(q.Tour.PackageId)),
-                // Count unique packages from tours, blocks, and package-level editors, split by game type
-                WwwPackageCount = a.Tours
-                    .Where(t => t.Package.Status == PackageStatus.Published &&
-                               t.Package.Type == PackageType.Www &&
-                               accessiblePackageIds.Contains(t.PackageId))
-                    .Select(t => t.PackageId)
-                    .Union(a.Blocks
-                        .Where(b => b.Tour.Package.Status == PackageStatus.Published &&
-                                   b.Tour.Package.Type == PackageType.Www &&
-                                   accessiblePackageIds.Contains(b.Tour.PackageId))
-                        .Select(b => b.Tour.PackageId))
-                    .Union(a.Packages
-                        .Where(p => p.SharedEditors &&
-                                   p.Status == PackageStatus.Published &&
-                                   p.Type == PackageType.Www &&
-                                   accessiblePackageIds.Contains(p.Id))
-                        .Select(p => p.Id))
-                    .Distinct()
-                    .Count(),
-                // No Blocks union here: Своя гра packages cannot contain blocks (guarded at write paths)
-                ShvagerPackageCount = a.Tours
-                    .Where(t => t.Package.Status == PackageStatus.Published &&
-                               t.Package.Type == PackageType.Shvager &&
-                               accessiblePackageIds.Contains(t.PackageId))
-                    .Select(t => t.PackageId)
-                    .Union(a.Packages
-                        .Where(p => p.SharedEditors &&
-                                   p.Status == PackageStatus.Published &&
-                                   p.Type == PackageType.Shvager &&
-                                   accessiblePackageIds.Contains(p.Id))
-                        .Select(p => p.Id))
-                    .Distinct()
-                    .Count()
-            });
+        var questionCounts = await (
+                from p in packages
+                from t in p.Tours
+                from q in t.Questions
+                from a in q.Authors
+                group a by new { a.Id, p.Type } into g
+                select new { g.Key.Id, g.Key.Type, Count = g.Count() })
+            .ToDictionaryAsync(x => (x.Id, x.Type), x => x.Count);
 
-        // Apply search filter if provided
+        // Packages edited at any level: tour, block, or the whole package. Union drops the duplicates,
+        // so a package counts once however many of its tours the author edited.
+        var packageCounts = await (
+                from p in packages
+                from t in p.Tours
+                from e in t.Editors
+                select new { e.Id, p.Type, PackageId = p.Id })
+            .Union(
+                from p in packages
+                from t in p.Tours
+                from b in t.Blocks
+                from e in b.Editors
+                select new { e.Id, p.Type, PackageId = p.Id })
+            .Union(
+                from p in packages
+                where p.SharedEditors
+                from e in p.PackageEditors
+                select new { e.Id, p.Type, PackageId = p.Id })
+            .GroupBy(x => new { x.Id, x.Type })
+            .Select(g => new { g.Key.Id, g.Key.Type, Count = g.Count() })
+            .ToDictionaryAsync(x => (x.Id, x.Type), x => x.Count);
+
+        IQueryable<Author> authors = context.Authors;
         if (!string.IsNullOrWhiteSpace(searchQuery))
         {
             var trimmedQuery = searchQuery.Trim();
-            query = query.Where(a =>
+            authors = authors.Where(a =>
                 EF.Functions.ILike(a.FirstName, trimmedQuery + "%") ||
                 EF.Functions.ILike(a.LastName, trimmedQuery + "%") ||
                 EF.Functions.ILike(a.FirstName + " " + a.LastName, "%" + trimmedQuery + "%"));
         }
 
-        // Filter to only authors with accessible content
-        query = query.Where(a =>
-            a.WwwQuestionCount > 0 || a.WwwPackageCount > 0 ||
-            a.ShvagerQuestionCount > 0 || a.ShvagerPackageCount > 0);
-
-        // Get total count for pagination
-        var totalCount = await query.CountAsync();
-
-        // Sort by total package count first, then by total question count (both descending)
-        var orderedQuery = query
-            .OrderByDescending(a => a.WwwPackageCount + a.ShvagerPackageCount)
-            .ThenByDescending(a => a.WwwQuestionCount + a.ShvagerQuestionCount)
-            .ThenBy(a => a.LastName)
-            .ThenBy(a => a.FirstName);
-
-        // Apply pagination - fetch one extra item to detect if there's a next page
-        var items = await orderedQuery
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize + 1)
+        var names = await authors
+            .OrderBy(a => a.LastName)
+            .ThenBy(a => a.FirstName)
+            .Select(a => new { a.Id, a.FirstName, a.LastName })
             .ToListAsync();
 
-        var hasNextPage = items.Count > pageSize;
-        var resultItems = items
-            .Take(pageSize)
+        // Only authors with accessible content. The sort is stable: equal counts keep the name order above.
+        var ranked = names
             .Select(a => new AuthorListItem
             {
                 Id = a.Id,
                 FirstName = a.FirstName,
                 LastName = a.LastName,
-                WwwQuestionCount = a.WwwQuestionCount,
-                WwwPackageCount = a.WwwPackageCount,
-                ShvagerQuestionCount = a.ShvagerQuestionCount,
-                ShvagerPackageCount = a.ShvagerPackageCount
+                WwwQuestionCount = questionCounts.GetValueOrDefault((a.Id, PackageType.Www)),
+                WwwPackageCount = packageCounts.GetValueOrDefault((a.Id, PackageType.Www)),
+                ShvagerQuestionCount = questionCounts.GetValueOrDefault((a.Id, PackageType.Shvager)),
+                ShvagerPackageCount = packageCounts.GetValueOrDefault((a.Id, PackageType.Shvager))
             })
+            .Where(a => a.PackageCount > 0 || a.QuestionCount > 0)
+            .OrderByDescending(a => a.PackageCount)
+            .ThenByDescending(a => a.QuestionCount)
             .ToList();
 
-        return new AuthorListResult(resultItems, hasNextPage, totalCount);
+        // The page number comes from the URL: past the end is an empty page, however large the number
+        var offset = (int)Math.Min((page - 1L) * pageSize, ranked.Count);
+        return new AuthorListResult(
+            ranked.Skip(offset).Take(pageSize).ToList(),
+            hasNextPage: ranked.Count - offset > pageSize,
+            totalCount: ranked.Count);
     }
 
     /// <summary>
