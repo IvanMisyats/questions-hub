@@ -1,4 +1,5 @@
 using QuestionsHub.Blazor.Domain;
+using QuestionsHub.Blazor.Infrastructure.Telegram;
 
 namespace QuestionsHub.Blazor.Infrastructure.AgentApi;
 
@@ -52,6 +53,16 @@ public static class AgentApiNames
         TokenScope.Read => "read",
         TokenScope.ReadWrite => "readWrite",
         _ => throw new ArgumentOutOfRangeException(nameof(scope), scope, null)
+    };
+
+    /// <summary>The channel post of a publication; null = none was asked for, or nothing was published.</summary>
+    public static string Of(TelegramOutcome? outcome) => outcome switch
+    {
+        null => "off",
+        TelegramOutcome.Sent => "sent",
+        TelegramOutcome.NotConfigured => "notConfigured",
+        TelegramOutcome.Failed => "failed",
+        _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, null)
     };
 
     public static bool TryParse(string? value, out PackageStatus status) => TryParse(value, Of, out status);

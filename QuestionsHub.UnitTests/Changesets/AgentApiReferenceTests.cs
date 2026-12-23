@@ -1,8 +1,11 @@
 using System.Text.Json;
 using FluentAssertions;
+using QuestionsHub.Blazor.Controllers.Api.Manage;
+using QuestionsHub.Blazor.Infrastructure.AgentApi;
 using QuestionsHub.Blazor.Infrastructure.AgentApi.Changesets;
 using QuestionsHub.Blazor.Infrastructure.AgentApi.Mcp;
 using QuestionsHub.Blazor.Infrastructure.Results;
+using QuestionsHub.Blazor.Infrastructure.Telegram;
 using Xunit;
 
 namespace QuestionsHub.UnitTests.Changesets;
@@ -57,6 +60,14 @@ public class AgentApiReferenceTests
     {
         AgentApiReference.Instructions.Should().Contain("get_api_reference").And.Contain(AgentApiReference.ResourceUri)
             .And.Contain("dryRun").And.Contain("expectedVersion").And.Contain("requestId");
+    }
+
+    [Fact]
+    public void Instructions_AreShortEnoughForTheClients_AndStartWithThePointerToTheReference()
+    {
+        // The longer line endings: a build on Windows has them
+        AgentApiReference.Instructions.ReplaceLineEndings("\r\n").Length.Should().BeLessThanOrEqualTo(AgentApiReference.MaxInstructionsLength);
+        AgentApiReference.Instructions.ReplaceLineEndings("\n").Split('\n')[0].Should().Contain("get_api_reference");
     }
 
     [Fact]
@@ -145,6 +156,36 @@ public class AgentApiReferenceTests
             AgentApiReference.Text.Should().Contain($"| `teams[].{field}` |");
             AgentMcpTools.UploadDescription.Should().Contain(field);
         }
+    }
+
+    [Fact]
+    public void Publishing_IsDocumented_WhereAgentsLook()
+    {
+        AgentApiReference.Instructions.Should().Contain("publish_package only for a package the user asked to publish").And.Contain("'notify' has no default");
+
+        var section = AgentApiReference.Text[AgentApiReference.Text.IndexOf("### Publishing a draft", StringComparison.Ordinal)..];
+        section = section[..section.IndexOf("### Tournament results", StringComparison.Ordinal)];
+        section.Should().Contain("`POST /api/v1/manage/packages/{id}/publish`").And.Contain("MCP: `publish_package`");
+        foreach (var field in new[] { "notify", "expectedVersion", "ignoreWarnings" })
+            section.Should().Contain($"| `{field}` |");
+        foreach (var outcome in Enum.GetValues<TelegramOutcome>().Cast<TelegramOutcome?>().Append(null))
+        {
+            section.Should().Contain($"| `{AgentApiNames.Of(outcome)}` |");
+            AgentMcpTools.PublishDescription.Should().Contain(AgentApiNames.Of(outcome));
+        }
+
+        // The request of the example is accepted, and the response has the fields that the endpoint returns
+        using var request = JsonDocument.Parse(Between(section, "-d '", "'"));
+        PublishPackageRequest.Parse(request.RootElement).Notify.Should().BeFalse();
+        using var response = JsonDocument.Parse(Between(section, "```json", "```"));
+        response.RootElement.EnumerateObject().Select(p => p.Name).Should().Equal(
+            typeof(ManagePublishResponse).GetProperties().Select(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name)));
+    }
+
+    private static string Between(string text, string start, string end)
+    {
+        var from = text.IndexOf(start, StringComparison.Ordinal) + start.Length;
+        return text[from..text.IndexOf(end, from, StringComparison.Ordinal)];
     }
 
     [Fact]

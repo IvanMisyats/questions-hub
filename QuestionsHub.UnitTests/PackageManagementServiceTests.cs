@@ -30,6 +30,156 @@ public class PackageManagementServiceTests : IDisposable
         context.Database.EnsureDeleted();
     }
 
+    #region Package Tests
+
+    private static readonly DateTime Published = new(2026, 1, 17, 18, 5, 12, DateTimeKind.Utc);
+
+    /// <summary>
+    /// A draft as an editor's tab loaded it, and the same package after it was published and changed elsewhere.
+    /// </summary>
+    private async Task<Package> CreateDraftPublishedMeanwhile()
+    {
+        var page = await CreatePackage();
+
+        await using var context = _dbFactory.CreateDbContext();
+        var package = await context.Packages.SingleAsync(p => p.Id == page.Id);
+        package.Status = PackageStatus.Published;
+        package.PublicationDate = Published;
+        package.Title = "Назва з іншої вкладки";
+        package.Description = "Опис з іншої вкладки";
+        package.Preamble = "Преамбула з іншої вкладки";
+        package.AccessLevel = PackageAccessLevel.EditorsOnly;
+        package.PlayedFrom = new DateOnly(2025, 12, 20);
+        package.PlayedTo = new DateOnly(2025, 12, 21);
+        await context.SaveChangesAsync();
+        return page;
+    }
+
+    private async Task<Package> Stored(int packageId)
+    {
+        await using var context = _dbFactory.CreateDbContext();
+        return await context.Packages.AsNoTracking().SingleAsync(p => p.Id == packageId);
+    }
+
+    private static readonly PackageCard ChangedMeanwhile = new("Назва з іншої вкладки", "Опис з іншої вкладки", "Преамбула з іншої вкладки",
+        PackageAccessLevel.EditorsOnly, new DateOnly(2025, 12, 20), new DateOnly(2025, 12, 21));
+
+    public static TheoryData<Func<PackageCard, PackageCard>> CardEdits() => new()
+    {
+        card => card,
+        card => card with { Title = "Нова назва" },
+        card => card with { Description = "Опис" },
+        card => card with { Preamble = "Преамбула" },
+        card => card with { AccessLevel = PackageAccessLevel.RegisteredOnly },
+        card => card with { PlayedFrom = new DateOnly(2026, 2, 1) },
+        card => card with { PlayedTo = new DateOnly(2026, 2, 2) },
+        card => card with { Title = "Нова назва", Preamble = "", PlayedTo = new DateOnly(2026, 2, 2) }
+    };
+
+    [Theory]
+    [MemberData(nameof(CardEdits))]
+    public async Task SavePackageCard_FromAnOldTab_WritesOnlyWhatWasEditedThere(Func<PackageCard, PackageCard> edit)
+    {
+        var page = await CreateDraftPublishedMeanwhile();
+        var loaded = PackageCard.Of(page);
+
+        (await _service.SavePackageCard(page.Id, loaded, edit(loaded))).Success.Should().BeTrue();
+
+        // The same edit of what the package has now: everything else is as the other tab left it
+        var stored = await Stored(page.Id);
+        PackageCard.Of(stored).Should().Be(edit(ChangedMeanwhile));
+        stored.Status.Should().Be(PackageStatus.Published);
+        stored.PublicationDate.Should().Be(Published);
+    }
+
+    [Fact]
+    public async Task SavePackageCard_WritesAFieldThatWasCleared()
+    {
+        var page = await CreateDraftPublishedMeanwhile();
+        var loaded = ChangedMeanwhile;
+
+        (await _service.SavePackageCard(page.Id, loaded, loaded with { Description = null, PlayedFrom = null })).Success.Should().BeTrue();
+
+        PackageCard.Of(await Stored(page.Id)).Should().Be(ChangedMeanwhile with { Description = null, PlayedFrom = null });
+    }
+
+    [Fact]
+    public void PackageCard_SpacesAroundATextAreNotAnEdit()
+    {
+        var package = new Package { Title = " Пакет ", Description = "Опис" + Environment.NewLine, Preamble = null };
+        var loaded = PackageCard.Of(package);
+
+        package.Title = "Пакет";
+        package.Description = "  Опис";
+
+        PackageCard.Of(package).Should().Be(loaded).And.Be(new PackageCard("Пакет", "Опис", null, PackageAccessLevel.All, null, null));
+    }
+
+    [Fact]
+    public void PackageCard_UnsavedEdits_MoveToThePackageReadAgain_AndStayUnsaved()
+    {
+        var page = new Package { Title = "Стара назва", Preamble = "Стара преамбула" };
+        var loaded = PackageCard.Of(page);
+        page.Title = "Ще не збережена назва";
+        var readAgain = new Package { Title = "Стара назва", Preamble = "Нова преамбула", AccessLevel = PackageAccessLevel.EditorsOnly };
+
+        var nowLoaded = PackageCard.MoveEdits(page, loaded, readAgain);
+
+        nowLoaded.Should().Be(new PackageCard("Стара назва", null, "Нова преамбула", PackageAccessLevel.EditorsOnly, null, null));
+        PackageCard.Of(readAgain).Should().Be(nowLoaded with { Title = "Ще не збережена назва" });
+    }
+
+    [Theory]
+    [InlineData(PackageStatus.Draft)]
+    [InlineData(PackageStatus.Archived)]
+    public async Task SetStatus_WritesOnlyTheStatus_SoTheNextPublicationKeepsItsDate(PackageStatus status)
+    {
+        var page = await CreateDraftPublishedMeanwhile();
+
+        (await _service.SetStatus(page.Id, status)).Success.Should().BeTrue();
+
+        var stored = await Stored(page.Id);
+        stored.Status.Should().Be(status);
+        stored.PublicationDate.Should().Be(Published);
+    }
+
+    [Fact]
+    public async Task SetStatus_DoesNotPublish()
+    {
+        var package = await CreatePackage();
+
+        var publish = () => _service.SetStatus(package.Id, PackageStatus.Published);
+
+        await publish.Should().ThrowAsync<ArgumentException>();
+        (await Stored(package.Id)).Status.Should().Be(PackageStatus.Draft);
+    }
+
+    [Fact]
+    public async Task SetPublicationDate_WritesOnlyTheDate()
+    {
+        var page = await CreateDraftPublishedMeanwhile();
+        var date = new DateTime(2024, 5, 6, 7, 8, 0, DateTimeKind.Utc);
+
+        (await _service.SetPublicationDate(page.Id, date)).Success.Should().BeTrue();
+
+        var stored = await Stored(page.Id);
+        stored.PublicationDate.Should().Be(date);
+        stored.Status.Should().Be(PackageStatus.Published);
+
+        (await _service.SetPublicationDate(page.Id, null)).Success.Should().BeTrue();
+        (await Stored(page.Id)).PublicationDate.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ADeletedPackage_IsAFailure_NotASilentSuccess()
+    {
+        (await _service.SavePackageCard(404, ChangedMeanwhile, ChangedMeanwhile with { Title = "Немає" })).Success.Should().BeFalse();
+        (await _service.SetStatus(404, PackageStatus.Archived)).Success.Should().BeFalse();
+        (await _service.SetPublicationDate(404, null)).Success.Should().BeFalse();
+    }
+
+    #endregion
+
     #region Helper Methods
 
     private async Task<Package> CreatePackage(

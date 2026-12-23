@@ -112,5 +112,7 @@ warning means.
 ## 6. Finish
 
 - Links: `https://questions.com.ua/package/<id>` and the editor `https://questions.com.ua/manage/package/<id>`.
-- The package stays a **Draft**: Ivan publishes it in the UI (publishing posts to the Telegram channel).
+- The package stays a **Draft** unless the user asks to publish it. Then ask whether to post to the Telegram channel, check the content
+  and `accessLevel` with `get_package`, and call `publish_package` with that `notify` and the `version`. For several packages suggest
+  `notify: false` (each `true` is a separate post) and publish them in the wanted order: the last one comes first on the home page.
 - One-paragraph summary: what was imported, fixed, attached, and anything left for Ivan.

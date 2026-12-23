@@ -15,9 +15,10 @@
 @inject PackageManagementService PackageManagement
 @inject AccessControlService AccessControl
 @inject PackageListService PackageListService
-@inject TelegramNotificationService TelegramNotification
+@inject PackagePublisher Publisher
 @inject PackageResultsService PackageResults
 @inject IJSRuntime JS
+@inject ILogger<ManagePackageDetail> Logger
 
 <PageTitle>@(_package?.Title ?? "Новий пакет") - База українських запитань</PageTitle>
 
@@ -60,7 +61,7 @@
                 @if (_saveStatus != null)
                 {
                     <span class="text-muted">
-                        <Icon Name="@(_isSaving ? "arrow-repeat" : "check-circle")" Class="me-1" />
+                        <Icon Name="@(_isSaving || _isChangingStatus ? "arrow-repeat" : "check-circle")" Class="me-1" />
                         @_saveStatus
                     </span>
                 }
@@ -184,7 +185,7 @@
                     @if (_package.Status == PackageStatus.Published)
                     {
                         <label for="packagePublicationDate" class="mb-0">Опубліковано</label>
-                        <input type="datetime-local" class="form-control form-control-sm w-auto" id="packagePublicationDate"
+                        <input @key="_publicationDateInputKey" type="datetime-local" class="form-control form-control-sm w-auto" id="packagePublicationDate"
                                title="Дата публікації"
                                value="@(_package.PublicationDate?.ToLocalTime().ToString("yyyy-MM-ddTHH:mm"))"
                                @onchange="OnPublicationDateChanged" />
@@ -201,26 +202,32 @@
                 <div class="d-flex flex-wrap gap-2">
                     @if (_package.Status != PackageStatus.Draft)
                     {
-                        <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@_isSaving"
+                        <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@(_isSaving || _isChangingStatus)"
                                 @onclick="() => ChangeStatus(PackageStatus.Draft)">
                             <Icon Name="pencil" Class="me-1" />У чернетки
                         </button>
                     }
                     @if (_package.Status != PackageStatus.Archived)
                     {
-                        <button type="button" class="btn btn-outline-warning btn-sm" disabled="@_isSaving"
+                        <button type="button" class="btn btn-outline-warning btn-sm" disabled="@(_isSaving || _isChangingStatus)"
                                 @onclick="() => ChangeStatus(PackageStatus.Archived)">
                             <Icon Name="box" Class="me-1" />Архівувати
                         </button>
                     }
                     @if (_package.Status != PackageStatus.Published)
                     {
-                        <button type="button" class="btn btn-success btn-sm" disabled="@_isSaving"
+                        <button type="button" class="btn btn-success btn-sm" disabled="@(_isSaving || _isChangingStatus)"
                                 @onclick="() => ChangeStatus(PackageStatus.Published)">
                             <Icon Name="check" Class="me-1" />Опублікувати
                         </button>
                     }
                 </div>
+                @if (_publicationMessage != null)
+                {
+                    <div class="w-100 small" role="status">
+                        <Icon Name="exclamation-triangle" Class="text-warning me-1" />@_publicationMessage
+                    </div>
+                }
             </div>
         </div>
 
@@ -881,7 +888,7 @@
     </div>
 }
 
-<!-- Shvager Publish Warnings Modal -->
+<!-- Publish Warnings Modal -->
 @if (_showPublishWarningsModal)
 {
     <div class="modal fade show d-block" tabindex="-1" style="background-color: rgba(0,0,0,0.5);">
@@ -1221,9 +1228,14 @@
     private string? _userId;
     private bool _isSaving;
     private string? _saveStatus;
-    /// <summary>The user changed the start / end play date since the last save (see SavePackageAsync).</summary>
-    private bool _playedFromEdited;
-    private bool _playedToEdited;
+    private bool _isChangingStatus;
+    /// <summary>Shown next to the status buttons: why the status didn't change, or what to know about the change.</summary>
+    private string? _publicationMessage;
+    private Guid _publicationDateInputKey = Guid.NewGuid();
+    /// <summary>The package card as this page loaded or last saved it: the difference from it is what the user has edited.</summary>
+    private PackageCard? _savedCard;
+    /// <summary>Held while the card is saved or read again, so that neither works with a card the other has just replaced.</summary>
+    private readonly SemaphoreSlim _cardLock = new(1, 1);
     private bool _isExporting;
 
     // Accordion state
@@ -1250,9 +1262,9 @@
     private Tour? _editingTour;
     private string? _questionSaveStatus;
 
-    // Shvager publish warnings modal
+    // Publish warnings modal
     private bool _showPublishWarningsModal;
-    private List<string> _publishWarnings = [];
+    private IReadOnlyList<string> _publishWarnings = [];
 
     // Results sources
     private List<ResultsSourceInfo> _resultsSources = [];
@@ -1846,6 +1858,7 @@
 
                 context.Packages.Add(_package);
                 await context.SaveChangesAsync();
+                _savedCard = PackageCard.Of(_package);
 
                 // Redirect to the new package's URL
                 Navigation.NavigateTo($"/manage/package/{_package.Id}", forceLoad: true, replace: true);
@@ -1877,6 +1890,8 @@
                 }
                 else
                 {
+                    _savedCard = PackageCard.Of(_package);
+
                     // Expand first tour by default
                     if (_package.Tours.Count > 0)
                     {
@@ -1900,53 +1915,40 @@
         }
     }
 
+    /// <summary>
+    /// Saves what was edited in the package card since it was loaded or last saved. After a failure the edits stay unsaved ones,
+    /// so the next field that loses focus saves them too.
+    /// </summary>
     private async Task SavePackageAsync()
     {
-        if (_package == null) return;
-
-        _isSaving = true;
-        _saveStatus = "Збереження...";
-        StateHasChanged();
-
+        await _cardLock.WaitAsync();
         try
         {
-            // Trim whitespaces from text fields
-            _package.Title = _package.Title.Trim();
-            _package.Description = _package.Description?.Trim();
-            _package.Preamble = _package.Preamble?.Trim();
+            if (_package == null || _savedCard == null) return;
 
-            await using var context = await DbContextFactory.CreateDbContextAsync();
-            var dbPackage = await context.Packages.FindAsync(_package.Id);
-            if (dbPackage != null)
+            // Show the texts as they are saved: trimmed
+            var card = PackageCard.Of(_package);
+            _package.Title = card.Title;
+            _package.Description = card.Description;
+            _package.Preamble = card.Preamble;
+            if (card == _savedCard) return;
+
+            _isSaving = true;
+            _saveStatus = "Збереження...";
+            StateHasChanged();
+
+            var result = await PackageManagement.SavePackageCard(_package.Id, _savedCard, card);
+            if (result.Success)
             {
-                dbPackage.Title = _package.Title;
-                dbPackage.Description = _package.Description;
-                dbPackage.Preamble = _package.Preamble;
-                // Each date only when edited here: loading results (here or through the agent API)
-                // fills empty dates on the server, and a stale in-memory null must not undo that
-                if (_playedFromEdited)
-                {
-                    dbPackage.PlayedFrom = _package.PlayedFrom;
-                }
-                if (_playedToEdited)
-                {
-                    dbPackage.PlayedTo = _package.PlayedTo;
-                }
-                dbPackage.Status = _package.Status;
-                dbPackage.AccessLevel = _package.AccessLevel;
-                await context.SaveChangesAsync();
-                _playedFromEdited = false;
-                _playedToEdited = false;
+                _savedCard = card;
             }
-            _saveStatus = "Збережено";
-        }
-        catch
-        {
-            _saveStatus = "Помилка збереження";
+
+            _saveStatus = result.Success ? "Збережено" : "Помилка збереження";
         }
         finally
         {
             _isSaving = false;
+            _cardLock.Release();
             StateHasChanged();
         }
     }
@@ -2125,7 +2127,6 @@
 
     private void OnPlayedFromChanged(ChangeEventArgs e)
     {
-        _playedFromEdited = true;
         if (DateOnly.TryParse(e.Value?.ToString(), out var date))
         {
             _package!.PlayedFrom = date;
@@ -2138,7 +2139,6 @@
 
     private void OnPlayedToChanged(ChangeEventArgs e)
     {
-        _playedToEdited = true;
         if (DateOnly.TryParse(e.Value?.ToString(), out var date))
         {
             _package!.PlayedTo = date;
@@ -2153,92 +2153,116 @@
     {
         if (_package == null || _package.Status == newStatus) return;
 
-        // Soft validation on publishing a Своя гра package: warn (don't block) about
-        // incomplete themes. Status is applied only after the user confirms.
-        if (newStatus == PackageStatus.Published && IsShvager)
+        if (newStatus == PackageStatus.Published)
         {
-            var warnings = GetShvagerPublishWarnings();
-            if (warnings.Count > 0)
-            {
-                _publishWarnings = warnings;
-                _showPublishWarningsModal = true;
-                return;
-            }
+            await Publish(ignoreWarnings: false);
         }
-
-        await ApplyStatusChange(newStatus);
-    }
-
-    private async Task ApplyStatusChange(PackageStatus newStatus)
-    {
-        if (_package == null) return;
-
-        var wasPublished = _package.Status == PackageStatus.Published;
-        var willBePublished = newStatus == PackageStatus.Published;
-        _package.Status = newStatus;
-
-        // Auto-set publication date when publishing for the first time
-        if (newStatus == PackageStatus.Published && !_package.PublicationDate.HasValue)
+        else
         {
-            _package.PublicationDate = DateTime.UtcNow;
-        }
-
-        await SavePackageWithPublicationDateAsync();
-
-        // Invalidate cache when package is published or unpublished
-        if (wasPublished != willBePublished)
-        {
-            PackageListService.InvalidateCache();
-            TagService.InvalidatePopularTagsCache();
-        }
-
-        // Notify Telegram channel on first publish
-        if (!wasPublished && willBePublished)
-        {
-            await TelegramNotification.NotifyPackagePublished(_package.Id);
+            await Withdraw(newStatus);
         }
     }
 
     /// <summary>
-    /// Collects non-blocking warnings for publishing a Своя гра package:
-    /// themes without a title, themes with a non-canonical question count (≠5), and stages that look unintended.
-    /// Reserve themes are exempt from the count warning — they hold however many substitutes
-    /// the editors printed (see <see cref="ShvagerValues.IsReserveTheme"/>).
+    /// Publishes the package, from the archive too, and posts to the Telegram channel. The page takes the new status and date
+    /// from the result, so it shows what the database has whatever it knew before. Publish warnings open the dialog, whose
+    /// confirmation comes back here with <paramref name="ignoreWarnings"/>.
     /// </summary>
-    private List<string> GetShvagerPublishWarnings()
+    private async Task Publish(bool ignoreWarnings)
     {
-        var warnings = new List<string>();
-        if (_package == null) return warnings;
+        // A second click while the first one is being handled would only report "already published"
+        if (_package == null || _isChangingStatus) return;
 
-        foreach (var theme in _package.Tours.OrderBy(t => t.OrderIndex))
+        _isChangingStatus = true;
+        _publicationMessage = null;
+        _saveStatus = "Публікація...";
+        StateHasChanged();
+
+        try
         {
-            if (string.IsNullOrWhiteSpace(theme.Title))
+            var access = await AccessControl.GetPackageAccessContext();
+            var result = await Publisher.Publish(_package.Id,
+                new PublishOptions(Notify: true, IgnoreWarnings: ignoreWarnings, AllowArchived: true), access.CanEditPackage);
+
+            if (result.Package is { } published)
             {
-                warnings.Add($"Тема {theme.Number} не має назви");
+                _package.Status = PackageStatus.Published;
+                _package.PublicationDate = published.PublicationDate;
             }
 
-            if (theme.Questions.Count != 5
-                && !ShvagerValues.IsReserveTheme(theme.Questions.Select(q => q.Number)))
+            if (result.Outcome == PublishOutcome.HasWarnings)
             {
-                warnings.Add($"{theme.ThemeDisplayName}: {theme.Questions.Count} запитань замість 5");
+                _publishWarnings = result.Warnings;
+                _showPublishWarningsModal = true;
             }
+
+            _publicationMessage = PublicationMessage(result);
+            _saveStatus = result.Outcome == PublishOutcome.Published ? "Опубліковано" : null;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Publishing package {PackageId} from the editor failed", _package.Id);
+            _publicationMessage = "Не вдалося опублікувати пакет. Спробуйте ще раз.";
+            _saveStatus = null;
+        }
+        finally
+        {
+            _isChangingStatus = false;
+            StateHasChanged();
+        }
+    }
+
+    private static string? PublicationMessage(PublishResult result) => result.Outcome switch
+    {
+        PublishOutcome.Published when result.Notification == TelegramOutcome.Failed =>
+            "Пакет опубліковано, але Telegram не підтвердив повідомлення. Перевірте канал.",
+        PublishOutcome.Published or PublishOutcome.HasWarnings => null,
+        PublishOutcome.AlreadyPublished =>
+            "Пакет уже було опубліковано (в іншій вкладці або агентом). Зараз нічого не змінено, повідомлення в Telegram не надіслано.",
+        PublishOutcome.PackageBusy =>
+            "Пакет зараз змінює агент або завантаження результатів, тому його не опубліковано. Спробуйте ще раз за кілька секунд.",
+        PublishOutcome.NotFound => "Пакет видалено, або ви більше не можете його редагувати.",
+        _ => "Не вдалося опублікувати пакет. Спробуйте ще раз."
+    };
+
+    /// <summary>Returns the package to the drafts or archives it.</summary>
+    private async Task Withdraw(PackageStatus newStatus)
+    {
+        if (_package == null || _isChangingStatus) return;
+
+        _isChangingStatus = true;
+        _publicationMessage = null;
+        _saveStatus = "Збереження...";
+        StateHasChanged();
+
+        var result = await PackageManagement.SetStatus(_package.Id, newStatus);
+        if (result.Success)
+        {
+            _package.Status = newStatus;
+
+            // Always: the package may have been public although this page didn't know it
+            PackageListService.InvalidateCache();
+            TagService.InvalidatePopularTagsCache();
+        }
+        else
+        {
+            _publicationMessage = "Не вдалося змінити статус пакета. Спробуйте ще раз.";
         }
 
-        warnings.AddRange(StageWarnings);
-        return warnings;
+        _saveStatus = result.Success ? "Збережено" : null;
+        _isChangingStatus = false;
     }
 
     private async Task ConfirmPublishWithWarnings()
     {
         _showPublishWarningsModal = false;
         _publishWarnings = [];
-        await ApplyStatusChange(PackageStatus.Published);
-        StateHasChanged();
+        await Publish(ignoreWarnings: true);
     }
 
     private void CancelPublishWithWarnings()
     {
-        // Status was never changed — just close the modal
+        // Nothing was published — just close the modal
         _showPublishWarningsModal = false;
         _publishWarnings = [];
     }
@@ -2247,47 +2271,25 @@
     {
         if (_package == null) return;
 
-        if (DateTime.TryParse(e.Value?.ToString(), out var localDate))
-        {
-            _package.PublicationDate = localDate.ToUniversalTime();
-        }
-        else
-        {
-            _package.PublicationDate = null;
-        }
-
-        await SavePackageWithPublicationDateAsync();
-    }
-
-    private async Task SavePackageWithPublicationDateAsync()
-    {
-        if (_package == null) return;
+        DateTime? date = DateTime.TryParse(e.Value?.ToString(), out var localDate) ? localDate.ToUniversalTime() : null;
 
         _isSaving = true;
         _saveStatus = "Збереження...";
         StateHasChanged();
 
-        try
+        var result = await PackageManagement.SetPublicationDate(_package.Id, date);
+        if (result.Success)
         {
-            await using var context = await DbContextFactory.CreateDbContextAsync();
-            var dbPackage = await context.Packages.FindAsync(_package.Id);
-            if (dbPackage != null)
-            {
-                dbPackage.Status = _package.Status;
-                dbPackage.PublicationDate = _package.PublicationDate;
-                await context.SaveChangesAsync();
-            }
-            _saveStatus = "Збережено";
+            _package.PublicationDate = date;
         }
-        catch
+        else
         {
-            _saveStatus = "Помилка збереження";
+            // A new input: the old one would go on showing the date that wasn't saved
+            _publicationDateInputKey = Guid.NewGuid();
         }
-        finally
-        {
-            _isSaving = false;
-            StateHasChanged();
-        }
+
+        _saveStatus = result.Success ? "Збережено" : "Помилка збереження";
+        _isSaving = false;
     }
 
     /// <summary>
@@ -3378,9 +3380,23 @@
         StateHasChanged();
     }
 
+    /// <summary>Reads the package again. What was edited in the package card and isn't saved yet stays on the page.</summary>
     private async Task ReloadPackageData()
     {
-        if (_package == null) return;
+        await _cardLock.WaitAsync();
+        try
+        {
+            await ReadPackageAgain();
+        }
+        finally
+        {
+            _cardLock.Release();
+        }
+    }
+
+    private async Task ReadPackageAgain()
+    {
+        if (_package == null || _savedCard == null) return;
 
         await using var context = await DbContextFactory.CreateDbContextAsync();
         var reloadedPackage = await context.Packages
@@ -3399,6 +3415,7 @@
 
         if (reloadedPackage != null)
         {
+            _savedCard = PackageCard.MoveEdits(_package, _savedCard, reloadedPackage);
             _package = reloadedPackage;
         }
     }
@@ -3824,25 +3841,41 @@
         if (_package != null)
         {
             _resultsSources = await PackageResults.GetSourcesForPackage(_package.Id);
-
-            // A load fills empty play dates from the tournament: show them (unless the user is mid-edit)
-            if (_package.PlayedFrom == null && _package.PlayedTo == null && !_playedFromEdited && !_playedToEdited)
-            {
-                await using var context = await DbContextFactory.CreateDbContextAsync();
-                var dates = await context.Packages
-                    .Where(p => p.Id == _package.Id)
-                    .Select(p => new { p.PlayedFrom, p.PlayedTo })
-                    .FirstOrDefaultAsync();
-                if (dates?.PlayedFrom != null)
-                {
-                    _package.PlayedFrom = dates.PlayedFrom;
-                    _package.PlayedTo = dates.PlayedTo;
-                }
-            }
+            await ShowFilledPlayDates(_package.Id);
         }
 
         StateHasChanged();
     }
+
+    /// <summary>A results load fills empty play dates from the tournament: shows them, unless the user has edited the dates.</summary>
+    private async Task ShowFilledPlayDates(int packageId)
+    {
+        await _cardLock.WaitAsync();
+        try
+        {
+            if (!PlayDatesAreEmpty()) return;
+
+            await using var context = await DbContextFactory.CreateDbContextAsync();
+            var dates = await context.Packages
+                .Where(p => p.Id == packageId)
+                .Select(p => new { p.PlayedFrom, p.PlayedTo })
+                .FirstOrDefaultAsync();
+            // Asked again: the user may have entered a date while the database was read
+            if (dates?.PlayedFrom == null || !PlayDatesAreEmpty()) return;
+
+            _package!.PlayedFrom = dates.PlayedFrom;
+            _package.PlayedTo = dates.PlayedTo;
+            _savedCard = _savedCard! with { PlayedFrom = dates.PlayedFrom, PlayedTo = dates.PlayedTo };
+        }
+        finally
+        {
+            _cardLock.Release();
+        }
+    }
+
+    /// <summary>Both play dates are empty, and were when the card was loaded or last saved.</summary>
+    private bool PlayDatesAreEmpty() =>
+        _package is { PlayedFrom: null, PlayedTo: null } && _savedCard is { PlayedFrom: null, PlayedTo: null };
 
     #endregion
 }

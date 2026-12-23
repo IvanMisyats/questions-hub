@@ -225,12 +225,18 @@ Captured 2026-11-09 (static public pages for iOS before 16.4).
     while its element is the same (`create`) and lets no drag start during a save (`save`).
   - To run several scripts at once, give each its own user and packages. Seed a package with one SQL call (a `DO` block):
     every `docker exec` takes a noticeable part of a second.
+- **Sign-ins are limited to 5 requests a minute per IP** (`/api/Auth/*`, `RateLimits:IpAuthPerMinute`), and registering counts too. Scripts run
+  back to back get a `429` page, whose URL also passes a "no longer on the login page" check; the editor page then never loads its script.
+  Start the app with `RateLimits__IpAuthPerMinute=1000`.
+- **`Tab` doesn't leave a date field:** it moves between day, month and year. Use `locator.blur()` to trigger a save on blur.
 - **Check what JS rebuilds, not only the server HTML.** `home-filters.js` redraws the home pagination
   after a filter change. Its links once pointed to `/2`, which returns 404, while the server-rendered
   links were fine. After clicking a filter, check the links again.
 
 ## Integration tests
 
+- **Build the whole solution before a commit** (`dotnet build` in the repo root), not one test project: a changed constructor compiles in the
+  project you build and breaks the other one, which builds the same class by hand.
 - They **skip silently** (they don't fail) when Docker isn't running. Docker Desktop is often stopped on
   this PC: start it, and wait until `docker info` answers before trusting a green run. The dev DB
   container `questions-hub-db` comes up with it.
@@ -286,6 +292,16 @@ the page from both sites and compare the visible text. Before comparing, drop wh
 `b-…` scoped-CSS attributes, the hash in `icons.<hash>.svg`, HTML comments, whitespace between tags; then `html.unescape`. An
 empty diff on a page with real data says more than a green fixture test. One request per page is enough: don't loop over the live site.
 
+## Telegram: a local run must not post
+
+The channel id in `appsettings.json` is the real one, so only an empty bot token keeps a local run silent. «Опублікувати» in the editor always
+posts. Before a run that publishes, check that no token is configured (`dotnet user-secrets list`, the environment), or start the app with
+`Telegram__BotToken=` and `Telegram__ChannelId=@no_such_channel`. With `--Logging:LogLevel:QuestionsHub.Blazor.Infrastructure.Telegram=Debug` (an
+argument of the app: bash can't export a variable with dots in its name) every attempt logs "Telegram bot token is not configured": counting these lines counts the posts that a server with a token would have sent.
+
+The integration tests can't post: `QuestionsHubAppFactory` sets an empty token and a dummy channel, and its Telegram client has no network.
+A test that needs an answer from Telegram registers a `TelegramStub`.
+
 ## End-to-end check with real production packages
 
 Captured 2026-12-14 (Своя гра results). Real content exercises what fixtures don't, without touching production:
@@ -306,8 +322,11 @@ Captured 2026-12-14 (Своя гра results). Real content exercises what fixtu
 3. **Import** each file into the local app: `curl -H "Authorization: Bearer $RAW" -F "file=@p<ID>.qhub" -F gameType=shvager http://localhost:5018/api/v1/manage/imports`.
    The job id is **`jobId`**; **at most 3 unfinished imports** per user (a 4th gets 429) — wait, then
    upload the rest. `GET /api/v1/manage/imports` lists the jobs with their `packageId`.
+   In a package made up for a test, give editors and authors names of letters only: the import leaves out a name with a digit.
 4. Imports are **drafts** (invisible to anonymous curl): publish them for the check with
-   `UPDATE "Packages" SET "Status"=1, "PublicationDate"=now() WHERE "Id" IN (…);` (`Status` 1 = Published).
+   `curl -X POST -H "Authorization: Bearer $RAW" -H "Content-Type: application/json" -d '{"notify":false}' http://localhost:5018/api/v1/manage/packages/<id>/publish`
+   (a package with publish warnings also needs `"ignoreWarnings":true`). A plain SQL `UPDATE` of the status leaves the cached editors filter and
+   popular tags stale for an hour.
 5. Attach results / exercise the feature through the same agent API, then curl the public pages
    (`html.unescape` the HTML before searching — C# expressions are entity-encoded).
 

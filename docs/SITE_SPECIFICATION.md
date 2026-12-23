@@ -197,7 +197,7 @@ Single-page editor; the header shows the package's type badge. Common to both ty
 - Question editor modal: value (read-only), Text, Answer, Залік, Незалік, **Форма**, Comment + media, Source, handout text/media, authors (no HostInstructions)
 - **Soft validation on publish**: warnings (non-blocking) for themes without a title, themes with ≠5 questions. A **reserve theme is exempt from the count warning** — a theme holding at least one range-valued question holds however many substitutes the editors printed. Same rule at import time (`ShvagerValues.IsReserveTheme`); an empty theme is never a reserve theme, so it still warns. Themes before the first stage and stages with the same name are warned about too, also above the list of themes
 
-**Package Status**: Draft (owner/admin only) → Published (visible per access level) → Archived (hidden from lists, direct link only). The editor shows a publication bar in the package card's footer: the current state (and publication date — editable only while Published) plus one button per status the package can move to (Опублікувати / Архівувати / У чернетки).
+**Package Status**: Draft (owner/admin only) → Published (visible per access level) → Archived (hidden from lists, direct link only). The editor shows a publication bar in the package card's footer: the current state (and publication date — editable only while Published) plus one button per status the package can move to (Опублікувати / Архівувати / У чернетки). The first publication sets the date; publishing again from the drafts or the archive keeps it. Publish warnings open a dialog, which doesn't block: a ЩДК package or tour without questions, and for Своя гра the soft validation above and a package without themes. Under the buttons the bar says why a package wasn't published, or that it already was (in another tab or by an agent). An agent can publish a draft too, but not archive a package or return it to the drafts ([API.md](API.md) → "Publishing a draft").
 
 **Deleting tours/themes/blocks** asks for confirmation only when there is something to lose: a tour/theme or block with no questions and an empty preamble is deleted immediately.
 
@@ -247,7 +247,7 @@ Internal (cookie-auth) endpoints: `/api/packages/search` (home filters, incl. `t
 
 ### 16. Notifications
 
-Telegram notification on package publish includes the package's game type.
+Publishing a package posts to the site's Telegram channel; the message includes the game type. «Опублікувати» in the editor always posts, also when the package is published again; an agent has to choose (`notify`). One publication gives one post at most, and only after the package was saved. A failed post doesn't undo the publication: the editor and the API report it, and it isn't sent again.
 
 ### 17. Database Seeding
 

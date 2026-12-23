@@ -90,6 +90,23 @@ public record ManageQuestionDto(
     string? Source,
     IReadOnlyList<ManageAuthorDto> Authors);
 
+/// <summary>The answer to <c>POST /api/v1/manage/packages/{id}/publish</c>.</summary>
+/// <param name="AccessLevel">Who can open the package now that it is published.</param>
+/// <param name="Changed">False when the package was already published: this call wrote and posted nothing.</param>
+/// <param name="Notification">
+/// This call's Telegram post: <c>off</c>, <c>sent</c>, <c>notConfigured</c> or <c>failed</c> (the package is published).
+/// </param>
+/// <param name="Warnings">The publish warnings that <c>ignoreWarnings</c> overrode.</param>
+public record ManagePublishResponse(
+    int Id,
+    string Title,
+    string Status,
+    string AccessLevel,
+    DateTime? PublicationDate,
+    bool Changed,
+    string Notification,
+    IReadOnlyList<string> Warnings);
+
 /// <summary>
 /// A tournament-results source of a package (<c>/api/v1/manage/packages/{id}/results</c>). A failed load
 /// is reported in <see cref="LoadError"/> (and <see cref="ResultsAvailableAfter"/> for an embargo), not as an

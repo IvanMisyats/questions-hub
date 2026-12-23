@@ -11,7 +11,6 @@ Security findings are **not** listed here: this repository is public, so open vu
    - Import through MCP: the user's agent converts a local DOCX to `.qhub` following the spec, and the package is uploaded as a Draft.
    - Design sketch: `AGENT_API_PLAN.md` → "Next feature".
 2. **Agent API follow-ups** (`AGENT_API_PLAN.md` → "Deferred / follow-ups")
-   - **Publish a draft**, with or without the Telegram post: the next agent API feature. Spec: `PUBLISH_API_PLAN.md`.
    - Revert a changeset. The audit already stores before/after values and snapshots of deleted entities.
    - Orphan author/tag cleanup after changesets.
    - Per-entity REST endpoints, if a UI client ever needs them.

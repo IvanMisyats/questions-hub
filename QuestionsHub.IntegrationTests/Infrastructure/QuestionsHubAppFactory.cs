@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using QuestionsHub.Blazor.Data;
+using QuestionsHub.Blazor.Infrastructure.Telegram;
 
 namespace QuestionsHub.IntegrationTests.Infrastructure;
 
@@ -15,7 +16,8 @@ namespace QuestionsHub.IntegrationTests.Infrastructure;
 /// Runs in the Development environment (relative media/keys folders, permissive AllowedHosts) and
 /// trusts <c>X-Forwarded-For</c> like production (<c>ASPNETCORE_FORWARDEDHEADERS_ENABLED</c>), so
 /// tests can simulate client IPs. All settings are per host — nothing is written to the process
-/// environment.
+/// environment. Telegram has no token, no real channel and no network: a test that wants to see the
+/// messages registers a <see cref="TelegramStub"/>.
 /// </summary>
 public sealed class QuestionsHubAppFactory : WebApplicationFactory<Program>
 {
@@ -40,6 +42,9 @@ public sealed class QuestionsHubAppFactory : WebApplicationFactory<Program>
         {
             ["AdminCredentials:Email"] = "admin@test.local",
             ["AdminCredentials:Password"] = "TestAdmin123!",
+            // Whatever the developer's machine is configured with
+            ["Telegram:BotToken"] = "",
+            ["Telegram:ChannelId"] = "@test_channel",
         };
     }
 
@@ -58,6 +63,9 @@ public sealed class QuestionsHubAppFactory : WebApplicationFactory<Program>
 
             // Test-only probe controllers (e.g. AgentPolicyProbeController) from this assembly.
             services.AddControllers().AddApplicationPart(typeof(QuestionsHubAppFactory).Assembly);
+
+            services.AddHttpClient(TelegramNotificationService.HttpClientName)
+                .ConfigurePrimaryHttpMessageHandler(() => new NoTelegram());
 
             _configureServices?.Invoke(services);
         });

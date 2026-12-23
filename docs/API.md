@@ -343,7 +343,7 @@ Authorization: Bearer qh_pat_…
 | Nginx | Per IP | 150 req/min on `/api/v1/manage/` and `/mcp` (burst 50) |
 | ASP.NET, before authentication | Per IP | 150 req/min |
 | ASP.NET, after authentication | Per token | 120 requests/min (except exports) |
-| Shared write budget | Per token | 40 calls/min across changesets (applies **and** dry runs), media uploads (one each, its changeset included), results attach/upload/replace/reload/delete and draft deletions, REST and MCP combined |
+| Shared write budget | Per token | 40 calls/min across changesets (applies **and** dry runs), media uploads (one each, its changeset included), results attach/upload/replace/reload/delete, draft deletions and publications, REST and MCP combined |
 | Media uploads in progress | Per user (all tokens share it) and per server | At most 2 per user and 4 on the server at once (`429` / `503`, `Retry-After: 5`); the body must arrive within 10 minutes (`408`) |
 | Import uploads | Per user (all tokens share it) | 10/hour, counted only for uploads that pass the checks (scope, package list, unfinished jobs); at most 3 unfinished jobs (queued, running, waiting for retry, or still uploading) |
 | Exports | Per token | 60/min on `GET /packages/{id}/export` (304s included), instead of the 120/min budget |
@@ -358,6 +358,7 @@ Authorization: Bearer qh_pat_…
 | `GET /api/v1/manage/packages?status=&search=&page=&pageSize=` | read | Packages the token can edit (drafts included), newest first; `status` = `draft`/`published`/`archived`; `search` = part of the title (case-insensitive); `pageSize` ≤ 50 |
 | `GET /api/v1/manage/packages/{id}` | read | The full editable tree and its `version` |
 | `DELETE /api/v1/manage/packages/{id}?expectedVersion=` | readWrite | Delete a **draft** permanently, with its media, import job and history (see [Deleting a draft](#deleting-a-draft)) |
+| `POST /api/v1/manage/packages/{id}/publish` | readWrite | Publish a **draft**, with or without a post to the Telegram channel (see [Publishing a draft](#publishing-a-draft)) |
 | `GET /api/v1/manage/packages/{id}/export` | read | The package as a `.qhub` archive (see [Export](#export-qhub)) |
 | `POST /api/v1/manage/imports` | readWrite, unrestricted | Upload a DOCX or `.qhub` → 202 with the import job and `Location` |
 | `GET /api/v1/manage/imports/{jobId}` | read, unrestricted | The user's import job (admins too: owner only) |
@@ -419,7 +420,7 @@ Exactly one `file` (`.docx` or `.qhub`, ≤ 50 MiB) and one `gameType` (`www`/`s
 
 The **202** response and polling `GET /imports/{jobId}` return `jobId`, `fileName`, `requestedGameType`, `status`, `currentStep`, `progress`, `createdAt`, `startedAt`, `finishedAt`, `nextRetryAt`, `packageId`, `errorMessage`, and `warnings` (always a string array). Dates are UTC. Poll the `Location` every few seconds until `succeeded` or `failed`; `queued`, `running` and `retrying` are unfinished. `retrying` means a failed attempt has a retry scheduled and attempts left. Warnings are the parser's Ukrainian messages; review them even on success.
 
-A successful import creates a **Draft owned by the user** (while it runs, the job also shows in the site's import list). Read it with `get_package` (`GET /packages/{packageId}`), compare it with the source, and fix it with changesets. A missing or wrong image (or audio, video) is fixed in place: upload the file to its question with [Media upload](#media-upload); move or remove one with a changeset ([Media fields](#media-fields)). Blocks are added, removed and reordered with changesets too (`addBlock`, `deleteBlock`, `moveBlock`). If an import came out too broken to fix and a corrected file was imported again, delete the broken draft yourself ([Deleting a draft](#deleting-a-draft)) — only a draft you are sure is the broken one. **Fix structure before attaching results.**
+A successful import creates a **Draft owned by the user** (while it runs, the job also shows in the site's import list). Read it with `get_package` (`GET /packages/{packageId}`), compare it with the source, and fix it with changesets. A missing or wrong image (or audio, video) is fixed in place: upload the file to its question with [Media upload](#media-upload); move or remove one with a changeset ([Media fields](#media-fields)). Blocks are added, removed and reordered with changesets too (`addBlock`, `deleteBlock`, `moveBlock`). If an import came out too broken to fix and a corrected file was imported again, delete the broken draft yourself ([Deleting a draft](#deleting-a-draft)) — only a draft you are sure is the broken one. **Fix structure before attaching results.** The package stays a draft until the user publishes it or asks you to ([Publishing a draft](#publishing-a-draft)).
 
 The POST is **not idempotent**: after a lost response, check `GET /imports` before retrying.
 
@@ -480,6 +481,49 @@ curl -fsS -X DELETE -H "Authorization: Bearer $QH_TOKEN" \
 - Every call with a `readWrite` token counts against the shared write budget, also one refused with `404`, `409` or `503`.
 
 Response **204** with no body. Errors are JSON `{ "error": "…" }`: **401** missing or invalid token; **403** read-only token; **404** package outside the token's rights (or missing); **409** not a draft, or a stale `expectedVersion`; **429** write budget (`Retry-After`); **503** busy — another change is being applied to the package (`Retry-After: 5`).
+
+### Publishing a draft
+
+`POST /api/v1/manage/packages/{id}/publish` (MCP: `publish_package`) publishes a **draft**, as «Опублікувати» in the package editor does. `readWrite` scope. **Publish only what the user asked to publish**, never everything `list_packages` returns as `draft`: an admin's token also sees other people's unfinished drafts.
+
+```bash
+curl -fsS -X POST -H "Authorization: Bearer $QH_TOKEN" -H "Content-Type: application/json" \
+  -d '{ "notify": false, "expectedVersion": "a3f9…" }' \
+  https://questions.com.ua/api/v1/manage/packages/512/publish
+```
+
+| Field | Meaning |
+|---|---|
+| `notify` | **Required**, no default: `true` also posts to the site's Telegram channel, `false` publishes silently. Ask the user: a post can't be taken back, and it can't be sent later, because a second call changes nothing |
+| `expectedVersion` | Optional, recommended: the package `version` you reviewed. If the package changed since → `409`. An empty value never matches |
+| `ignoreWarnings` | Optional, default `false`: publish although the package has publish warnings |
+
+- **It can't be undone here.** Visitors see the package at once, as far as its `accessLevel` allows. Returning it to the drafts, archiving it and changing its access level are done in the package editor. An imported package always has the access level `all`: a restricted one is set by the owner in the editor before the publication.
+- **Drafts only.** An archived package is refused with `409`. A published one answers **200** with `changed: false`, whatever the other fields say: nothing is written and nothing is posted, so repeating the call after a lost response is safe. That answer has `notification: "off"` even when the first call did post: if the first answer was lost, ask the user to look at the channel.
+- **Publish warnings** (ЩДК: a package or a tour without questions; Своя гра: a package without themes, a theme without a title, a theme without exactly 5 questions that isn't a reserve theme, stages that look unintended) → `422` with the list, and nothing is published. Show them to the user, and repeat the call with `ignoreWarnings: true` only if they agree.
+- **Several packages:** use `notify: false`, unless the user wants a separate post for each. Make one call after another in the wanted order: the publication date is the moment of the call, and the home page shows the last published package first. A package that was published before and returned to the drafts keeps its old date, and so its old place.
+- An unknown, repeated or wrongly typed field is a `400` and doesn't use the budget. Every later refusal counts against the shared write budget.
+- A publication isn't a changeset: it isn't in the package's history, and the package's `version` stays the same.
+
+Response **200**:
+
+```json
+{
+  "id": 512, "title": "Клубна ліга 2003-2004. Етап 3", "status": "published", "accessLevel": "all",
+  "publicationDate": "2026-01-17T18:05:12Z", "changed": true, "notification": "off", "warnings": []
+}
+```
+
+`warnings` lists what `ignoreWarnings` overrode. `notification`:
+
+| Value | Meaning |
+|---|---|
+| `off` | `notify` was false, or nothing changed |
+| `sent` | Telegram accepted the post |
+| `notConfigured` | The server has no Telegram bot: nothing was sent |
+| `failed` | Telegram refused, or didn't answer within 10 seconds. The package **is** published, and the post may still have arrived: ask the user to look at the channel. Another call never posts |
+
+Errors are JSON `{ "error": "…" }`: **400** no `notify`, a wrong type, an unknown or repeated field; **401** missing or invalid token; **403** read-only token; **404** package outside the token's rights (or missing); **409** an archived package, or a stale `expectedVersion`; **422** publish warnings, `{ "error": "…", "warnings": ["Тема 3 не має назви"] }`; **429** write budget (`Retry-After`); **503** busy — another change is being applied to the package, or the server is reading the maximum number of packages (`Retry-After: 5`).
 
 ### Tournament results
 
@@ -785,6 +829,7 @@ claude mcp add --transport http questions-hub https://questions.com.ua/mcp \
 | `list_packages` (`status`?, `search`?, `page`?, `pageSize`?) | `GET /packages` |
 | `get_package` (`packageId`) | `GET /packages/{id}` |
 | `delete_package` (`packageId`, `expectedVersion`?) | `DELETE /packages/{id}` (readWrite; drafts only) |
+| `publish_package` (`packageId`, `notify`, `expectedVersion`?, `ignoreWarnings` = false) | `POST /packages/{id}/publish` (readWrite; drafts only; the warnings are in the error text) |
 | `search_authors` (`search`), `search_tags` (`search`) | `GET /authors`, `GET /tags` |
 | `apply_changeset` (`packageId`, `operations`, `dryRun` = **true** by default, `requestId`?, `expectedVersion`?, `summary`?) | `POST /packages/{id}/changesets` |
 | `list_changesets` (`packageId`, `page`?, `pageSize`?), `get_changeset` (`packageId`, `changesetId`) | history endpoints |
@@ -815,6 +860,7 @@ Design, decisions and review notes: `docs/AGENT_API_PLAN.md`.
 | Imports, exports | `Infrastructure/AgentApi/AgentImportService.cs`, `AgentPackageExporter.cs`; `Infrastructure/Import/` (pipeline, `ImportJobLifecycle`, limits), `Infrastructure/Export/QhubExporter.cs` |
 | Media upload | `Controllers/Api/Manage/ManageMediaController.cs` (reads the form only after the checks), `Infrastructure/AgentApi/AgentMediaService.cs` (checks, save, changeset via `ExecutePrecharged`), `Infrastructure/Media/MediaSignature.cs` |
 | Draft deletion | `ManagePackagesController.Delete`, `Infrastructure/AgentApi/AgentPackageDeleter.cs` (package lock; checks and row delete in one Repeatable Read transaction); the deletion itself is `PackageService.StagePackageDeletion` + `CompletePackageDeletion` (files, caches), shared with the editor's delete |
+| Publishing | `ManagePackagesController.Publish`, `Infrastructure/AgentApi/AgentPackagePublisher.cs` (strict request body, rights, budget, statuses, log line); the publication itself is `Infrastructure/PackagePublisher.cs`, shared with the editor's «Опублікувати»: package lock, checks and save in one Repeatable Read transaction, then the caches and the Telegram post outside the lock |
 | MCP tools | `Infrastructure/AgentApi/Mcp/AgentMcpTools.cs` (mapped by `MapAgentMcp`) |
 | Entities | `Domain/PersonalAccessToken.cs`, `Domain/PackageChangeset.cs` |
 | Token UI | `Components/Account/AgentTokens.razor`, `Components/Pages/Admin/AgentTokensAdmin.razor` |

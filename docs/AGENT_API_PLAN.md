@@ -18,7 +18,7 @@ delegates the work to an agent with a token limited to that one package for a fe
 | 4 | Write model | **One write endpoint**: `POST /api/v1/manage/packages/{id}/changesets` — ordered operations applied **atomically**; `dryRun` returns the diff without saving; **`requestId` (required for apply)** makes retries idempotent; optional **`expectedVersion`** rejects stale previews |
 | 5 | Engine | Load the package graph **tracked** (split query) in one `DbContext`, apply ops in memory, renumber in memory (`RenumberPackageInMemory`). Apply = one explicit transaction under `CreateExecutionStrategy`: save mutations → generated IDs resolved → write audit row → commit. Dry-run = same mutations, nothing saved, context discarded |
 | 6 | Audit | Every applied changeset stored (`PackageChangesets`): user, token, request id + body hash, summary, ops JSON, diff JSON with **real IDs**, per-field before/after, relationship (author/editor/tag) before/after id sets, and **full snapshots of deleted entities**. Shown on the package manage page. Revert = future phase |
-| 7 | Out of scope (v1) | Publish/unpublish/archive, `AccessLevel`, package create (use `.qhub` import), block split, ~~block create/delete~~, ~~**media upload/delete**~~ (needs its own staging/atomicity design), ~~package delete~~ (media, block create/delete/move and draft deletion done 2026-12, see `AGENT_EDITING_PLAN.md`), **orphan author/tag deletion** (cross-package side effects), results/stats changes, refactoring `ManagePackageDetail.razor` onto the engine |
+| 7 | Out of scope (v1) | ~~Publish~~ (done: see [Publishing a draft](#publishing-a-draft)), unpublish/archive, `AccessLevel`, package create (use `.qhub` import), block split, ~~block create/delete~~, ~~**media upload/delete**~~ (needs its own staging/atomicity design), ~~package delete~~ (media, block create/delete/move and draft deletion done 2026-12, see `AGENT_EDITING_PLAN.md`), **orphan author/tag deletion** (cross-package side effects), results/stats changes, refactoring `ManagePackageDetail.razor` onto the engine |
 | 8 | Concurrency | Content **version** (SHA-256 fingerprint of the editable graph) returned by reads/dry-runs and checked against `expectedVersion` inside the apply transaction → 409 on mismatch (covers edits made in the UI too). In-process per-package lock + global engine concurrency limit (2). `TotalQuestions` recounted, never incremented. Stale-tab risk accepted (see Risks) |
 | 9 | Rate limiting | **Two layers.** Pre-auth per-IP admission (middleware policies) + post-auth per-principal budgets keyed by **validated** token / API-client id (filter + singleton limiter, shared by REST and MCP). Fixes today's global-bucket bugs |
 | 10 | Results safety | Structural operations are **rejected (422)** on packages that have any results source (results are mapped positionally to questions; structure changes would silently invalidate them). Field edits are allowed |
@@ -334,8 +334,43 @@ Goal: an agent that knows only `/mcp` and a token can edit a package without the
 3. Smoke test: create a token on `/Account/Profile` restricted to one package, `GET /api/v1/manage/me`, a dry-run changeset, then revoke the token.
 4. To delegate a package edit: create a `readWrite` token limited to that package with a short expiry; give it to the agent (REST: `Authorization: Bearer …`; Claude Code: `claude mcp add --transport http questions-hub https://questions.com.ua/mcp --header "Authorization: Bearer …"`); close the package editor while the agent works; review the history panel; revoke the token.
 
+## Publishing a draft
+
+The contract is `API.md` → "Publishing a draft". The rules are the editor's, in one service that both use (`PackagePublisher`).
+
+- **`notify` has no default.** A wrong `true` can't be taken back from the subscribers' phones, and a wrong `false` can't be
+  repeated, because the second call changes nothing. The agent has to ask. The REST body is parsed strictly for the same reason: with
+  ordinary binding a missing or misspelt `notify` would silently mean `false`.
+- **An operation of its own, not a changeset operation.** A changeset is atomic and has a dry run; a post to a channel is neither.
+  A separate tool also keeps a routine correction from publishing something on the side.
+- **No token scope of its own.** A `readWrite` token can already rewrite the texts of published packages, so publishing a draft gives it
+  no stronger reach. Tokens created before the endpoint existed can publish too.
+- **The publication date is the moment of the call**, for a batch of archive packages too: they come first on the home page then.
+- **No bulk endpoint.** The write budget publishes a hundred packages in under three minutes. Separate calls give each package its
+  own outcome, a repeat after a failure is safe, and their order is the order on the home page.
+- **`ignoreWarnings` instead of a dry run.** It mirrors the editor's dialog, and a package without warnings needs one call, not two. The
+  warnings are one method for both (`PublishWarnings`), and the dialog shows the service's list, not what the page believes.
+- **No unpublishing.** Links, favorites and trainings may already point to a public package. That is a decision for its owner.
+- **An archived package is refused**, because somebody hid it on purpose. Only the editor publishes from the archive
+  (`PublishOptions.AllowArchived`).
+- **No row in the change history.** A `PackageChangesets` row is a list of operations with a diff; a publication has neither. The record
+  is one log line with the token, the user, the package, `notify` and the outcome. It is written after the post, to carry its
+  outcome, so a server stopped within those seconds leaves a publication without it.
+- **At most one post per publication.** Only `PackagePublisher` publishes, always under the package's lock, so a retry that finds the
+  package published after its own commit attempt can report that publication as its own (a lost commit acknowledgement). The unit
+  test `PackageStatusWritesTests` lists every place that assigns a package's status.
+- **A failed post isn't retried.** After a timeout Telegram may have posted the message, and Telegram also limits the messages per
+  minute in a channel.
+- **The package card in the editor writes only the fields that were edited in this tab** (`PackageCard`), and never the status or the
+  publication date. So a tab opened before a publication can't undo it, nor reopen a package whose access was restricted meanwhile. Such a tab
+  goes on showing the old values until the page is reloaded, and of two edits of the same field the last one wins. The page saves the card and
+  reads the package again one at a time (`_cardLock`), so that an earlier save can't end last and put older text back. The writes are in
+  `PackageManagementService` (`SavePackageCard`, `SetStatus`, `SetPublicationDate`), where they can be tested without a browser.
+
 ## Deferred / follow-ups
 
+- Publishing: a choice of the publication date, a "without notification" choice in the editor (the service already takes it), one summary
+  post for a batch.
 - Revert a changeset (the audit already stores full before/after values and deletion snapshots).
 - ~~Media upload/delete through the API~~, block create/delete/move and draft package deletion: done 2026-12 (`AGENT_EDITING_PLAN.md`).
 - Orphan author/tag cleanup after changesets (the orphan check now covers all relationships).

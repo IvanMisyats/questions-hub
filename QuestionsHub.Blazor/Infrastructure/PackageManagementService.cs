@@ -47,6 +47,55 @@ public class PackageManagementService(
 
     #endregion
 
+    #region Package Operations
+
+    /// <summary>
+    /// Saves what was edited in the editor's package card. Never the status or the publication date: the page may have been
+    /// opened before the package was published, and an ordinary save must not undo that.
+    /// </summary>
+    /// <param name="loaded">The card as the page loaded or last saved it.</param>
+    /// <param name="card">The card as it is now; only the fields that differ are written.</param>
+    public Task<OperationResult> SavePackageCard(int packageId, PackageCard loaded, PackageCard card) =>
+        UpdatePackage(packageId, package => card.CopyEdits(loaded, package));
+
+    /// <summary>Returns a package to the drafts or archives it. Writes only the status: its publication date is kept.</summary>
+    /// <param name="status">Not <see cref="PackageStatus.Published"/>: only <see cref="PackagePublisher"/> publishes.</param>
+    public Task<OperationResult> SetStatus(int packageId, PackageStatus status)
+    {
+        if (status == PackageStatus.Published)
+            throw new ArgumentException($"A package is published by {nameof(PackagePublisher)}.", nameof(status));
+
+        return UpdatePackage(packageId, package => package.Status = status);
+    }
+
+    /// <summary>Sets the publication date (UTC). Writes only this field.</summary>
+    public Task<OperationResult> SetPublicationDate(int packageId, DateTime? date) =>
+        UpdatePackage(packageId, package => package.PublicationDate = date);
+
+    /// <summary>Changes the package's own row; only the fields that <paramref name="change"/> sets are written.</summary>
+    private async Task<OperationResult> UpdatePackage(int packageId, Action<Package> change)
+    {
+        try
+        {
+            await using var context = await dbContextFactory.CreateDbContextAsync();
+
+            var package = await context.Packages.FindAsync(packageId);
+            if (package == null)
+                return OperationResult.Fail("Package not found");
+
+            change(package);
+            await context.SaveChangesAsync();
+
+            return OperationResult.Ok();
+        }
+        catch (Exception ex)
+        {
+            return OperationResult.Fail(ex.Message);
+        }
+    }
+
+    #endregion
+
     #region Tour Operations
 
     /// <summary>

@@ -27,7 +27,8 @@ public sealed class AgentMcpTools(
     PackageChangesetService changesets,
     AgentResultsService results,
     AgentImportService imports,
-    AgentPackageDeleter deleter)
+    AgentPackageDeleter deleter,
+    AgentPackagePublisher publisher)
 {
     private ClaimsPrincipal Agent =>
         httpContextAccessor.HttpContext?.User ?? throw new McpException("No request context.");
@@ -250,6 +251,42 @@ public sealed class AgentMcpTools(
             ChangesetStatus.RateLimited => throw new McpException($"{result.Error} (retry in a minute)"),
             _ => throw new McpException(result.Error ?? "The changeset failed.")
         };
+    }
+
+    internal const string PublishDescription = "Publishes a DRAFT package: visitors see it on the site at once, as far as its accessLevel allows, and with notify true the site's Telegram channel gets a post. Neither can be taken back through the API. "
+        + "Call it only for a package the user asked to publish — never for everything list_packages returns as draft: an admin's token also sees other people's unfinished drafts. "
+        + "First get_package: check the content and accessLevel (a wrong one is changed by the owner in the editor, before publishing), and pass its version as expectedVersion. "
+        + "Ask the user whether to notify the channel, for several packages too; there is no default, and an error without a reason usually means that notify is missing or not a boolean. "
+        + "For several packages suggest notify false, because each true is a separate post, and make one call after another in the wanted order: the publication date is the moment of the call, and the last published package comes first on the home page. A package that was published before keeps its old date and place. "
+        + "Publish warnings (no questions in the package or in a tour; Своя гра: a theme without a title or without 5 questions, stages) come back as an error and nothing is published: show them to the user, and repeat the call with ignoreWarnings true only if they agree. "
+        + "Every answer without an error means that the package is published. changed false: it was already, and this call wrote and posted nothing. "
+        + "notification: off (no post was asked for, or nothing changed), sent, notConfigured (the server has no bot, nothing was sent), failed (Telegram refused or didn't answer in time; the post may still have arrived). "
+        + "After a lost response, repeating the call is safe, but its answer doesn't tell whether the first call posted. Then, and after 'failed', ask the user to check the channel: another call never posts. "
+        + "Archived packages are refused. Requires readWrite scope.";
+
+    [McpServerTool(Name = "publish_package", Destructive = true, Idempotent = true, ReadOnly = false, UseStructuredContent = true)]
+    [Description(PublishDescription)]
+    public async Task<ManagePublishResponse> PublishPackage(
+        [Description("Package id (from list_packages).")] int packageId,
+        [Description("true = post to the site's Telegram channel, false = publish silently. The user's decision: ask.")] bool notify,
+        [Description("The package 'version' from get_package; the call fails if the package changed since.")] string? expectedVersion = null,
+        [Description("true = publish although the package has publish warnings; only after the user has seen them.")] bool ignoreWarnings = false,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            return await publisher.Publish(Agent, packageId, new PublishPackageRequest(notify, expectedVersion, ignoreWarnings), ct);
+        }
+        catch (AgentPackagePublishException ex)
+        {
+            throw new McpException(ex.StatusCode switch
+            {
+                StatusCodes.Status422UnprocessableEntity => $"{ex.Message}\nWarnings:\n- {string.Join("\n- ", ex.Warnings ?? [])}",
+                StatusCodes.Status429TooManyRequests => $"{ex.Message} (retry in a minute)",
+                StatusCodes.Status503ServiceUnavailable => $"{ex.Message} (retry in a few seconds)",
+                _ => ex.Message
+            });
+        }
     }
 
     [McpServerTool(Name = "delete_package", Destructive = true, Idempotent = false, ReadOnly = false)]

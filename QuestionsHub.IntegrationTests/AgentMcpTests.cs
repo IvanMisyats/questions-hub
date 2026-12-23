@@ -63,13 +63,85 @@ public sealed class AgentMcpTests(PostgresFixture database)
             "whoami", "list_packages", "get_package", "search_authors", "search_tags",
             "apply_changeset", "list_changesets", "get_changeset", "get_api_reference",
             "list_results_sources", "attach_results_source", "reload_results_source", "delete_results_source",
-            "upload_results", "replace_uploaded_results", "get_qhub_format", "list_imports", "get_import", "delete_package");
+            "upload_results", "replace_uploaded_results", "get_qhub_format", "list_imports", "get_import", "delete_package",
+            "publish_package");
         tools.Single(t => t.Name == "apply_changeset").ProtocolTool.Annotations!.DestructiveHint.Should().BeTrue();
         tools.Single(t => t.Name == "get_package").ProtocolTool.Annotations!.ReadOnlyHint.Should().BeTrue();
         var delete = tools.Single(t => t.Name == "delete_package").ProtocolTool.Annotations!;
         delete.DestructiveHint.Should().BeTrue();
         delete.IdempotentHint.Should().BeFalse();
         delete.ReadOnlyHint.Should().BeFalse();
+        var publish = tools.Single(t => t.Name == "publish_package");
+        publish.ProtocolTool.Annotations!.DestructiveHint.Should().BeTrue();
+        publish.ProtocolTool.Annotations.IdempotentHint.Should().BeTrue();
+        publish.ProtocolTool.Annotations.ReadOnlyHint.Should().BeFalse();
+        publish.JsonSchema.GetProperty("required").EnumerateArray().Select(r => r.GetString())
+            .Should().BeEquivalentTo(["packageId", "notify"], "the agent has to ask about the channel post");
+    }
+
+    [SkippableFact]
+    public async Task PublishPackage_AnswersLikeRest_AndReportsTheWarningsAsAnError()
+    {
+        database.SkipIfUnavailable();
+        var telegram = new TelegramStub();
+        await using var factory = new QuestionsHubAppFactory(database, configureServices: telegram.Register);
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var other = await TestBrowser.CreateUser(factory, "Editor");
+        var draft = await TestData.CreatePackage(factory, editor.Id, title: "Клубна ліга");
+        var archived = await TestData.CreatePackage(factory, editor.Id, PackageStatus.Archived);
+        var foreign = await TestData.CreatePackage(factory, other.Id);
+        var incomplete = new Package
+        {
+            Title = "Своя гра", Type = PackageType.Shvager, OwnerId = editor.Id,
+            Tours = [new Tour { OrderIndex = 0, Number = "1", Questions = [new Question { OrderIndex = 0, Number = "10", Text = "Т", Answer = "В" }] }]
+        };
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<QuestionsHubDbContext>();
+            db.Packages.Add(incomplete);
+            await db.SaveChangesAsync();
+        }
+        await using var writer = await Connect(factory, await TestData.CreateToken(factory, editor.Id));
+        await using var reader = await Connect(factory, await TestData.CreateToken(factory, editor.Id, TokenScope.Read));
+
+        async Task<string> Refused(McpClient client, Dictionary<string, object?> arguments)
+        {
+            var (isError, _, text) = await Call(client, "publish_package", arguments);
+            isError.Should().BeTrue(text);
+            return text;
+        }
+
+        (await Refused(reader, new() { ["packageId"] = draft.Id, ["notify"] = false })).Should().Contain("read-only token");
+        // A missing 'notify' is refused by the MCP library, with its own text: it must never be read as a choice
+        await Refused(writer, new() { ["packageId"] = draft.Id });
+        (await Call(writer, "get_package", new() { ["packageId"] = draft.Id })).Json!["status"]!.GetValue<string>().Should().Be("draft");
+        (await Refused(writer, new() { ["packageId"] = foreign.Id, ["notify"] = false })).Should().EndWith("Package not found.");
+        (await Refused(writer, new() { ["packageId"] = archived.Id, ["notify"] = false })).Should().Contain("this package is archived");
+        foreach (var stale in new[] { "", new string('0', 64) })
+        {
+            (await Refused(writer, new() { ["packageId"] = draft.Id, ["notify"] = true, ["expectedVersion"] = stale }))
+                .Should().Contain("changed since 'expectedVersion'");
+        }
+        (await Refused(writer, new() { ["packageId"] = incomplete.Id, ["notify"] = true })).Should()
+            .Contain("Show them to the user").And.Contain("- Тема 1 не має назви\n- Тема 1: 1 запитань замість 5");
+        telegram.Messages.Should().BeEmpty();
+
+        var version = (await Call(writer, "get_package", new() { ["packageId"] = draft.Id })).Json!["version"]!.GetValue<string>();
+        var published = await Call(writer, "publish_package",
+            new() { ["packageId"] = draft.Id, ["notify"] = true, ["expectedVersion"] = version });
+        published.IsError.Should().BeFalse(published.Text);
+        published.Json!["title"]!.GetValue<string>().Should().Be("Клубна ліга");
+        published.Json["changed"]!.GetValue<bool>().Should().BeTrue();
+        published.Json["notification"]!.GetValue<string>().Should().Be("sent");
+        telegram.Messages.Should().ContainSingle();
+
+        var repeated = await Call(writer, "publish_package", new() { ["packageId"] = draft.Id, ["notify"] = true });
+        repeated.Json!["changed"]!.GetValue<bool>().Should().BeFalse();
+        var overridden = await Call(writer, "publish_package",
+            new() { ["packageId"] = incomplete.Id, ["notify"] = false, ["ignoreWarnings"] = true });
+        overridden.Json!["warnings"]!.AsArray().Should().HaveCount(2);
+        telegram.Messages.Should().ContainSingle();
+        (await Call(writer, "get_package", new() { ["packageId"] = draft.Id })).Json!["status"]!.GetValue<string>().Should().Be("published");
     }
 
     [SkippableFact]
@@ -296,7 +368,8 @@ public sealed class AgentMcpTests(PostgresFixture database)
         var reference = await client.CallToolAsync("get_api_reference", new Dictionary<string, object?>());
         var text = string.Concat(reference.Content.OfType<TextContentBlock>().Select(t => t.Text));
         reference.IsError.Should().NotBe(true);
-        text.Should().StartWith("## Agent API").And.Contain("#### Operations").And.Contain("`setTourType`");
+        text.Should().StartWith("## Agent API").And.Contain("#### Operations").And.Contain("`setTourType`")
+            .And.Contain("### Publishing a draft");
 
         var tools = await client.ListToolsAsync();
         var apply = tools.Single(t => t.Name == "apply_changeset");

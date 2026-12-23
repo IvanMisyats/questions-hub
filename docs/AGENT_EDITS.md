@@ -33,7 +33,12 @@ A small script per task beats hand-written curl. Keep the operations in data (pa
 - **Move or remove an image** with an ordinary changeset: `set.handoutUrl` (or `commentAttachmentUrl`) = a URL already used in the package, or `null`. A file nothing references any more is deleted after the commit.
 - **Blocks:** fix a wrong grouping with `addBlock`, `deleteBlock` and `moveBlock` (ЩДК only; structural, so refused when the package has results).
 - **A broken draft the agent imported itself:** fix it with changesets when possible; otherwise `delete_package` (drafts only, with `expectedVersion`; the history goes with it). Confirm with Ivan that it is the right package id first.
-- Uploads and deletions share the write budget (40 calls/min).
+- Uploads, deletions and publications share the write budget (40 calls/min).
+
+## Publishing
+
+- Only when the owner asked for exactly this package or batch, and only with their answer to whether the Telegram channel gets a post: `publish_package` with `notify` and `expectedVersion`. It can't be undone through the API.
+- **A batch:** `notify: false`, one call after another, the package that should come first on the home page last. Keep the list of ids with each answer (`changed`, `notification`); after an interruption repeat the whole list, the packages already published answer `changed: false`.
 
 ## Testing changes to the MCP server
 

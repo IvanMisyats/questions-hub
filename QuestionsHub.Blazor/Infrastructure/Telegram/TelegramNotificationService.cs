@@ -8,6 +8,17 @@ using QuestionsHub.Blazor.Domain;
 
 namespace QuestionsHub.Blazor.Infrastructure.Telegram;
 
+/// <summary>What became of a post to the Telegram channel.</summary>
+public enum TelegramOutcome
+{
+    /// <summary>The server has no bot token: nothing was sent.</summary>
+    NotConfigured,
+    /// <summary>Telegram accepted the message.</summary>
+    Sent,
+    /// <summary>Telegram refused, didn't answer in time or wasn't reached. After a timeout the message may still be there.</summary>
+    Failed
+}
+
 /// <summary>
 /// Sends notifications to a Telegram channel when packages are published.
 /// </summary>
@@ -17,23 +28,32 @@ public class TelegramNotificationService(
     IOptions<TelegramSettings> settings,
     ILogger<TelegramNotificationService> logger)
 {
+    /// <summary>The named HTTP client, so that a test host can replace its handler.</summary>
+    public const string HttpClientName = "Telegram";
+
     private readonly TelegramSettings _settings = settings.Value;
 
     /// <summary>
-    /// Sends a notification about a newly published package to the Telegram channel.
-    /// Fire-and-forget: errors are logged but never thrown.
+    /// For the whole notification. <see cref="HttpClient"/> would wait 100 seconds, longer than a proxy or an MCP client.
     /// </summary>
-    public async Task NotifyPackagePublished(int packageId)
+    internal TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Sends a notification about a newly published package to the Telegram channel.
+    /// Never throws: a failure is logged and returned.
+    /// </summary>
+    public async Task<TelegramOutcome> NotifyPackagePublished(int packageId)
     {
         if (string.IsNullOrWhiteSpace(_settings.BotToken))
         {
             logger.LogDebug("Telegram bot token is not configured — skipping notification");
-            return;
+            return TelegramOutcome.NotConfigured;
         }
 
         try
         {
-            await using var context = await contextFactory.CreateDbContextAsync();
+            using var timeout = new CancellationTokenSource(Timeout);
+            await using var context = await contextFactory.CreateDbContextAsync(timeout.Token);
             var package = await context.Packages
                 .Include(p => p.PackageEditors)
                 .Include(p => p.Tags)
@@ -43,23 +63,26 @@ public class TelegramNotificationService(
                     .ThenInclude(t => t.Blocks)
                         .ThenInclude(b => b.Editors)
                 .AsNoTracking()
-                .FirstOrDefaultAsync(p => p.Id == packageId);
+                .FirstOrDefaultAsync(p => p.Id == packageId, timeout.Token);
 
             if (package == null)
             {
                 logger.LogWarning("Cannot send Telegram notification: package {PackageId} not found", packageId);
-                return;
+                return TelegramOutcome.Failed;
             }
 
             var message = BuildMessage(package);
-            await SendMessage(message);
+            if (!await SendMessage(message, timeout.Token))
+                return TelegramOutcome.Failed;
 
             logger.LogInformation("Telegram notification sent for package {PackageId} \"{Title}\"",
                 packageId, package.Title);
+            return TelegramOutcome.Sent;
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to send Telegram notification for package {PackageId}", packageId);
+            return TelegramOutcome.Failed;
         }
     }
 
@@ -104,11 +127,12 @@ public class TelegramNotificationService(
         return sb.ToString();
     }
 
-    private async Task SendMessage(string htmlText)
+    /// <returns>Whether Telegram accepted the message; a refusal is logged.</returns>
+    private async Task<bool> SendMessage(string htmlText, CancellationToken ct)
     {
         var url = $"https://api.telegram.org/bot{_settings.BotToken}/sendMessage";
 
-        using var client = httpClientFactory.CreateClient();
+        using var client = httpClientFactory.CreateClient(HttpClientName);
         using var content = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["chat_id"] = _settings.ChannelId,
@@ -117,15 +141,15 @@ public class TelegramNotificationService(
             ["disable_web_page_preview"] = "true"
         });
 
-        var response = await client.PostAsync(url, content);
+        using var response = await client.PostAsync(url, content, ct);
+        if (response.IsSuccessStatusCode)
+            return true;
 
-        if (!response.IsSuccessStatusCode)
-        {
-            var body = await response.Content.ReadAsStringAsync();
-            logger.LogWarning(
-                "Telegram API returned {StatusCode}: {Body}",
-                (int)response.StatusCode, body);
-        }
+        var body = await response.Content.ReadAsStringAsync(ct);
+        logger.LogWarning(
+            "Telegram API returned {StatusCode}: {Body}",
+            (int)response.StatusCode, body);
+        return false;
     }
 
     private static string HtmlEncode(string text)

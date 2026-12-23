@@ -66,7 +66,7 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 | `docs/PACKAGE_IMPORT.md` | DOCX import pipeline |
 | `docs/IMPORT_DEBUGGING.md` | Debugging imports: job artifacts, replaying the parser offline, numbering-cascade failure mode |
 | `docs/QHUB_CONVERSION.md` | Converting external packages (DOCX/TXT/SIGame JSON, old DOC/PDF ЩДК packages) to `.qhub` offline: harness, "bot" layout normalization, 3-way verification, Ivan's conventions (a package per round, authors, file names) |
-| `docs/LOCAL_DEV.md` | Headless run/verification: ports, dev DB via bash, curl smoke-testing (Cyrillic URLs, SSR encoding), bin locks, Playwright + old-iOS checks, faking external platforms in integration tests, CI's floating .NET patch, end-to-end with real production packages (`.qhub` export + temporary dev token), running app code over real data offline |
+| `docs/LOCAL_DEV.md` | Headless run/verification: ports, dev DB via bash, curl smoke-testing (Cyrillic URLs, SSR encoding), bin locks, Playwright + old-iOS checks, faking external platforms in integration tests, CI's floating .NET patch, end-to-end with real production packages (`.qhub` export + temporary dev token), running app code over real data offline, keeping a local run away from the Telegram channel |
 | `docs/RESULTS.md` | Tournament results & question statistics: shared model and loading pipeline, Rating/OpenQuiz loaders, uploaded tables, mapping rules, debugging |
 | `docs/RESULTS_UPLOAD.md` | Uploaded ЩДК results, the reference: tables an agent converts to the `qh-results/1` JSON and uploads (`ResultsPlatform.Upload`), pipeline, what each warning means, storage, ranking and display, decisions, limitations |
 | `docs/SHVAGER_RESULTS.md` | Своя гра results from Google Sheets, the reference: which tables load, attaching a tab, layout detection, pairing by text, what each warning means, storage, results page, extending the loader |
@@ -76,10 +76,9 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 | `docs/SEARCH.md` | FTS implementation details |
 | `docs/ICONS.md` | Icon system and available icons |
 | `docs/BACKUPS.md` | Backup system overview, schedule, storage, IaC |
-| `docs/API.md` | Public API reference (endpoints, auth, rate limits) and the **Agent API** (`/api/v1/manage`, changesets, media upload, MCP at `/mcp`) |
-| `docs/AGENT_API_PLAN.md` | Agent write access on behalf of users: personal access tokens, changeset engine, audit/history, rate limiting, MCP — decisions, phases, review notes |
+| `docs/API.md` | Public API reference (endpoints, auth, rate limits) and the **Agent API** (`/api/v1/manage`, changesets, media upload, publishing a draft, MCP at `/mcp`) |
+| `docs/AGENT_API_PLAN.md` | Agent write access on behalf of users: personal access tokens, changeset engine, audit/history, rate limiting, MCP, publishing a draft — decisions, phases, review notes |
 | `docs/AGENT_EDITING_PLAN.md` | Agent API: media upload, block operations, draft deletion — decisions, contracts, steps |
-| `docs/PUBLISH_API_PLAN.md` | Publishing a draft through the agent API / MCP with or without the Telegram post (planned): contract, the shared publishing service, two editor bugs to fix with it, tests |
 | `docs/AGENT_EDITS.md` | Applying editors' corrections to production packages with the agent token: workflow, Ivan's conventions (pasted text only identifies; theme authors), Cloudflare/Python gotchas, acceptance-testing the MCP server with a fresh agent |
 | `.claude/skills/qh-upload/` | Claude Code skill: upload a package (DOCX or .qhub), review the import against the source, fix it, attach rating results |
 | `docs/FAVORITES_PLAN.md` | Favorites (Обране): hearts on questions/tours/blocks/packages, `/favorites` page — decisions, indexes/performance, phased plan |

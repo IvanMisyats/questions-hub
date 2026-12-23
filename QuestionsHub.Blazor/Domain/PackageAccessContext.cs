@@ -108,4 +108,10 @@ public record PackageAccessContext(
         // Check access level for non-owners
         return CanAccessPackage(package);
     }
+
+    /// <summary>
+    /// Checks if the user can edit the package: an admin any package, an editor their own.
+    /// </summary>
+    public bool CanEditPackage(Package package) =>
+        !string.IsNullOrEmpty(UserId) && (IsAdmin || (IsEditor && package.OwnerId == UserId));
 }

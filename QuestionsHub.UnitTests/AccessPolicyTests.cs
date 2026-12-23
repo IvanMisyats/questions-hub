@@ -582,6 +582,29 @@ public class AccessPolicyTests
 
     #region Package Access Level Tests
 
+    [Theory]
+    [InlineData("owner", false, true, true)]
+    [InlineData("other", false, true, false)]
+    [InlineData("other", true, false, true)]
+    [InlineData("owner", false, false, false)] // the Editor role was taken away
+    [InlineData(null, true, true, false)]
+    [InlineData("", true, true, false)]
+    public void CanEditPackage_AnAdminAny_AnEditorTheirOwn(string? userId, bool isAdmin, bool isEditor, bool expected)
+    {
+        var context = new PackageAccessContext(isAdmin, isEditor, HasVerifiedEmail: true, userId);
+
+        context.CanEditPackage(CreatePackageWithAccessLevel(PackageAccessLevel.All, "owner")).Should().Be(expected);
+    }
+
+    [Fact]
+    public void CanEditPackage_APackageWithoutAnOwner_IsNobodysOwn()
+    {
+        var package = CreatePackageWithAccessLevel(PackageAccessLevel.All, ownerId: null);
+
+        new PackageAccessContext(IsAdmin: false, IsEditor: true, HasVerifiedEmail: true, UserId: null).CanEditPackage(package).Should().BeFalse();
+        new PackageAccessContext(IsAdmin: false, IsEditor: true, HasVerifiedEmail: true, UserId: "editor").CanEditPackage(package).Should().BeFalse();
+    }
+
     [Fact]
     public void PackageAccessLevel_All_ShouldBeAccessibleByAnyone()
     {

@@ -109,6 +109,7 @@ internal static class ServiceCollectionExtensions
         services.AddScoped<PackageManagementService>();
         services.AddScoped<AccessControlService>();
         services.AddScoped<PackageListService>();
+        services.AddScoped<PackagePublisher>();
         services.AddScoped<FavoriteService>();
         services.AddScoped<TrainingService>();
         services.AddScoped<TrainingOverviewService>();
@@ -220,6 +221,7 @@ internal static class ServiceCollectionExtensions
         IConfiguration configuration)
     {
         services.Configure<TelegramSettings>(configuration.GetSection(TelegramSettings.SectionName));
+        services.AddHttpClient(TelegramNotificationService.HttpClientName);
         services.AddScoped<TelegramNotificationService>();
 
         return services;

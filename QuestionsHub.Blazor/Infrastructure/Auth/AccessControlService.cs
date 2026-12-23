@@ -103,20 +103,7 @@ public class AccessControlService
     public async Task<bool> CanEditPackage(Package package)
     {
         var context = await GetPackageAccessContext();
-
-        // Only authenticated users can edit
-        if (string.IsNullOrEmpty(context.UserId))
-            return false;
-
-        // Admins can edit all packages
-        if (context.IsAdmin)
-            return true;
-
-        // Editors can only edit their own packages
-        if (context.IsEditor && package.OwnerId == context.UserId)
-            return true;
-
-        return false;
+        return context.CanEditPackage(package);
     }
 
     /// <summary>
