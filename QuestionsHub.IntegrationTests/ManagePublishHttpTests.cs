@@ -219,7 +219,7 @@ public sealed class ManagePublishHttpTests(PostgresFixture database)
         // Within the list, and an admin: anyone's draft
         using (var allowed = await Publish(restricted, own.Id, Silently))
             (await Published(allowed)).Changed.Should().BeTrue();
-        using var admin = await Client(factory, await TestData.AdminId(factory));
+        using var admin = await Client(factory, (await TestBrowser.CreateUser(factory, "Admin")).Id);
         using (var byAdmin = await Publish(admin, sibling.Id, Silently))
             (await Published(byAdmin)).Changed.Should().BeTrue();
     }

@@ -163,13 +163,13 @@ public sealed class ManageImportsHttpTests(PostgresFixture database) : IDisposab
                 await Error(refusal, HttpStatusCode.Forbidden, "Imports need a token that is not limited to specific packages.");
         }
         var other = await TestBrowser.CreateUser(factory, "Editor");
-        foreach (var user in new[] { other.Id, await TestData.AdminId(factory) })
+        var admin = await TestBrowser.CreateUser(factory, "Admin");
+        foreach (var user in new[] { other.Id, admin.Id })
         {
             using var foreign = await Client(factory, user);
             using var refusal = await foreign.GetAsync(path);
             await Error(refusal, HttpStatusCode.NotFound, "Import not found.");
-            // The seeded admin is shared by the tests of this database: other tests may own jobs too.
-            (await foreign.GetFromJsonAsync<ManageImportsResponse>(Route))!.Imports.Select(j => j.JobId).Should().NotContain(job.JobId);
+            (await foreign.GetFromJsonAsync<ManageImportsResponse>(Route))!.Imports.Should().BeEmpty();
         }
         using var missing = await reader.GetAsync($"{Route}/{Guid.NewGuid()}");
         await Error(missing, HttpStatusCode.NotFound, "Import not found.");

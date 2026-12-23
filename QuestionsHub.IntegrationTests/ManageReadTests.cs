@@ -67,7 +67,7 @@ public sealed class ManageReadTests(PostgresFixture database)
         var editor = await TestBrowser.CreateUser(factory, "Editor");
         var allowed = await TestData.CreatePackage(factory, editor.Id);
         var notAllowed = await TestData.CreatePackage(factory, editor.Id);
-        var adminId = await TestData.AdminId(factory);
+        var adminId = (await TestBrowser.CreateUser(factory, "Admin")).Id;
 
         using var unrestricted = Client(factory, await TestData.CreateToken(factory, adminId));
         (await List(unrestricted, "?pageSize=50")).Packages.Select(p => p.Id)
@@ -150,7 +150,7 @@ public sealed class ManageReadTests(PostgresFixture database)
         var foreign = await TestData.CreatePackage(factory, other.Id, PackageStatus.Published);
         var own = await TestData.CreatePackage(factory, editor.Id);
         var outsideAllowlist = await TestData.CreatePackage(factory, editor.Id);
-        var adminId = await TestData.AdminId(factory);
+        var adminId = (await TestBrowser.CreateUser(factory, "Admin")).Id;
 
         using var editorClient = Client(factory, await TestData.CreateToken(factory, editor.Id));
         (await editorClient.GetAsync($"/api/v1/manage/packages/{foreign.Id}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -253,7 +253,7 @@ public sealed class ManageReadTests(PostgresFixture database)
         var editor = await TestBrowser.CreateUser(factory, "Editor");
         var ownerless = await TestData.CreatePackage(factory, ownerId: null);
         using var editorClient = Client(factory, await TestData.CreateToken(factory, editor.Id));
-        using var adminClient = Client(factory, await TestData.CreateToken(factory, await TestData.AdminId(factory)));
+        using var adminClient = Client(factory, await TestData.CreateToken(factory, (await TestBrowser.CreateUser(factory, "Admin")).Id));
 
         (await editorClient.GetAsync($"/api/v1/manage/packages/{ownerless.Id}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await adminClient.GetAsync($"/api/v1/manage/packages/{ownerless.Id}")).StatusCode.Should().Be(HttpStatusCode.OK);

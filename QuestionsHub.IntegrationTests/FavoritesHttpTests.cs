@@ -118,7 +118,7 @@ public sealed class FavoritesHttpTests(PostgresFixture database)
     {
         await using var factory = CreateFactory();
         var package = await TestData.CreatePackage(factory, ownerId: null, status: PackageStatus.Published);
-        var token = await TestData.CreateToken(factory, await TestData.AdminId(factory));
+        var token = await TestData.CreateToken(factory, (await TestBrowser.CreateUser(factory, "Admin")).Id);
         using var client = TestBrowser.Create(factory);
         using var request = new HttpRequestMessage(HttpMethod.Put, $"/api/favorites/package/{package.Id}");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);

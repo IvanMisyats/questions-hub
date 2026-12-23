@@ -59,6 +59,9 @@ public static class TestData
     public static async Task<string> CreateToken(
         QuestionsHubAppFactory factory, string userId, TokenScope scope = TokenScope.ReadWrite, IReadOnlyCollection<int>? packageIds = null)
     {
+        userId.Should().NotBe(await AdminId(factory),
+            "the tests of one database share the seeded admin, and a user may have 10 active tokens: create an admin for the test");
+
         using var serviceScope = factory.Services.CreateScope();
         var result = await serviceScope.ServiceProvider.GetRequiredService<PersonalAccessTokenService>()
             .Create(userId, new CreateTokenRequest("test", scope, 30, packageIds));
@@ -66,7 +69,7 @@ public static class TestData
         return result.RawToken!;
     }
 
-    /// <summary>The seeded admin's user id.</summary>
+    /// <summary>The seeded admin's user id. Every test of the database shares this user: a test that needs an admin's token creates its own.</summary>
     public static async Task<string> AdminId(QuestionsHubAppFactory factory)
     {
         using var scope = factory.Services.CreateScope();

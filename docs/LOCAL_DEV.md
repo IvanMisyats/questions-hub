@@ -248,7 +248,9 @@ Captured 2026-11-09 (static public pages for iOS before 16.4).
 - Cookie-auth HTTP tests: `TestBrowser.Login` + `TestBrowser.GetAntiforgeryToken(browser, url)`.
 - **All tests of the collection share one database**, including the seeded admin (`TestData.AdminId`).
   Assert about the rows your test created ("the list does not contain this job"), never that a user's
-  list is empty — it passes alone and fails in the full run when another test owns rows too.
+  list is empty — it passes alone and fails in the full run when another test owns rows too. For an admin's
+  token create an admin (`TestBrowser.CreateUser(factory, "Admin")`): a user may have 10 active tokens, so tokens
+  of the seeded admin run out in the full run. `TestData.CreateToken` refuses that user.
 - To **simulate "PostgreSQL committed, then the client got an error"** (a lost commit acknowledgement),
   add a `DbTransactionInterceptor` whose `TransactionCommittedAsync` throws once, via the factory's
   `configureServices: services => services.AddDbContext<QuestionsHubDbContext>(o => o.AddInterceptors(…))`
@@ -284,6 +286,8 @@ Captured 2026-11-09 (static public pages for iOS before 16.4).
   ```
   The last filter is "everything else", so a new test class is never left out. Keep `IntegrationTests.` in the filters: a bare
   `~.Manage` also matches method names, and those tests run twice. The three totals must add up to the count of `--list-tests`.
+  **A parallel run doesn't replace the single one before a merge:** with a database per process it misses a limit that the tests
+  only reach together. CI runs the suite in one process: `dotnet test QuestionsHub.IntegrationTests`, a bit over two minutes.
 
 ## Comparing a local page with the live one
 

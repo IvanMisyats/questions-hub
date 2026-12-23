@@ -262,7 +262,7 @@ public sealed class ChangesetServiceTests(PostgresFixture database)
         (await Execute(factory, editorAgent, foreign.Id, Request(json))).Status.Should().Be(ChangesetStatus.NotFound);
         (await Execute(factory, editorAgent, 999_999, Request(json))).Status.Should().Be(ChangesetStatus.NotFound);
 
-        var restrictedAdmin = await Agent(factory, await TestData.AdminId(factory), packageIds: [own.Id]);
+        var restrictedAdmin = await Agent(factory, (await TestBrowser.CreateUser(factory, "Admin")).Id, packageIds: [own.Id]);
         (await Execute(factory, restrictedAdmin, foreign.Id, Request(json))).Status.Should().Be(ChangesetStatus.NotFound);
 
         (await Query(factory, db => db.Packages.AsNoTracking().FirstAsync(p => p.Id == foreign.Id))).Title.Should().Be("Тестовий пакет");

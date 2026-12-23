@@ -120,7 +120,7 @@ public sealed class ManageExportHttpTests(PostgresFixture database)
         using (var response = await Export(restricted, notAllowed.Id))
             response.StatusCode.Should().Be(HttpStatusCode.NotFound);
 
-        using var admin = Client(factory, await TestData.CreateToken(factory, await TestData.AdminId(factory), TokenScope.Read));
+        using var admin = Client(factory, await TestData.CreateToken(factory, (await TestBrowser.CreateUser(factory, "Admin")).Id, TokenScope.Read));
         using (var response = await Export(admin, foreign.Id))
             response.StatusCode.Should().Be(HttpStatusCode.OK);
     }

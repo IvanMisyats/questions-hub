@@ -253,7 +253,7 @@ public sealed class ManagePackageDeleteHttpTests(PostgresFixture database) : IDi
             (await Exists(factory, id)).Should().BeTrue();
 
         // An admin may delete anyone's draft (no expectedVersion: unconditional).
-        using var admin = await Client(factory, await TestData.AdminId(factory));
+        using var admin = await Client(factory, (await TestBrowser.CreateUser(factory, "Admin")).Id);
         using (var deleted = await admin.DeleteAsync(Route(foreignDraft.Id)))
             deleted.StatusCode.Should().Be(HttpStatusCode.NoContent, await deleted.Content.ReadAsStringAsync());
         (await Exists(factory, foreignDraft.Id)).Should().BeFalse();

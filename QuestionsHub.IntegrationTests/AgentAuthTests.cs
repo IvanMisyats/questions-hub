@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using FluentAssertions;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using QuestionsHub.Blazor.Controllers.Api.Manage;
 using QuestionsHub.Blazor.Domain;
@@ -36,13 +35,6 @@ public sealed class AgentAuthTests(PostgresFixture database)
 
     private static async Task<string> CreateUser(QuestionsHubAppFactory factory, string role) =>
         (await TestBrowser.CreateUser(factory, role)).Id;
-
-    private static async Task<string> AdminId(QuestionsHubAppFactory factory)
-    {
-        using var scope = factory.Services.CreateScope();
-        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
-        return (await users.FindByEmailAsync(AdminEmail))!.Id;
-    }
 
     private static async Task<(int Id, string Raw)> CreateToken(
         QuestionsHubAppFactory factory, string userId, TokenScope scope = TokenScope.Read)
@@ -223,7 +215,7 @@ public sealed class AgentAuthTests(PostgresFixture database)
     public async Task AdminToken_ReportsAdminRole()
     {
         await using var factory = CreateFactory();
-        var (_, raw) = await CreateToken(factory, await AdminId(factory));
+        var (_, raw) = await CreateToken(factory, await CreateUser(factory, "Admin"));
         using var client = factory.CreateClient();
 
         var me = await (await GetMe(client, raw)).Content.ReadFromJsonAsync<AgentMeResponse>();
