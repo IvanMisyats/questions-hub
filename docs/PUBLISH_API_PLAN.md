@@ -83,7 +83,8 @@ and a retry must succeed.
 
 ## Behaviour
 
-1. **Drafts only.** A published package is a no-op; an archived one is refused, because somebody hid it on purpose.
+1. **Drafts only.** A published package is a no-op; an archived one is refused, because somebody hid it on purpose. Only the editor may
+   publish an archived package, as today: a separate option of the service (`AllowArchived`), which the agent layer never sets.
 2. **`PublicationDate`** is set to now only when it is empty, as in the editor: a package that was published before and returned to
    drafts keeps its date.
 3. **Warnings** are today's `GetShvagerPublishWarnings` (Своя гра: a theme without a title, a theme with ≠5 questions that isn't a
@@ -106,6 +107,8 @@ and a retry must succeed.
 The one implementation of steps 1–6, without anything about tokens. Suggested shape:
 
 ```csharp
+record PublishOptions(bool Notify, string? ExpectedVersion = null, bool IgnoreWarnings = false, bool AllowArchived = false);
+
 Task<PublishResult> Publish(int packageId, PublishOptions options, Func<Package, bool> canEdit, CancellationToken ct);
 ```
 
@@ -136,8 +139,9 @@ several packages use `notify: false`, because each `true` is a separate post.
 
 ### Editor (`ManagePackageDetail.razor`)
 
-- `ApplyStatusChange(Published)` calls `PackagePublisher` with `notify: true` and takes the status and date from the result. The
-  warnings dialog stays: its confirmation is `ignoreWarnings: true`. Unlike the API, the editor still publishes an archived package.
+- `ApplyStatusChange(Published)` calls `PackagePublisher` with `Notify` and `AllowArchived` set, and takes the status and date from the
+  result. Publishing from the archive posts to the channel too, as today. The warnings dialog stays: its confirmation is
+  `IgnoreWarnings`.
 - «У чернетки» and «Архівувати» stay as they are.
 - The refusals get messages in Ukrainian. When the package was already published (in another tab or by an agent), the page just shows the
   new state.
@@ -197,7 +201,7 @@ one of them wins, without a 500.
 
 **MCP** (`AgentMcpTests`): the tool is listed, `notify` is required in its schema, the warnings come back as a tool error.
 
-**Editor:** publishing still posts once; a tab opened while the package was a draft saves a new title after the API published
+**Editor:** publishing still posts once, from a draft and from the archive; a tab opened while the package was a draft saves a new title after the API published
 it → the package stays published; a failed save posts nothing.
 
 ## Documentation
