@@ -79,6 +79,7 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 | `docs/API.md` | Public API reference (endpoints, auth, rate limits) and the **Agent API** (`/api/v1/manage`, changesets, media upload, MCP at `/mcp`) |
 | `docs/AGENT_API_PLAN.md` | Agent write access on behalf of users: personal access tokens, changeset engine, audit/history, rate limiting, MCP — decisions, phases, review notes |
 | `docs/AGENT_EDITING_PLAN.md` | Agent API: media upload, block operations, draft deletion — decisions, contracts, steps |
+| `docs/PUBLISH_API_PLAN.md` | Publishing a draft through the agent API / MCP with or without the Telegram post (planned): contract, the shared publishing service, two editor bugs to fix with it, tests |
 | `docs/AGENT_EDITS.md` | Applying editors' corrections to production packages with the agent token: workflow, Ivan's conventions (pasted text only identifies; theme authors), Cloudflare/Python gotchas, acceptance-testing the MCP server with a fresh agent |
 | `.claude/skills/qh-upload/` | Claude Code skill: upload a package (DOCX or .qhub), review the import against the source, fix it, attach rating results |
 | `docs/FAVORITES_PLAN.md` | Favorites (Обране): hearts on questions/tours/blocks/packages, `/favorites` page — decisions, indexes/performance, phased plan |
