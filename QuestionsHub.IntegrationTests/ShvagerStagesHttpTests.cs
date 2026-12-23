@@ -124,7 +124,9 @@ public sealed class ShvagerStagesHttpTests(PostgresFixture database)
 
         // The heading is inside the section, so the link to the first theme is the link to the stage
         var sections = ids.Select((id, i) => Between(html, $"id=\"tour-{id}\"", i + 1 < ids.Count ? $"id=\"tour-{ids[i + 1]}\"" : null)).ToList();
-        sections.Select(section => Texts(section, "h2", "stage-heading").SingleOrDefault()).Should().Equal("Етап 1", null, "Фінал");
+        sections.Select(section => StageHeadings(section).SingleOrDefault()).Should().Equal("Етап 1", null, "Фінал");
+        sections.Select(section => Regex.Match(section, "onclick=\"([^\"]*)\"\\s+title=\"Скопіювати посилання на етап\"").Groups[1].Value)
+            .Should().Equal($"copyTourLink(this, {package.Id}, {ids[0]})", "", $"copyTourLink(this, {package.Id}, {ids[2]})");
 
         // Every heading has the links to all stages, its own one marked; they show where the sidebar doesn't
         Regex.Matches(html, "class=\"stage-links d-lg-none\"").Should().HaveCount(2);
@@ -147,7 +149,7 @@ public sealed class ShvagerStagesHttpTests(PostgresFixture database)
 
         var html = await TestBrowser.GetDecodedHtml(browser, $"/package/{package.Id}");
 
-        Texts(html, "h2", "stage-heading").Should().Equal("Етап 1");
+        StageHeadings(html).Should().Equal("Етап 1");
         html.Should().NotContain("class=\"stage-links");
     }
 
@@ -210,6 +212,10 @@ public sealed class ShvagerStagesHttpTests(PostgresFixture database)
         var end = to == null ? -1 : html.IndexOf(to, start, StringComparison.Ordinal);
         return end < 0 ? html[start..] : html[start..end];
     }
+
+    /// <summary>The stage names above the themes of a package page.</summary>
+    private static List<string> StageHeadings(string html) =>
+        Regex.Matches(html, "<div class=\"stage-heading\"[^>]*>\\s*<h2[^>]*>([^<]*)<").Select(m => m.Groups[1].Value).ToList();
 
     /// <summary>The texts of the elements with a class (or exactly these classes, one after another).</summary>
     private static List<string> Texts(string html, string tag, string classes) =>

@@ -22,7 +22,7 @@ A stage has a name and nothing else: no dates, editors, preamble or favorites of
   screens without the sidebar (below 992 px) links to all stages follow every stage heading, so a reader anywhere in a long
   package is at most one stage away from them; a package with a single stage has no such links.
 - **Link to a stage:** the link to its first theme (`/package/{id}#tour-{tourId}`), since the heading is inside that theme's
-  section.
+  section. The button next to the stage name copies it, as the one next to a theme does.
 - **Results page:** a row with the stage name in the board and in the per-theme table.
 - **Training:** the stage name before the theme on the card, and above the stage's themes in the question list.
 - **Theme numbers** run through the whole package (1…N), as ЩДК questions do by default.

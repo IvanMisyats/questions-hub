@@ -114,7 +114,7 @@ Single scrollable page with the full package; a prominent type badge sits next t
 
 **ЩДК rendering**: tours headed «Розминка» / «Тур N» / «Перестрілка», optional blocks, questions headed «Запитання N».
 
-**Shvager rendering**: themes headed «Тема N. {Назва}» with theme authors and preamble; questions headed by their **value badge** (10/20/30/40/50). The sidebar lists theme titles. In a package divided into **stages** (етапи) the stage name is a heading above its first theme and above its themes in the sidebar; where the sidebar is hidden (below 992 px), links to all stages follow every stage heading. The link to a stage is the link to its first theme.
+**Shvager rendering**: themes headed «Тема N. {Назва}» with theme authors and preamble; questions headed by their **value badge** (10/20/30/40/50). The sidebar lists theme titles. In a package divided into **stages** (етапи) the stage name is a heading above its first theme and above its themes in the sidebar; where the sidebar is hidden (below 992 px), links to all stages follow every stage heading. The link to a stage is the link to its first theme; the button next to the stage name copies it.
 
 ### 3. Question Card Component
 

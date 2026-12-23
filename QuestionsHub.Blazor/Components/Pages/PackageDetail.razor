@@ -164,7 +164,14 @@ else
                         @if (stage != null)
                         {
                             @* Inside the theme's section: the link to a stage is the link to its first theme *@
-                            <h2 class="stage-heading">@stage</h2>
+                            <div class="stage-heading">
+                                <h2 class="mb-0">@stage</h2>
+                                <button class="btn btn-sm copy-link-btn"
+                                        onclick="copyTourLink(this, @_package.Id, @tour.Id)"
+                                        title="Скопіювати посилання на етап">
+                                    <Icon Name="link" Class="copy-icon" />
+                                </button>
+                            </div>
                             <StageLinks Package="_package" CurrentThemeId="tour.Id" />
                         }
                         <div class="tour-heading">

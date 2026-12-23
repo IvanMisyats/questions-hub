@@ -34,8 +34,11 @@
     margin-bottom: 3rem;
 }
 
-/* The name of a stage (Своя гра), above its first theme */
+/* The name of a stage (Своя гра) with its copy-link button, above its first theme */
 .stage-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
     margin-bottom: 1rem;
     padding-bottom: 0.25rem;
     border-bottom: 2px solid var(--app-primary);
@@ -91,10 +94,19 @@ html {
     scroll-behavior: smooth;
 }
 
-/* Add padding for anchor links (account for sticky header if any) */
+/* Room above the target of an anchor link */
 [id^="tour-"],
 [id^="block-"],
 [id^="question-"] {
     scroll-margin-top: 1rem;
+}
+
+/* From this width the top bar (3.5rem) is sticky and would cover the heading */
+@media (min-width: 768px) {
+    [id^="tour-"],
+    [id^="block-"],
+    [id^="question-"] {
+        scroll-margin-top: 4.5rem;
+    }
 }
 
