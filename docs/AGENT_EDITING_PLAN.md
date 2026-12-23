@@ -1,7 +1,7 @@
 # Agent API: complete package editing (media, blocks, draft deletion) — Plan
 
 Goal: a local agent with a personal access token can do everything to a package that the package editor does, except
-publishing (added since: `AGENT_API_PLAN.md` → "Publishing a draft"). Motivating case (2026-12-19): an agent had to attach a table image to an existing question. The Agent API
+publishing (added since: `PUBLISHING.md`). Motivating case (2026-12-19): an agent had to attach a table image to an existing question. The Agent API
 could not change media, so it re-imported the whole package as a new draft and asked the owner to delete two drafts by hand.
 The API could not delete them either.
 
@@ -17,7 +17,7 @@ Background: `AGENT_API_PLAN.md` (engine, audit, locks) and `API.md` → "Agent A
 | 3 | Blocks | Now: `addBlock`, `deleteBlock`, `moveBlock` changeset operations |
 | 4 | Write budget | `agent.write` 20 → **40**/min |
 | 5 | `MediaController` | Unused (`/api/media/...`, cookie auth, no callers): delete |
-| 6 | Out of scope | Publishing a draft (it posts to Telegram; added since: `AGENT_API_PLAN.md` → "Publishing a draft"); archive/unpublish, access level, publication date; creating an empty package (import covers it); media of deleted questions (kept, as in the editor) |
+| 6 | Out of scope | Publishing a draft (it posts to Telegram; added since: `PUBLISHING.md`); archive/unpublish, access level, publication date; creating an empty package (import covers it); media of deleted questions (kept, as in the editor) |
 
 ## Shared contracts
 

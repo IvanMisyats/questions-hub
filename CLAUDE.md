@@ -77,8 +77,9 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 | `docs/ICONS.md` | Icon system and available icons |
 | `docs/BACKUPS.md` | Backup system overview, schedule, storage, IaC |
 | `docs/API.md` | Public API reference (endpoints, auth, rate limits) and the **Agent API** (`/api/v1/manage`, changesets, media upload, publishing a draft, MCP at `/mcp`) |
-| `docs/AGENT_API_PLAN.md` | Agent write access on behalf of users: personal access tokens, changeset engine, audit/history, rate limiting, MCP, publishing a draft — decisions, phases, review notes |
+| `docs/AGENT_API_PLAN.md` | Agent write access on behalf of users: personal access tokens, changeset engine, audit/history, rate limiting, MCP — decisions, phases, review notes |
 | `docs/AGENT_EDITING_PLAN.md` | Agent API: media upload, block operations, draft deletion — decisions, contracts, steps |
+| `docs/PUBLISHING.md` | Publishing a package, the reference: the rules shared by the editor and the agent API, publish warnings, the Telegram post, how an old editor tab is kept from undoing it, tests, decisions, limitations |
 | `docs/AGENT_EDITS.md` | Applying editors' corrections to production packages with the agent token: workflow, Ivan's conventions (pasted text only identifies; theme authors), Cloudflare/Python gotchas, acceptance-testing the MCP server with a fresh agent |
 | `.claude/skills/qh-upload/` | Claude Code skill: upload a package (DOCX or .qhub), review the import against the source, fix it, attach rating results |
 | `docs/FAVORITES_PLAN.md` | Favorites (Обране): hearts on questions/tours/blocks/packages, `/favorites` page — decisions, indexes/performance, phased plan |
