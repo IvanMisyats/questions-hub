@@ -4,9 +4,29 @@ on:
   push:
     branches:
       - main
+    # Documentation-only changes skip CI, and so CD, which starts from a completed CI run.
+    # The last matching pattern wins: the re-included docs are embedded into the app at build
+    # time (EmbeddedResource in QuestionsHub.Blazor.csproj), so they must be tested and deployed.
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - '!LICENSE'
+      - 'docs/API.md'
+      - 'docs/PACKAGE_FORMAT.md'
+      - 'docs/package-format.schema.json'
   pull_request:
     branches:
       - main
+    # Same list as for push
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - '!LICENSE'
+      - 'docs/API.md'
+      - 'docs/PACKAGE_FORMAT.md'
+      - 'docs/package-format.schema.json'
 
 # Read-only by default. CD (which needs packages:write) is a separate workflow, so a compromised
 # dependency in the build cannot publish an image or touch the repo.

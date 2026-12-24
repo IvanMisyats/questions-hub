@@ -140,6 +140,7 @@ cd QuestionsHub.Blazor && dotnet ef migrations add <Name> --output-dir Data/Migr
 
 **CI/CD**
 - `ci.yml` runs build + test on every push and PR to `main`. A red CI means the change is not ready.
+- Changes that touch only documentation (`*.md`, `docs/`, `LICENSE`) skip CI and therefore the deploy. Exceptions: `docs/API.md`, `docs/PACKAGE_FORMAT.md` and `docs/package-format.schema.json` are embedded into the app. When embedding another doc in `QuestionsHub.Blazor.csproj`, add it to both `paths` lists in `ci.yml`. To deploy anyway, run `cd.yml` by hand (`workflow_dispatch`).
 - `cd.yml` deploys to the VPS on merge to `main`. Database migrations apply automatically on app start — keep them backward-compatible so a partial rollout never breaks the running pod.
 
 **Change log / planning notes**
