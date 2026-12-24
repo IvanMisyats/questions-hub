@@ -79,6 +79,11 @@ sudo install -o root -g root -m 0644 db/dictionaries/uk_UA.* /srv/questions-hub/
 sudo install -o root -g root -m 0755 infra/deploy/qh-deploy.sh   /usr/local/bin/qh-deploy
 sudo install -o root -g root -m 0755 infra/backup/scripts/backup.sh /usr/local/bin/qh-backup
 
+# Deploy timer (user units of qh). On a new server enable it last, see "First-time" below.
+# Restore scripts and backup timers: infra/backup/README.md
+sudo -u qh install -d -m 0755 /home/qh/.config/systemd/user
+sudo -u qh install -m 0644 infra/deploy/systemd/* /home/qh/.config/systemd/user/
+
 # nginx vhost — compare with the live file first (host-specific edits must not be lost) and keep
 # a backup OUTSIDE conf.d/ (everything matching conf.d/*.conf is loaded)
 diff /etc/nginx/conf.d/questions.com.ua.conf infra/nginx/questions.com.ua.conf
@@ -89,6 +94,10 @@ sudo nginx -t && sudo systemctl reload nginx   # restore the backup if the test 
 
 CD deploys only the image. The compose file, `db/`, the scripts and the vhost change only through
 the steps above.
+
+**Apply a changed compose file by hand**, as `qh`: `dc up -d` (alias under "Manual operations").
+`qh-deploy` won't do it: it stops early when the image is unchanged. Only the containers whose
+settings changed are recreated; for Postgres that means a few seconds without a database.
 
 > `db/` is world-readable (0755/0644) on purpose: the Postgres container runs as its own UID,
 > which maps into a subuid range rather than to `qh`, so it cannot read `root:qh 0640` files.
@@ -162,6 +171,8 @@ docker compose --env-file app.env up -d postgres db-setup   # schema, roles, ext
 ./backup/restore-db-latest.sh                                # DB from restic
 ./backup/restore-files.sh latest /tmp/qh-restore             # uploads + keys, then move into place
 docker compose --env-file app.env up -d                      # now the app
+systemctl --user daemon-reload
+systemctl --user enable --now qh-deploy.timer                # last: it starts a stopped stack
 ```
 
 **Restore `keys/`.** It is the ASP.NET Data Protection key ring; without it every existing auth
