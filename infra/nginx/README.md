@@ -47,7 +47,9 @@ nginx serves media straight from disk, bypassing Docker and ASP.NET.
 
 - **Path:** `/media/` → `/srv/questions-hub/uploads/handouts/`
 - **Allowed extensions:** jpg, jpeg, png, gif, webp, svg, mp4, webm, ogg, mp3, wav, m4a
-- **Caching:** immutable, 1-year max-age (a new upload always gets a new filename)
+- **Caching:** immutable, 1-year max-age (a new upload always gets a new filename). Cloudflare keeps a copy for a month,
+  headers included: after changing a header here, purge the cache
+- **Search engines:** `X-Robots-Tag` keeps the files out of image search (the app sends it for everything else)
 
 The path is under `/srv`, not a home directory, on purpose: Ubuntu creates home directories `0750`,
 so `www-data` cannot traverse into one and the old `/home/...` alias would have 403'd.

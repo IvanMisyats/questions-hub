@@ -78,6 +78,40 @@ These are first-line defenses before requests reach ASP.NET, which has its own p
 
 Cloudflare answers `403` with **error code 1010** to Python's default `User-Agent` (`Python-urllib/…`) — on every path, including `/api/v1` and `/mcp`. Scripts must send another User-Agent. curl, Node (Claude Code), httpx (Python MCP SDK), reqwest (Codex) and an empty User-Agent pass (checked 2026-10-10).
 
+## Search engines and AI crawlers
+
+The owner's decision: the site is not in search engines or web archives, and its content is not used to train AI. Visitors
+come by direct link; the site can't be found by name either.
+
+| Layer | What it does |
+|-------|--------------|
+| **AI Crawler and Agent access policies** (Security → Settings → Bot traffic) | Training **Block**, Search **Block**, Agent **Allow**. "Search" is not only AI search: it also answers `403` to the real Googlebot and Bingbot |
+| **Custom rule** "Block search engines, archivers and SEO crawlers" (Security → Security rules) | `403` on everything except `/robots.txt` for the verified bot categories `Search Engine Crawler`, `AI Search`, `AI Crawler`, `Archiver`, and by User-Agent for Googlebot, bingbot and the crawlers that the policies let through (`meta-webindexer`, MJ12bot, Semrush, Ahrefs, DotBot, …). The names matter: Cloudflare's docs don't say whether the category field is filled in on the Free plan |
+| `QuestionsHub.Blazor/wwwroot/robots.txt` | `Disallow: /` and the content signals `search=no, ai-input=no, ai-train=no`, which also reserve the rights under Article 4 of Directive (EU) 2019/790 |
+| `X-Robots-Tag: noindex, noarchive, nosnippet` | On every response: from the app (`Program.cs`), and from nginx for `/media/` (`infra/nginx/questions.com.ua.conf`). For search engines that no rule names |
+| `/disclaimer`, section 3 | Forbids AI training and text and data mining in the terms of use |
+
+Why it is built this way:
+
+- **Googlebot and Bingbot are allowed in `robots.txt` on purpose.** Google keeps a disallowed URL in its results as a bare link
+  and never sees a `noindex` behind a `Disallow`. A `4xx` answer or a `noindex` is what removes a page. For the same reason
+  `/robots.txt` itself must stay reachable.
+- **Cloudflare's managed `robots.txt` (Bot Preference Sync) must stay off.** It is prepended to ours with `User-agent: *` /
+  `Allow: /` and `search=yes`, and when `Allow` and `Disallow` match equally, the less restrictive one wins.
+- **The Agent policy stays on Allow**, so that Cloudflare doesn't refuse assistants that act for a person, including clients of
+  our own `/mcp`. Assistants that follow `robots.txt` still decline to open the pages themselves.
+- **Never block on `cf.client.bot`** (all verified bots): that includes the link previews of Telegram and Facebook.
+- **Bot Fight Mode stays off**: custom rules can't exempt a path from it, so it can hit clients of the API and `/mcp`.
+- The Free plan has 5 custom rules and no regular expressions in them (`contains` works).
+
+What it can't do: a scraper that poses as a browser gets through (only a package's access level «RegisteredOnly» stops
+anonymous readers), and copies that archives and AI datasets already hold stay there.
+
+To check it, request a page with a crawler's User-Agent (expect `403`), with a browser's and with `TelegramBot` (expect `200` and
+the `X-Robots-Tag` header), and look at the live `/robots.txt`: no line in it may mention Cloudflare.
+
+Who still crawls the site: the analytics query below with the dimension `userAgent`. A new crawler goes into the custom rule.
+
 ## Response times per page
 
 The GraphQL Analytics API (`POST /client/v4/graphql`, dataset `httpRequestsAdaptiveGroups`) shows how long the origin

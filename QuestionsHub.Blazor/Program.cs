@@ -307,6 +307,9 @@ internal static class ApplicationExtensions
             context.Response.Headers.XFrameOptions = "DENY";
             context.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
             context.Response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'";
+            // The site stays out of search engines (docs/CLOUDFLARE.md, "Search engines and AI crawlers").
+            // In production nginx serves /media/ and adds this header there itself.
+            context.Response.Headers["X-Robots-Tag"] = "noindex, noarchive, nosnippet";
             await next();
         });
 

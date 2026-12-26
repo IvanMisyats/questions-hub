@@ -85,4 +85,4 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 | `docs/FAVORITES_PLAN.md` | Favorites (Обране): hearts on questions/tours/blocks/packages, `/favorites` page — decisions, indexes/performance, phased plan |
 | `docs/TRAINING_PLAN.md` | Training mode (Режим тренування): solo play with the game's timer, answer judging, private comparison with the tournament (ЩДК standings row, Своя гра board), «Мої тренування» — rules, decisions, phased plan |
 | `docs/BACKLOG.md` | Planned features and fixes with pointers to their design notes (public repo: no open security findings there) |
-| `docs/CLOUDFLARE.md` | Cloudflare proxy settings, Blazor gotchas, origin protection, response times per page from the analytics API, e-mail (Email Routing for admin@, Mailjet sending, the single SPF record) |
+| `docs/CLOUDFLARE.md` | Cloudflare proxy settings, Blazor gotchas, origin protection, how the site is kept out of search engines and AI training (`robots.txt`, `X-Robots-Tag`, block rules), response times per page from the analytics API, e-mail (Email Routing for admin@, Mailjet sending, the single SPF record) |

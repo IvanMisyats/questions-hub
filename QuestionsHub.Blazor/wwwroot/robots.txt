@@ -1,0 +1,45 @@
+# questions.com.ua is not meant for search engines, web archives or AI training.
+# Terms of use: https://questions.com.ua/disclaimer
+#
+# Content signals (https://contentsignals.org): "no" means that you may not collect the content for that use.
+#   search:   building a search index and providing search results
+#   ai-input: inputting content into AI models (retrieval, grounding, AI search answers)
+#   ai-train: training or fine-tuning AI models
+#
+# ANY RESTRICTIONS EXPRESSED VIA CONTENT SIGNALS ARE EXPRESS RESERVATIONS OF RIGHTS UNDER ARTICLE 4 OF THE
+# EUROPEAN UNION DIRECTIVE 2019/790 ON COPYRIGHT AND RELATED RIGHTS IN THE DIGITAL SINGLE MARKET.
+
+User-agent: *
+Content-Signal: search=no, ai-input=no, ai-train=no
+Disallow: /
+
+# Not an invitation to index. A page that these two may not request can stay listed as a bare link; a request
+# gets a 403 or "X-Robots-Tag: noindex", and that is what removes the page from the results.
+User-agent: Googlebot
+User-agent: bingbot
+Content-Signal: search=no, ai-input=no, ai-train=no
+Allow: /
+
+# Link previews in social networks and messengers
+User-agent: facebookexternalhit
+User-agent: Twitterbot
+User-agent: TelegramBot
+User-agent: WhatsApp
+User-agent: Slackbot-LinkExpanding
+User-agent: Discordbot
+User-agent: LinkedInBot
+Allow: /
+
+# AI training, by name: the first two are not crawlers but opt-out switches for content that
+# Googlebot and Applebot have fetched
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: CCBot
+User-agent: meta-externalagent
+User-agent: meta-webindexer
+User-agent: Bytespider
+User-agent: Amazonbot
+Content-Signal: search=no, ai-input=no, ai-train=no
+Disallow: /
