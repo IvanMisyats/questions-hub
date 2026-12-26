@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using FluentAssertions;
 using QuestionsHub.Blazor.Domain;
@@ -21,7 +22,7 @@ public class TrainingComparisonTests
     private static Tour Tour(string number, params int[] questionIds) => new()
     {
         Number = number,
-        Questions = questionIds.Select(id => new Question { Id = id, Number = id.ToString(), Text = "", Answer = "" }).ToList()
+        Questions = questionIds.Select(id => new Question { Id = id, Number = id.ToString(CultureInfo.InvariantCulture), Text = "", Answer = "" }).ToList()
     };
 
     private static TeamResult Team(string name, decimal points, Dictionary<int, int>? byQuestion) => new()

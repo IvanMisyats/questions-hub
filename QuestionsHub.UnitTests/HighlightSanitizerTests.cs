@@ -114,6 +114,16 @@ public class HighlightSanitizerTests
     }
 
     [Fact]
+    public void Sanitize_QueryTermOfStressMarksOnly_HighlightsNothing()
+    {
+        var original = "Університет Ру\u0301прехта";
+
+        var result = HighlightSanitizer.Sanitize(original, original, "книга \u0301\u0301");
+
+        result.Value.Should().NotContain("<mark>");
+    }
+
+    [Fact]
     public void HasHighlights_WithMarks_ReturnsTrue()
     {
         HighlightSanitizer.HasHighlights("text <mark>word</mark>").Should().BeTrue();

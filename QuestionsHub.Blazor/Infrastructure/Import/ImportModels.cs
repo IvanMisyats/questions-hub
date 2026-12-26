@@ -108,7 +108,7 @@ public class TourDto
     /// <summary>Name of the stage that starts at this theme (Своя гра); only .qhub files carry it.</summary>
     public string? Stage { get; set; }
 
-    /// <summary>Order index within the package (0-based).</summary>
+    /// <summary>Place in the document (0-based). The import gives ЩДК tours their positions by number instead.</summary>
     public int OrderIndex { get; set; }
 
     /// <summary>Tour type (Regular, Warmup, or Shootout).</summary>

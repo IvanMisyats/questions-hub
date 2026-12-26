@@ -386,7 +386,7 @@ public class ShvagerParser(ILogger<ShvagerParser> logger)
 
         var theme = new TourDto
         {
-            Number = (ctx.Result.Tours.Count + 1).ToString(),
+            Number = (ctx.Result.Tours.Count + 1).ToString(CultureInfo.InvariantCulture),
             Title = title,
             OrderIndex = ctx.Result.Tours.Count,
             Type = TourType.Regular,
@@ -883,7 +883,7 @@ public class ShvagerParser(ILogger<ShvagerParser> logger)
 
     // ==================== Package header ====================
 
-    private bool TryProcessHeaderLine(string line, Context ctx)
+    private static bool TryProcessHeaderLine(string line, Context ctx)
     {
         // Header handling applies only before the first theme
         if (ctx.CurrentTheme != null) return false;
@@ -1221,7 +1221,7 @@ public class ShvagerParser(ILogger<ShvagerParser> logger)
         return true;
     }
 
-    private void AppendToCurrentSection(string text, Context ctx)
+    private static void AppendToCurrentSection(string text, Context ctx)
     {
         var question = ctx.CurrentQuestion;
 
@@ -1290,7 +1290,7 @@ public class ShvagerParser(ILogger<ShvagerParser> logger)
     /// </summary>
     private static string Normalize(string text) => TextNormalizer.NormalizeApostrophes(text)!;
 
-    private string ExtractPictureBrackets(string text, QuestionDto question, Context ctx)
+    private static string ExtractPictureBrackets(string text, QuestionDto question, Context ctx)
     {
         var matches = ParserPatterns.PictureBracket().Matches(text);
         if (matches.Count == 0) return Normalize(text);
@@ -1315,7 +1315,7 @@ public class ShvagerParser(ILogger<ShvagerParser> logger)
 
     // ==================== Assets ====================
 
-    private void AssociateBlockAssets(DocBlock block, Context ctx)
+    private static void AssociateBlockAssets(DocBlock block, Context ctx)
     {
         foreach (var asset in block.Assets)
         {
@@ -1358,7 +1358,7 @@ public class ShvagerParser(ILogger<ShvagerParser> logger)
 
     // ==================== Finalization ====================
 
-    private void FinalizeQuestion(Context ctx)
+    private static void FinalizeQuestion(Context ctx)
     {
         var question = ctx.CurrentQuestion;
         if (question == null) return;
@@ -1389,7 +1389,7 @@ public class ShvagerParser(ILogger<ShvagerParser> logger)
         ctx.CurrentTheme = null;
     }
 
-    private void FinalizeResult(Context ctx)
+    private static void FinalizeResult(Context ctx)
     {
         FinalizeQuestion(ctx);
         FinalizeTheme(ctx);

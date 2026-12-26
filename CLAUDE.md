@@ -7,6 +7,7 @@ Online database of Ukrainian intellectual-game questions: "Що?Де?Коли?" 
 ```bash
 dotnet restore && dotnet build --no-restore && dotnet test --no-build
 # Integration tests (QuestionsHub.IntegrationTests) need Docker (Testcontainers PostgreSQL); they skip locally without it, never on CI
+# All tests in parallel, with a build (needs Docker, 1.5 min): tools/run-tests.sh
 # Local dev: .\start-dev-db.ps1 then run from IDE (https://localhost:5001)
 # Migrations: cd QuestionsHub.Blazor && dotnet ef migrations add <Name> --output-dir Data/Migrations  (then strip the BOM EF writes into the two new migration files)
 ```
@@ -18,7 +19,7 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 ## Project Layout
 
 - `QuestionsHub.Blazor/` — main app (Components, Controllers, Controllers/Api/V1, Data, Domain, Infrastructure, wwwroot)
-- `QuestionsHub.UnitTests/` — unit tests
+- `QuestionsHub.UnitTests/`, `QuestionsHub.IntegrationTests/` — tests
 - `db/` — PostgreSQL scripts and Ukrainian dictionary files
 - `docs/` — detailed documentation (read on demand)
 
@@ -28,10 +29,12 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 
 ## Testing
 
-- **Always run related unit tests** (`dotnet test`) when modifying code in `QuestionsHub.Blazor/` that has corresponding tests in `QuestionsHub.UnitTests/`. Do not consider a change complete until tests pass.
-- When adding new service methods or modifying existing ones, add or update unit tests.
+- **Always run the related tests** when modifying code in `QuestionsHub.Blazor/`: logic in `QuestionsHub.UnitTests/`, what a service does in the database in `QuestionsHub.IntegrationTests/` (`<Service>PostgresTests`, with Docker running). Do not consider a change complete until tests pass.
+- When adding new service methods or modifying existing ones, add or update their tests; which kind: `docs/PROJECT_CONTEXT.md` → "Tests".
 
 ## Code Conventions
+
+The implementation rules with their reasons (EF Core and migrations, access control, security, Blazor, tests) are in `docs/PROJECT_CONTEXT.md`: read the section before changing that code.
 
 - UTF-8 without BOM
 - No `Async` suffix on method names
@@ -48,7 +51,8 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 
 - **Always squash-merge**
 - **Commit without asking**, on a feature branch or directly on `main`
-- **Never push** (no `git push`, no remote branches): Ivan pushes himself
+- **Never push** (no `git push`, no remote branches): the owner pushes
+- Stage files by name (`git add <path>`), never `git add -A` / `git add .`; branch names are informal
 - **Never amend commits that have been pushed to origin** — create a new commit instead
 - **One-off jobs leave nothing in git** (a batch import, a backfill, a data fix): their plans and notes stay next to the job's files outside the repo. Commit only generic, reusable knowledge (how to search a site, a converter pitfall)
 
@@ -56,7 +60,8 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 
 | Doc | Content |
 |-----|---------|
-| `.github/copilot-instructions.md` | Full dev guidelines, domain model, common tasks |
+| `docs/PROJECT_CONTEXT.md` | Implementation rules with their reasons: versions, C#, folders, Blazor, EF Core and migrations, access control, security, tests, CI |
+| `.github/copilot-instructions.md` | Domain model, key services, Razor traps, step-by-step common tasks |
 | `docs/SITE_SPECIFICATION.md` | Complete feature spec (both game types), routes, UI details |
 | `docs/SHVAGER_PLAN.md` | Своя гра (Shvager) feature: design decisions, subsystem designs, phased implementation plan |
 | `docs/shvager.md` | Своя гра game rules and DOCX source-format reference |
@@ -65,13 +70,13 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 | `docs/PACKAGE_FORMAT.md` | `.qhub` interchange format schema |
 | `docs/PACKAGE_IMPORT.md` | DOCX import pipeline |
 | `docs/IMPORT_DEBUGGING.md` | Debugging imports: job artifacts, replaying the parser offline, numbering-cascade failure mode |
-| `docs/QHUB_CONVERSION.md` | Converting external packages (DOCX/TXT/SIGame JSON, old DOC/PDF ЩДК packages) to `.qhub` offline: harness, "bot" layout normalization, 3-way verification, Ivan's conventions (a package per round, authors, file names) |
+| `docs/QHUB_CONVERSION.md` | Converting external packages (DOCX/TXT/SIGame JSON, old DOC/PDF ЩДК packages) to `.qhub` offline: harness, "bot" layout normalization, 3-way verification, the owner's conventions (a package per round, authors, file names) |
 | `docs/LOCAL_DEV.md` | Headless run/verification: ports, dev DB via bash, curl smoke-testing (Cyrillic URLs, SSR encoding), bin locks, Playwright + old-iOS checks, faking external platforms in integration tests, CI's floating .NET patch, end-to-end with real production packages (`.qhub` export + temporary dev token), query times at production size (rebuilding the database from `.qhub`, spotting JIT), running app code over real data offline, keeping a local run away from the Telegram channel |
 | `docs/RESULTS.md` | Tournament results & question statistics: shared model and loading pipeline, Rating/OpenQuiz loaders, uploaded tables, mapping rules, debugging |
 | `docs/RESULTS_UPLOAD.md` | Uploaded ЩДК results, the reference: tables an agent converts to the `qh-results/1` JSON and uploads (`ResultsPlatform.Upload`), pipeline, what each warning means, storage, ranking and display, decisions, limitations |
 | `docs/SHVAGER_RESULTS.md` | Своя гра results from Google Sheets, the reference: which tables load, attaching a tab, layout detection, pairing by text, what each warning means, storage, results page, extending the loader |
 | `docs/SHVAGER_RESULTS_PLAN.md` | «Швагер-ліга» sheets (design record): where they are, the template and its quirks, decisions, backfill (`tools/shvager/`) |
-| `docs/RATING_SITE.md` | rating.chgk.info: API, finding the tournaments a package was played at (`tools/rating/find_tournaments.py`), pitfalls, Ivan's conventions for attaching results and play dates |
+| `docs/RATING_SITE.md` | rating.chgk.info: API, finding the tournaments a package was played at (`tools/rating/find_tournaments.py`), pitfalls, the owner's conventions for attaching results and play dates |
 | `docs/Stats_plan.md` | Results/statistics feature: design decisions and phased plan |
 | `docs/SEARCH.md` | FTS implementation details |
 | `docs/ICONS.md` | Icon system and available icons |
@@ -80,7 +85,7 @@ C# 13, ASP.NET Core 10, Blazor Server, PostgreSQL 16 (Ukrainian FTS), EF Core, B
 | `docs/AGENT_API_PLAN.md` | Agent write access on behalf of users: personal access tokens, changeset engine, audit/history, rate limiting, MCP — decisions, phases, review notes |
 | `docs/AGENT_EDITING_PLAN.md` | Agent API: media upload, block operations, draft deletion — decisions, contracts, steps |
 | `docs/PUBLISHING.md` | Publishing a package, the reference: the rules shared by the editor and the agent API, publish warnings, the Telegram post, how an old editor tab is kept from undoing it, tests, decisions, limitations |
-| `docs/AGENT_EDITS.md` | Applying editors' corrections to production packages with the agent token: workflow, Ivan's conventions (pasted text only identifies; theme authors), Cloudflare/Python gotchas, acceptance-testing the MCP server with a fresh agent |
+| `docs/AGENT_EDITS.md` | Applying editors' corrections to production packages with the agent token: workflow, the owner's conventions (pasted text only identifies; theme authors), Cloudflare/Python gotchas, acceptance-testing the MCP server with a fresh agent |
 | `.claude/skills/qh-upload/` | Claude Code skill: upload a package (DOCX or .qhub), review the import against the source, fix it, attach rating results |
 | `docs/FAVORITES_PLAN.md` | Favorites (Обране): hearts on questions/tours/blocks/packages, `/favorites` page — decisions, indexes/performance, phased plan |
 | `docs/TRAINING_PLAN.md` | Training mode (Режим тренування): solo play with the game's timer, answer judging, private comparison with the tournament (ЩДК standings row, Своя гра board), «Мої тренування» — rules, decisions, phased plan |

@@ -71,6 +71,44 @@ public partial class PackageParser
         public ParserSection SectionBeforeAnswerRelated { get; set; } = ParserSection.QuestionText;
 
         /// <summary>
+        /// Whether a blank line, an empty paragraph, a page break or a paragraph with only a picture stands right
+        /// before the current line.
+        /// </summary>
+        public bool IsAfterBlankLine { get; set; }
+
+        /// <summary>
+        /// Whether the line before the current one, blank lines aside, is the heading of the current tour.
+        /// </summary>
+        public bool IsRightUnderTourHeading { get; set; }
+
+        /// <summary>
+        /// Whether all tours so far come from headings without a number and no question or answer was found yet. Such a heading can also
+        /// be a line of the package header: "Фінальний тур" as the name of the round.
+        /// </summary>
+        public bool MayStillBePackageHeader { get; set; }
+
+        /// <summary>
+        /// Whether another heading came while <see cref="MayStillBePackageHeader"/>: the document has to be read again
+        /// with <see cref="KeepsHeadingsWithoutNumberInHeader"/>.
+        /// </summary>
+        public bool WasHeaderReadAsTour { get; set; }
+
+        /// <summary>
+        /// Whether headings without a number that stand before the first tour are lines of the package header.
+        /// </summary>
+        public bool KeepsHeadingsWithoutNumberInHeader { get; init; }
+
+        /// <summary>
+        /// The warning about the missing number in the heading of the current tour, if it got one.
+        /// </summary>
+        public string? MissingNumberWarning { get; set; }
+
+        /// <summary>
+        /// Lines of the current tour that stand after its header but belong to no question.
+        /// </summary>
+        public List<string> LinesWithoutQuestion { get; } = [];
+
+        /// <summary>
         /// Indicates a handout marker was detected in the current block.
         /// When true and transitioning to answer-related sections, assets are associated with handout.
         /// Reset at the start of each block processing.
@@ -106,14 +144,14 @@ public partial class PackageParser
     /// </summary>
     public ParseResult Parse(List<DocBlock> blocks, List<AssetReference> assets)
     {
-        var ctx = new ParserContext();
-
         _logger.LogInformation("Parsing {BlockCount} blocks", blocks.Count);
 
-        foreach (var block in blocks)
-        {
-            ProcessBlock(block, ctx);
-        }
+        // Whether a heading without a number above the first tour is a tour or a line of the package header depends on what
+        // comes first below it, a question (or its answer) or another heading. Only the parser itself can tell what is a
+        // question, so it reads the document as if it were a tour and, when that proves wrong, starts again.
+        var ctx = ProcessBlocks(blocks, new ParserContext());
+        if (ctx.WasHeaderReadAsTour)
+            ctx = ProcessBlocks(blocks, new ParserContext { KeepsHeadingsWithoutNumberInHeader = true });
 
         FinalizeParsingResult(ctx);
 
@@ -122,6 +160,18 @@ public partial class PackageParser
             ctx.Result.Tours.Count, ctx.Result.TotalQuestions, ctx.Result.Confidence);
 
         return ctx.Result;
+    }
+
+    private ParserContext ProcessBlocks(List<DocBlock> blocks, ParserContext ctx)
+    {
+        foreach (var block in blocks)
+        {
+            ProcessBlock(block, ctx);
+            if (ctx.WasHeaderReadAsTour)
+                break;
+        }
+
+        return ctx;
     }
 
     /// <summary>
@@ -134,6 +184,7 @@ public partial class PackageParser
         // Handle empty blocks (blank paragraphs in DOCX) - append blank line to content sections
         if (string.IsNullOrWhiteSpace(text) && block.Assets.Count == 0)
         {
+            ctx.IsAfterBlankLine = true;
             if (ctx.CurrentQuestion != null)
             {
                 if (ctx.CurrentSection == ParserSection.Source)
@@ -167,11 +218,17 @@ public partial class PackageParser
             ? ParserSection.QuestionText
             : ctx.CurrentSection;
 
+        // A page break at either end of a paragraph is a line break in its text, which NormalizeText trims
+        var untrimmedLines = block.Text.Split('\n');
+        if (string.IsNullOrWhiteSpace(untrimmedLines[0]))
+            ctx.IsAfterBlankLine = true;
+
         foreach (var line in SplitIntoLines(text))
         {
             // Handle blank lines - append to content sections to preserve paragraph structure
             if (string.IsNullOrWhiteSpace(line))
             {
+                ctx.IsAfterBlankLine = true;
                 if (ctx.CurrentQuestion != null)
                 {
                     if (IsContentSection(ctx.CurrentSection))
@@ -191,6 +248,17 @@ public partial class PackageParser
             var sectionBeforeLine = ctx.CurrentSection;
             ProcessLine(line, ctx);
             ctx.HasProcessedContentInBlock = true;
+            ctx.IsAfterBlankLine = false;
+
+            if (ctx is { HasCurrentTour: true, HasCurrentQuestion: false }
+                && ctx.CurrentSection is not (ParserSection.TourHeader or ParserSection.BlockHeader))
+            {
+                ctx.LinesWithoutQuestion.Add(line);
+
+                // An answer proves a question, also one whose number the parser doesn't know
+                if (ctx.CurrentSection == ParserSection.Answer)
+                    ctx.MayStillBePackageHeader = false;
+            }
 
             // When transitioning to an answer-related section AND a handout marker was detected,
             // associate any remaining block assets with the pre-answer section (handout or question text).
@@ -204,6 +272,9 @@ public partial class PackageParser
                 AssociateBlockAssetsBeforeAnswerSection(block.Assets, ctx);
             }
         }
+
+        if (string.IsNullOrWhiteSpace(untrimmedLines[^1]))
+            ctx.IsAfterBlankLine = true;
 
         // Associate any remaining assets at the end of block processing
         AssociateBlockAssets(block.Assets, ctx);
@@ -233,7 +304,8 @@ public partial class PackageParser
                 return;
         }
 
-        if (TryProcessTourStart(line, ctx)) return;
+        ctx.IsRightUnderTourHeading = TryProcessTourStart(line, ctx);
+        if (ctx.IsRightUnderTourHeading) return;
         if (TryProcessBlockStart(line, ctx)) return;
         if (TryProcessAuthorRange(line, ctx)) return;
         if (TryProcessQuestionStart(line, ctx)) return;

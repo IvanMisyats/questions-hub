@@ -282,9 +282,8 @@ Deep, repeated adversarial review: Phases 2–3 (untrusted input, mapping, data 
   pipeline); raw CSV stored, so a parser fix never needs a refetch.
 - **The organizers change the template** → template check fails loudly instead of misreading columns.
 - **Names leak** via the results page → projection without `Name` + HTML test; per-game pages stay a later, explicit decision.
-- **`hasResults` blocks structural agent changesets** on every backfilled package (existing rule) → documented;
+- **`hasResults` blocks structural changes** on every backfilled package (existing rule) → documented;
   deleting the source unblocks.
-- **InMemory tests miss the execution strategy** → the Postgres integration test covers load/delete.
 - **Rate limiting by Google during backfill** (~70 tabs + ~14 htmlview requests) → sequential with a pause.
 - **Agent write budget** = 20/min per token → backfill attaches one every ~4 s (~5 min total).
 - **Production egress**: Google may treat the VPS differently from the dev PC (consent page, captcha) → verified in

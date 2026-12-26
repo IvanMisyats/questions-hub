@@ -42,6 +42,7 @@ public sealed class DifficultyChartModel
     private const double LeftPad = 36;
     private const double RightPad = 8;
     private const double MarkRowHeight = 16;
+    private static readonly int[] GridPercents = [0, 25, 50, 75, 100];
 
     public required double Width { get; init; }
     public required double Height { get; init; }
@@ -100,7 +101,7 @@ public sealed class DifficultyChartModel
             bands.Add(new ChartBand(group.Label, bandStart, x - bandStart, Alternate: groupIndex % 2 == 1));
         }
 
-        var gridLines = new[] { 0, 25, 50, 75, 100 }
+        var gridLines = GridPercents
             .Select(p => new ChartGridLine(p, TopPad + PlotHeight * (100 - p) / 100.0))
             .ToList();
 

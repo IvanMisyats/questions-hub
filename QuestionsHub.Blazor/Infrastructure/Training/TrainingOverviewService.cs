@@ -125,7 +125,7 @@ public class TrainingOverviewService(IDbContextFactory<QuestionsHubDbContext> db
             var packageTeams = teamsByPackage[row.PackageId].ToList();
             if (package.Type == PackageType.Www && packageTeams.Count > 0)
             {
-                var ordered = TourOrdering.OrderWww(packageTours);
+                var ordered = TourOrdering.InOrder(packageTours);
                 var regular = ordered.Where(t => t.Type == TourType.Regular).ToList();
                 var shootout = ordered.Where(t => t.Type == TourType.Shootout).ToList();
                 var scored = order.Where(q => q.Scored).Select(q => q.QuestionId).ToHashSet();

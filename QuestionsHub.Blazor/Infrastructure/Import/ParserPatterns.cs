@@ -22,15 +22,20 @@ public static partial class ParserPatterns
     [GeneratedRegex(@"^\s*[-–—]\s*(?:ТУР|Тур)\s+(\d+)[\.:]?\s*[-–—]\s*$", RegexOptions.IgnoreCase)]
     public static partial Regex TourStartDashed();
 
-    // Matches Ukrainian ordinal tour names: "Перший тур", "Другий тур", etc. (1-9)
-    // Explicitly includes both cases since IgnoreCase may not work reliably with Cyrillic
-    // Uses character class [''ʼ] to match different apostrophe variants (', ', ʼ)
-    // А-я covers standard Cyrillic; ІіЇїЄєҐґ adds Ukrainian-specific letters outside that range
-    [GeneratedRegex(@"^\s*([ПпДдТтЧчШшСсВв][''ʼА-яІіЇїЄєҐґ]+)\s+[Тт][Уу][Рр]\s*$")]
+    // The word in a tour heading without digits. The first letters are those of the ordinals, so words that are
+    // not ordinals ("Додатковий") get through too: the parser tells them apart.
+    // А-я covers standard Cyrillic; ІіЇїЄєҐґ adds Ukrainian-specific letters outside that range.
+    // Words that the character classes miss are listed by their stems: the ordinals with the first letter О or the letter ё,
+    // "Фінальний" (also "Финальный") and "Останній". Wider classes would let in ordinary words ("Основний", "Фінансовий").
+    private const string TourWord =
+        @"([ПпДдТтЧчШшСсВв]['ʼА-яІіЇїЄєҐґ]+|(?i:(?:одинн?адц[яа]т|четвёрт|сём|ф[іи]нальн|останн)[а-яіїєґ]{1,4}))";
+
+    // Matches: "Перший тур", "Другий тур.", "Одинадцятий тур:" (group 2 is the closing punctuation)
+    [GeneratedRegex(@"^\s*" + TourWord + @"\s+[Тт][Уу][Рр]([\.:]?)\s*$")]
     public static partial Regex OrdinalTourStart();
 
-    // Matches reversed format: "Тур перший", "Тур другий", etc. (1-9)
-    [GeneratedRegex(@"^\s*[Тт][Уу][Рр]\s+([ПпДдТтЧчШшСсВв][''ʼА-яІіЇїЄєҐґ]+)\s*$")]
+    // Matches reversed format: "Тур перший", "Тур другий.", "Тур одинадцятий:" (group 2 is the closing punctuation)
+    [GeneratedRegex(@"^\s*[Тт][Уу][Рр]\s+" + TourWord + @"([\.:]?)\s*$")]
     public static partial Regex TourOrdinalStart();
 
     // Matches: "1 Тур", "2 тур", "3 ТУР" (number before word "Тур")

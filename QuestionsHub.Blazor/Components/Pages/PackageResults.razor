@@ -368,13 +368,13 @@ else
         var tours = await db.Tours
             .AsNoTracking()
             .Where(t => t.PackageId == Id)
-            .OrderBy(t => t.OrderIndex)
+            .OrderBy(t => t.OrderIndex).ThenBy(t => t.Id)
             .Select(t => new
             {
                 t.Number,
                 t.Title,
                 t.Stage,
-                Questions = t.Questions.OrderBy(q => q.OrderIndex).Select(q => new { q.Id, q.Number }).ToList()
+                Questions = t.Questions.OrderBy(q => q.OrderIndex).ThenBy(q => q.Id).Select(q => new { q.Id, q.Number }).ToList()
             })
             .ToListAsync();
         _shvagerTours = tours
@@ -480,29 +480,29 @@ else
         }
 
         // Slim projection — the page needs tour structure and question ids/numbers, not the texts
-        var tourData = await db.Tours
+        var tours = await db.Tours
             .AsNoTracking()
             .Where(t => t.PackageId == Id)
-            .Select(t => new
+            .Select(t => new Tour
             {
-                t.Number,
-                t.Type,
+                Id = t.Id,
+                Number = t.Number,
+                Type = t.Type,
+                OrderIndex = t.OrderIndex,
+                Blocks = t.Blocks.Select(b => new Block { Id = b.Id, OrderIndex = b.OrderIndex }).ToList(),
                 Questions = t.Questions
-                    .OrderBy(q => q.OrderIndex)
-                    .Select(q => new { q.Id, q.Number, q.OrderIndex })
+                    .Select(q => new Question
+                    {
+                        Id = q.Id, Number = q.Number, OrderIndex = q.OrderIndex, BlockId = q.BlockId, Text = "", Answer = ""
+                    })
                     .ToList()
             })
             .ToListAsync();
 
-        // Same tour ordering as the package page and the stats mapping (shared helper)
-        var tours = TourOrdering.OrderWww(tourData.Select(t => new Tour
-        {
-            Number = t.Number,
-            Type = t.Type,
-            Questions = t.Questions
-                .Select(q => new Question { Id = q.Id, Number = q.Number, OrderIndex = q.OrderIndex, Text = "", Answer = "" })
-                .ToList()
-        }));
+        // The order of the package page and the stats mapping (shared helper)
+        tours = TourOrdering.InOrder(tours);
+        foreach (var tour in tours)
+            tour.Questions = TourOrdering.QuestionsInOrder(tour);
 
         _regularTours = tours.Where(t => t.Type == TourType.Regular).ToList();
         _shootoutTours = tours.Where(t => t.Type == TourType.Shootout).ToList();

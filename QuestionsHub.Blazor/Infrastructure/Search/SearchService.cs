@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Utils;
@@ -79,15 +79,21 @@ public class SearchService
             return [];
         }
 
-        // Normalize apostrophes in search query to match stored data
-        query = TextNormalizer.NormalizeApostrophes(query)!;
+        // PostgreSQL text cannot hold a NUL character; the rest matches the apostrophes of the stored data
+        query = TextNormalizer.NormalizeApostrophes(query.Replace("\0", ""))!;
+        query = SearchQueryParser.LimitOperators(query);
 
         // Build prefix tsquery — terms are FTS-normalized in C# (no SQL-side qh_normalize needed)
         var prefixTsquery = SearchQueryParser.BuildPrefixTsquery(query);
+        if (prefixTsquery == null)
+        {
+            // Nothing to search for: no word of two or more characters
+            return [];
+        }
 
         // FTS-normalize the raw query for websearch_to_tsquery and trigram paths
         // Mirrors PostgreSQL's qh_normalize: unaccent + lower + ґ→г + apostrophe→ASCII
-        var normalizedQuery = TextNormalizer.NormalizeForFts(query);
+        var normalizedQuery = SearchQueryParser.ShortenNegations(TextNormalizer.NormalizeForFts(query));
 
         // Disable trigram fallback for phrase queries — it has no concept of word adjacency
         // and would return results matching individual words instead of the exact phrase
@@ -98,10 +104,9 @@ public class SearchService
 
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
 
-        // Access level values: 0 = All, 1 = RegisteredOnly, 2 = EditorsOnly
-        var isAdmin = accessContext.IsAdmin;
-        var isEditor = accessContext.IsEditor;
-        var hasVerifiedEmail = accessContext.HasVerifiedEmail;
+        // PackageAccessContext.GetListFilter in SQL; PackageVisibilityTests holds the two together
+        var published = (int)PackageStatus.Published;
+        var openLevels = accessContext.OpenLevels.Select(level => (int)level).ToArray();
         var userId = accessContext.UserId ?? "";
         var typeValue = (int?)typeFilter;
 
@@ -174,20 +179,14 @@ public class SearchService
                 JOIN ""Tours"" t ON qu.""TourId"" = t.""Id""
                 JOIN ""Packages"" p ON t.""PackageId"" = p.""Id""
                 CROSS JOIN q
-                WHERE p.""Status"" = 1
+                WHERE p.""Status"" = {published}
                   AND ({typeValue}::int IS NULL OR p.""Type"" = {typeValue})
                   AND (
                        qu.""SearchVector"" @@ q.tsq
                        OR (q.tsq_prefix IS NOT NULL AND qu.""SearchVector"" @@ q.tsq_prefix)
                        OR ({hasPhrase} = false AND q.qnorm <% qu.""SearchTextNorm"")
                   )
-                  AND (
-                       {isAdmin} = true
-                       OR p.""OwnerId"" = {userId}
-                       OR p.""AccessLevel"" = 0
-                       OR (p.""AccessLevel"" = 1 AND {hasVerifiedEmail} = true)
-                       OR (p.""AccessLevel"" = 2 AND {isEditor} = true)
-                  )
+                  AND (p.""OwnerId"" = {userId} OR p.""AccessLevel"" = ANY({openLevels}))
                 ORDER BY ""Rank"" DESC
                 LIMIT {limit}
             ")

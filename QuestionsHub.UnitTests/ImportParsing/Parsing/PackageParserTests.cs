@@ -139,6 +139,1017 @@ public class PackageParserTests
     }
 
     /// <summary>
+    /// Every ordinal in words up to the twentieth, in both word orders.
+    /// </summary>
+    [Theory]
+    [InlineData("Перший", "1")]
+    [InlineData("Другий", "2")]
+    [InlineData("Третій", "3")]
+    [InlineData("Четвертий", "4")]
+    [InlineData("П'ятий", "5")]
+    [InlineData("Шостий", "6")]
+    [InlineData("Сьомий", "7")]
+    [InlineData("Восьмий", "8")]
+    [InlineData("Дев'ятий", "9")]
+    [InlineData("Десятий", "10")]
+    [InlineData("Одинадцятий", "11")]
+    [InlineData("Дванадцятий", "12")]
+    [InlineData("Тринадцятий", "13")]
+    [InlineData("Чотирнадцятий", "14")]
+    [InlineData("П'ятнадцятий", "15")]
+    [InlineData("Шістнадцятий", "16")]
+    [InlineData("Сімнадцятий", "17")]
+    [InlineData("Вісімнадцятий", "18")]
+    [InlineData("Дев'ятнадцятий", "19")]
+    [InlineData("Двадцятий", "20")]
+    public void Parse_OrdinalInWords_GivesItsNumber(string ordinal, string expectedNumber)
+    {
+        string[] headings =
+        [
+            $"{ordinal} тур",
+            $"Тур {ordinal.ToLowerInvariant()}",
+            $"{ordinal} тур".ToUpperInvariant(),
+            $"Тур {ordinal}".ToUpperInvariant(),
+            $"{ordinal} тур.",
+            $"{ordinal} тур:",
+            $"Тур {ordinal}.",
+            $"Тур {ordinal}:"
+        ];
+
+        foreach (var heading in headings)
+            AssertSingleTour(heading, expectedNumber);
+    }
+
+    /// <summary>
+    /// Endings of other cases and genders, apostrophe variants and Russian spellings.
+    /// </summary>
+    [Theory]
+    [InlineData("Перша", "1")]
+    [InlineData("Другого", "2")]
+    [InlineData("Третього", "3")]
+    [InlineData("Третьому", "3")]
+    [InlineData("Десята", "10")]
+    [InlineData("Одинадцятого", "11")]
+    [InlineData("Дванадцяте", "12")]
+    [InlineData("Двадцятому", "20")]
+    [InlineData("Десятій", "10")]
+    [InlineData("Одинадцятій", "11")]
+    [InlineData("Дванадцятими", "12")]
+    [InlineData("Одинадцатий", "11")]
+    [InlineData("Одиннадцятий", "11")]
+    [InlineData("П'ятьнадцятий", "15")]
+    [InlineData("Шістьнадцятий", "16")]
+    [InlineData("Шіснадцятий", "16")]
+    [InlineData("Третьего", "3")]
+    [InlineData("Третьей", "3")]
+    [InlineData("Третья", "3")]
+    [InlineData("П\u2019ятий", "5")]
+    [InlineData("П\u02BCятий", "5")]
+    [InlineData("П\u02C8ятий", "5")]
+    [InlineData("Пятий", "5")]
+    [InlineData("Пьятий", "5")]
+    [InlineData("Девятий", "9")]
+    [InlineData("Девьятий", "9")]
+    [InlineData("П\u2019ятнадцятий", "15")]
+    [InlineData("П\u02BCятнадцятий", "15")]
+    [InlineData("Пятнадцятий", "15")]
+    [InlineData("Дев\u2019ятнадцятий", "19")]
+    [InlineData("Девятнадцятий", "19")]
+    [InlineData("Первый", "1")]
+    [InlineData("Второй", "2")]
+    [InlineData("Третий", "3")]
+    [InlineData("Четвертый", "4")]
+    [InlineData("Четвёртый", "4")]
+    [InlineData("Пятый", "5")]
+    [InlineData("Шестой", "6")]
+    [InlineData("Седьмой", "7")]
+    [InlineData("Сёмый", "7")]
+    [InlineData("Восьмой", "8")]
+    [InlineData("Девятый", "9")]
+    [InlineData("Десятый", "10")]
+    [InlineData("Одиннадцатый", "11")]
+    [InlineData("Двенадцатый", "12")]
+    [InlineData("Тринадцатый", "13")]
+    [InlineData("Четырнадцатый", "14")]
+    [InlineData("Пятнадцатый", "15")]
+    [InlineData("Шестнадцатый", "16")]
+    [InlineData("Семнадцатый", "17")]
+    [InlineData("Восемнадцатый", "18")]
+    [InlineData("Девятнадцатый", "19")]
+    [InlineData("Двадцатый", "20")]
+    public void Parse_OrdinalSpellingVariants_GiveTheNumber(string ordinal, string expectedNumber)
+    {
+        AssertSingleTour($"{ordinal} тур", expectedNumber);
+        AssertSingleTour($"Тур {ordinal}", expectedNumber);
+    }
+
+    private void AssertSingleTour(string heading, string expectedNumber)
+    {
+        var result = _parser.Parse([Block(heading), Block("1. Питання"), Block("Відповідь: Тест")], []);
+
+        result.Tours.Should().ContainSingle(because: heading)
+            .Which.Should().Match<TourDto>(t =>
+                t.Number == expectedNumber && t.Preamble == null && t.Questions.Count == 1, because: heading);
+        result.Warnings.Should().BeEmpty(because: heading);
+    }
+
+    /// <summary>
+    /// The site shows tours in the order of their numbers, so a wrong ordinal also moves the tour.
+    /// </summary>
+    [Fact]
+    public void Parse_TwentyToursInWords_KeepTheOrderOfTheDocument()
+    {
+        string[] ordinals =
+        [
+            "Перший", "Другий", "Третій", "Четвертий", "П'ятий", "Шостий", "Сьомий", "Восьмий", "Дев'ятий", "Десятий",
+            "Одинадцятий", "Дванадцятий", "Тринадцятий", "Чотирнадцятий", "П'ятнадцятий", "Шістнадцятий",
+            "Сімнадцятий", "Вісімнадцятий", "Дев'ятнадцятий", "Двадцятий"
+        ];
+        var blocks = ordinals
+            .SelectMany((ordinal, i) => new[] { Block($"{ordinal} тур"), Block($"{i + 1}. Питання"), Block("Відповідь: Тест") })
+            .ToList();
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Tours.Select(t => t.Number).Should().Equal(Enumerable.Range(1, 20).Select(n => $"{n}"));
+        result.Tours.Select(t => t.Questions.Single().Number).Should().Equal(Enumerable.Range(1, 20).Select(n => $"{n}"));
+        result.Warnings.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// A heading whose word is not an ordinal starts a tour with the next number, and the editor is warned.
+    /// Words that only begin like an ordinal belong here too.
+    /// </summary>
+    [Theory]
+    [InlineData("Додатковий тур")]
+    [InlineData("ДОДАТКОВИЙ ТУР")]
+    [InlineData("Тур додатковий")]
+    [InlineData("Вирішальний тур")]
+    [InlineData("Спортивний тур")]
+    [InlineData("Другорядний тур")]
+    [InlineData("П'ятничний тур")]
+    [InlineData("Пам'ятний тур")]
+    [InlineData("Четверговий тур")]
+    [InlineData("Тур Девіда")]
+    [InlineData("Тур П'ятниця")]
+    [InlineData("Тур першість")]
+    [InlineData("Тур шістка")]
+    [InlineData("П'ятдесятий тур")]
+    [InlineData("Фінальний тур")]
+    [InlineData("ФІНАЛЬНИЙ ТУР")]
+    [InlineData("Тур фінальний")]
+    [InlineData("фінальний   тур")]
+    [InlineData("Фінальна тур")]
+    [InlineData("Фінального тур")]
+    [InlineData("Фінальними тур")]
+    [InlineData("Останній тур")]
+    [InlineData("ОСТАННІЙ ТУР")]
+    [InlineData("Тур останній")]
+    [InlineData("ТУР ОСТАННІЙ")]
+    [InlineData("Остання тур")]
+    [InlineData("Останнього тур")]
+    [InlineData("Останньою тур")]
+    [InlineData("Финальный тур")]
+    [InlineData("Тур финальный")]
+    [InlineData("ФИНАЛЬНЫЙ ТУР")]
+    [InlineData("Финальная тур")]
+    [InlineData("Последний тур")]
+    [InlineData("Тур последний")]
+    [InlineData("Последнего тур")]
+    public void Parse_TourHeadingWithUnknownWord_GetsNextNumberAndWarning(string heading)
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block("Перший тур"),
+            Block("1. Питання А"),
+            Block("Відповідь: А"),
+            Block("Другий тур"),
+            Block("2. Питання Б"),
+            Block("Відповідь: Б"),
+            Block(heading),
+            Block("Редактор: Іван Тестовий"),
+            Block("3. Питання В"),
+            Block("Відповідь: В")
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Tours.Select(t => t.Number).Should().Equal("1", "2", "3");
+        var tour = result.Tours[2];
+        var expectedHeading = heading.Replace('\'', '\u02BC');
+        tour.Type.Should().Be(TourType.Regular);
+        tour.Preamble.Should().Be(expectedHeading);
+        tour.Editors.Should().Equal("Іван Тестовий");
+        tour.Questions.Should().ContainSingle().Which.Number.Should().Be("3");
+        result.Warnings.Should().ContainSingle()
+            .Which.Should().StartWith($"Тур 3: у заголовку «{expectedHeading}» немає номера");
+    }
+
+    [Theory]
+    [InlineData("", "Додатковий тур.")]
+    [InlineData("", "Тур додатковий:")]
+    [InlineData("", "Фінальний тур.")]
+    [InlineData("", "Тур фінальний:")]
+    [InlineData("", "Останній тур:")]
+    [InlineData("", "Финальный тур.")]
+    [InlineData("", "Последний тур:")]
+    [InlineData("Джерело: Книга", "Фінальний тур.")]
+    [InlineData("Автор: Іван Тестовий", "ТУР ОСТАННІЙ.")]
+    public void Parse_PunctuatedHeadingWithUnknownWord_GetsNextNumberAndWarning(string lineAbove, string heading)
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block("Перший тур."),
+            Block("1. Питання А"),
+            Block("Відповідь: А"),
+            Block(lineAbove),
+            Block(heading),
+            Block("2. Питання Б"),
+            Block("Відповідь: Б")
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Tours.Select(t => (t.Number, t.Questions.Count)).Should().Equal(("1", 1), ("2", 1));
+        result.Tours[1].Preamble.Should().Be(heading);
+        result.Warnings.Should().ContainSingle()
+            .Which.Should().StartWith($"Тур 2: у заголовку «{heading}» немає номера");
+    }
+
+    /// <summary>
+    /// Without the heading the questions of the last tour, numbered from 1 again, would become text of the question above it.
+    /// </summary>
+    [Theory]
+    [InlineData("Додатковий тур")]
+    [InlineData("Фінальний тур")]
+    [InlineData("Останній тур")]
+    public void Parse_UnknownWordBeforeRestartingNumbers_StartsTour(string heading)
+    {
+        var blocks = new[] { "Тур 1", "Тур 2", heading }
+            .SelectMany(tour => new[]
+            {
+                Block(tour), Block("1. Питання А"), Block("Відповідь: А"), Block("2. Питання Б"), Block("Відповідь: Б"), Block("Коментар: Текст")
+            })
+            .ToList();
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Tours.Select(t => (t.Number, t.Type)).Should().Equal(
+            ("1", TourType.Regular), ("2", TourType.Regular), ("3", TourType.Regular));
+        result.Tours.Should().AllSatisfy(t =>
+        {
+            t.Questions.Select(q => q.Number).Should().Equal("1", "2");
+            t.Questions[1].Comment.Should().Be("Текст");
+        });
+        result.Tours[2].Preamble.Should().Be(heading);
+        result.Warnings.Should().ContainSingle()
+            .Which.Should().StartWith($"Тур 3: у заголовку «{heading}» немає номера");
+    }
+
+    [Fact]
+    public void Parse_OnlyUnknownWordsInTourHeadings_NumbersToursByOrder()
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block("Розминка"),
+            Block("Питання розминки без номера"),
+            Block("Простий тур"),
+            Block("1. Питання А"),
+            Block("Відповідь: А"),
+            Block("Складний тур"),
+            Block("2. Питання Б"),
+            Block("Відповідь: Б"),
+            Block("Перестрілка"),
+            Block("1. Питання перестрілки"),
+            Block("Відповідь: П")
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Tours.Select(t => t.Number).Should().Equal("0", "1", "2", "П");
+        result.Warnings.Where(w => w.Contains("немає номера")).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void Parse_UnknownWordAfterLaterTourNumbers_StaysAfterThem()
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block("Тур 4"),
+            Block("1. Питання А"),
+            Block("Відповідь: А"),
+            Block("Додатковий тур"),
+            Block("2. Питання Б"),
+            Block("Відповідь: Б")
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Tours.Select(t => t.Number).Should().Equal("4", "5");
+    }
+
+    [Theory]
+    [InlineData("Технічний тур")]
+    [InlineData("Фінальний тур")]
+    [InlineData("Останній тур.")]
+    public void Parse_UnknownWordUnderTourHeading_IsTheNameOfThatTour(string name)
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block("Тур 1"),
+            Block(name),
+            Block("1. Питання"),
+            Block("Відповідь: Тест")
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        var tour = result.Tours.Should().ContainSingle().Which;
+        tour.Number.Should().Be("1");
+        tour.Preamble.Should().Be(name);
+        tour.Questions.Should().ContainSingle();
+        result.Warnings.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// The heading under it gives the tour its number, so there is nothing to warn about.
+    /// </summary>
+    [Theory]
+    [InlineData("Додатковий тур")]
+    [InlineData("Фінальний тур")]
+    [InlineData("Останній тур")]
+    public void Parse_UnknownWordAboveHeadingWithTheNextNumber_IsOneTour(string heading)
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block("Тур 1"),
+            Block("1. Питання А"),
+            Block("Відповідь: А"),
+            Block(heading),
+            Block("Тур 2"),
+            Block("1. Питання Б"),
+            Block("Відповідь: Б")
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Tours.Select(t => (t.Number, t.Questions.Count)).Should().Equal(("1", 1), ("2", 1));
+        result.Tours[1].Preamble.Should().Be($"{heading}\nТур 2");
+        result.Warnings.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// Another number under it makes another tour, and the two lines of that one's heading don't take the warning away.
+    /// </summary>
+    [Fact]
+    public void Parse_UnknownWordAboveHeadingWithAnotherNumber_KeepsItsWarning()
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block("Тур 1"),
+            Block("1. Питання А"),
+            Block("Відповідь: А"),
+            Block("Фінальний тур"),
+            Block("Тур 3"),
+            Block("Третій тур"),
+            Block("1. Питання Б"),
+            Block("Відповідь: Б")
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Tours.Select(t => (t.Number, t.Questions.Count)).Should().Equal(("1", 1), ("2", 0), ("3", 1));
+        result.Warnings.Should().HaveCount(2);
+        result.Warnings[0].Should().StartWith("Тур 2: у заголовку «Фінальний тур» немає номера");
+        result.Warnings[1].Should().StartWith("Тур 2: запитань не знайдено");
+    }
+
+    /// <summary>
+    /// A heading without a number above the first tour is a line of the package header when another heading comes before any
+    /// question, whatever the form of that heading.
+    /// </summary>
+    [Theory]
+    [InlineData("Фінальний тур", "Тур 1", "1")]
+    [InlineData("Останній тур.", "Тур 1. Фізики", "1")]
+    [InlineData("Тур фінальний:", "1 тур", "1")]
+    [InlineData("Додатковий тур", "Тур №2", "2")]
+    [InlineData("Фінальний тур", "Тур ІІ", "2")]
+    [InlineData("Фінальний тур", "І тур", "1")]
+    [InlineData("Фінальний тур", "Перший тур", "1")]
+    [InlineData("Додатковий тур", "Тур другий.", "2")]
+    [InlineData("Фінальний тур", "Розминка", "0")]
+    [InlineData("Фінальний тур", "Тур 0", "0")]
+    [InlineData("Фінальний тур", "Перестрілка", "П")]
+    public void Parse_UnknownWordInPackageHeader_IsHeaderText(string line, string nextHeading, string expectedNumber)
+    {
+        var result = _parser.Parse(
+            [Block("Кубок"), Block(line), Block(nextHeading), Block("1. Питання"), Block("Відповідь: Тест")], []);
+
+        result.Title.Should().Be("Кубок");
+        result.Preamble.Should().Be(line);
+        result.Tours.Select(t => (t.Number, t.Questions.Count)).Should().Equal((expectedNumber, 1));
+        result.Tours[0].Preamble.Should().Be(nextHeading.Contains("Фізики") ? "Фізики" : null);
+        result.Warnings.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Фінальний тур")]
+    [InlineData("Додатковий тур")]
+    public void Parse_PackageHeaderBelowUnknownWord_StaysInTheHeader(string line)
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block("Кубок"),
+            Block(line),
+            Block("Київ, весна"),
+            Block("Редактор: Іван Тестовий"),
+            Block(""),
+            Block("Блок 1"),
+            Block("5. Рядок із номером, з якого запитання не починаються"),
+            Block("Джерела:"),
+            Block("1. Книга"),
+            Block("Тур 1"),
+            Block("Редактор: Марія Тестова"),
+            Block("1. Питання А"),
+            Block("Відповідь: А"),
+            Block("Останній тур"),
+            Block("2. Питання Б"),
+            Block("Відповідь: Б")
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Title.Should().Be("Кубок");
+        result.Editors.Should().Equal("Іван Тестовий");
+        result.Preamble.Should().Be(
+            $"{line}\nКиїв, весна\nБлок 1\n5. Рядок із номером, з якого запитання не починаються\nДжерела:\n1. Книга");
+        result.Tours.Select(t => (t.Number, t.Questions.Count, t.Blocks.Count)).Should().Equal(("1", 1, 0), ("2", 1, 0));
+        result.Tours[0].Editors.Should().Equal("Марія Тестова");
+        result.Tours[0].Preamble.Should().BeNull();
+        result.Warnings.Should().ContainSingle()
+            .Which.Should().StartWith("Тур 2: у заголовку «Останній тур» немає номера");
+    }
+
+    [Fact]
+    public void Parse_UnknownWordAsFirstLineOfTheHeader_IsTheTitle()
+    {
+        var result = _parser.Parse(
+            [Block("Фінальний тур"), Block("Редактор: Іван Тестовий"), Block("Тур 1"), Block("1. Питання"), Block("Відповідь: Тест")], []);
+
+        result.Title.Should().Be("Фінальний тур");
+        result.Editors.Should().Equal("Іван Тестовий");
+        result.Tours.Should().ContainSingle().Which.Editors.Should().BeEmpty();
+        result.Warnings.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Преамбула")]
+    [InlineData("Автори: Іван Тестовий")]
+    public void Parse_TwoUnknownWordsInPackageHeader_AreHeaderText(string lineBetween)
+    {
+        var result = _parser.Parse(
+            [Block("Кубок"), Block("Фінальний тур"), Block(lineBetween), Block("Додатковий тур"), Block("Тур 1"), Block("1. Питання"), Block("Відповідь: Тест")], []);
+
+        result.Preamble.Should().Be($"Фінальний тур\n{lineBetween}\nДодатковий тур");
+        result.Tours.Select(t => (t.Number, t.Questions.Count)).Should().Equal(("1", 1));
+        result.Warnings.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// The label starts a warmup only above the first tour, so the heading above it must not count as one.
+    /// </summary>
+    [Fact]
+    public void Parse_UnknownWordAboveWarmupQuestionLabel_IsHeaderText()
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block("Кубок"),
+            Block("Фінальний тур"),
+            new() { Index = 0, Text = "Розминочне питання", IsBold = true },
+            Block("1. Питання розминки"),
+            Block("Відповідь: Р"),
+            Block("Тур 1"),
+            Block("1. Питання"),
+            Block("Відповідь: Тест")
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Preamble.Should().Be("Фінальний тур");
+        result.Tours.Select(t => (t.Number, t.Type, t.Questions.Count)).Should().Equal(
+            ("0", TourType.Warmup, 1), ("1", TourType.Regular, 1));
+        result.Warnings.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_UnknownWordInHeaderParagraphOfSeveralLines_IsHeaderText()
+    {
+        var result = _parser.Parse(
+            [Block("Кубок"), Block("Весна\nФінальний тур\nКиїв"), Block("Тур 1\n1. Питання\nВідповідь: Тест")], []);
+
+        result.Title.Should().Be("Кубок");
+        result.Preamble.Should().Be("Весна\nФінальний тур\nКиїв");
+        result.Tours.Should().ContainSingle().Which.Questions.Should().ContainSingle().Which.Answer.Should().Be("Тест");
+        result.Warnings.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_NextHeadingInTheParagraphOfTheUnknownWord_StartsTheFirstTour()
+    {
+        var result = _parser.Parse(
+            [Block("Кубок"), Block("Фінальний тур\nКиїв\nТур 1\n1. Питання\nВідповідь: Тест")], []);
+
+        result.Title.Should().Be("Кубок");
+        result.Preamble.Should().StartWith("Фінальний тур\nКиїв");
+        var tour = result.Tours.Should().ContainSingle().Which;
+        tour.Number.Should().Be("1");
+        tour.Preamble.Should().BeNull();
+        tour.Questions.Should().ContainSingle().Which.Answer.Should().Be("Тест");
+        result.Warnings.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// A picture above the first tour belongs to the first question.
+    /// </summary>
+    [Fact]
+    public void Parse_PictureInPackageHeaderBelowUnknownWord_GoesToTheFirstQuestion()
+    {
+        var picture = new AssetReference { FileName = "a.png", RelativeUrl = "/media/a.png", ContentType = "image/png", SizeBytes = 1 };
+
+        var result = _parser.Parse(
+            [Block("Кубок"), Block("Фінальний тур"), Block("", [picture]), Block("Тур 1"), Block("1. Питання"), Block("Відповідь: Тест")], [picture]);
+
+        result.Tours.Should().ContainSingle().Which.Questions.Should().ContainSingle()
+            .Which.HandoutAssetFileName.Should().Be("a.png");
+        result.Warnings.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// When a question comes first, or no other heading at all, the line is the heading of the first tour.
+    /// </summary>
+    [Theory]
+    [InlineData("Фінальний тур", "Тур 2")]
+    [InlineData("Додатковий тур", "Розминка")]
+    [InlineData("Останній тур", null)]
+    public void Parse_UnknownWordAboveTheFirstQuestion_StartsTour(string heading, string? nextHeading)
+    {
+        string[] nextTour = nextHeading == null ? [] : [nextHeading, "1. Питання Б", "Відповідь: Б"];
+        var blocks = new[] { "Кубок", heading, "Редактор: Іван Тестовий", "1. Питання А", "Відповідь: А" }
+            .Concat(nextTour)
+            .Select(text => Block(text))
+            .ToList();
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Title.Should().Be("Кубок");
+        result.Editors.Should().BeEmpty();
+        result.Preamble.Should().BeNull();
+        result.Tours.Should().HaveCount(nextHeading == null ? 1 : 2);
+        var tour = result.Tours.Should().ContainSingle(t => t.Number == "1").Which;
+        tour.Preamble.Should().Be(heading);
+        tour.Editors.Should().Equal("Іван Тестовий");
+        tour.Questions.Should().ContainSingle();
+        result.Warnings.Should().ContainSingle()
+            .Which.Should().StartWith($"Тур 1: у заголовку «{heading}» немає номера");
+    }
+
+    /// <summary>
+    /// The parser doesn't know the number "1.Питання", but the answer proves that the lines are a tour, not the header.
+    /// </summary>
+    [Theory]
+    [InlineData("Фінальний тур")]
+    [InlineData("Додатковий тур")]
+    public void Parse_UnknownWordAboveAnAnswerWithoutQuestion_StartsTour(string heading)
+    {
+        var result = _parser.Parse(
+            [Block("Кубок"), Block(heading), Block("1.Питання А"), Block("Відповідь: А"), Block("Тур 2"), Block("1. Питання Б"), Block("Відповідь: Б")], []);
+
+        result.Title.Should().Be("Кубок");
+        result.Preamble.Should().BeNull();
+        result.Tours.Select(t => (t.Number, t.Questions.Count)).Should().Equal(("1", 0), ("2", 1));
+        result.Tours[0].Preamble.Should().Be($"{heading}\n1.Питання А\nВідповідь: А");
+        result.Warnings.Should().Contain(w => w.StartsWith($"Тур 1: у заголовку «{heading}» немає номера"))
+            .And.HaveCount(2);
+    }
+
+    [Fact]
+    public void Parse_TwoUnknownWordsAboveTheFirstQuestion_AreOneTour()
+    {
+        var result = _parser.Parse(
+            [Block("Кубок"), Block("Фінальний тур"), Block("Додатковий тур"), Block("1. Питання"), Block("Відповідь: Тест")], []);
+
+        var tour = result.Tours.Should().ContainSingle().Which;
+        tour.Preamble.Should().Be("Фінальний тур\nДодатковий тур");
+        tour.Questions.Should().ContainSingle();
+        result.Warnings.Should().ContainSingle()
+            .Which.Should().StartWith("Тур 1: у заголовку «Фінальний тур» немає номера");
+    }
+
+    [Fact]
+    public void Parse_UnknownWordWithoutQuestionsAndOtherHeadings_StartsTour()
+    {
+        var result = _parser.Parse([Block("Кубок"), Block("Фінальний тур"), Block("Текст")], []);
+
+        result.Tours.Should().ContainSingle().Which.Preamble.Should().Be("Фінальний тур\nТекст");
+        result.Warnings.Should().HaveCount(2);
+    }
+
+    /// <summary>
+    /// Where a heading with a period or a colon stands in documents: after the last field of a question (the author),
+    /// or apart from the text above it (a blank line, a page break).
+    /// </summary>
+    [Theory]
+    [InlineData("Автор: Іван Тестовий", "Другий тур.")]
+    [InlineData("Автор: Іван Тестовий", "ТУР ДРУГИЙ:")]
+    [InlineData("Автор: Іван Тестовий", "", "Другий тур.")]
+    [InlineData("Джерело: Книга", "Другий тур.")]
+    [InlineData("Коментар: Текст", "", "Другий тур.")]
+    [InlineData("Коментар: Текст", "\nДругий тур. ")]
+    [InlineData("Коментар: Текст\n", "Другий тур.")]
+    [InlineData("Коментар: Текст\n\nДругий тур.")]
+    [InlineData("Залік: Інше", "", "Тур другий.")]
+    [InlineData("", "Другий тур:")]
+    public void Parse_PunctuatedHeadingAfterQuestion_StartsTour(params string[] endOfTour)
+    {
+        var blocks = new[] { "Перший тур.", "1. Питання А", "Відповідь: А" }
+            .Concat(endOfTour)
+            .Concat(["2. Питання Б", "Відповідь: Б"])
+            .Select(text => Block(text))
+            .ToList();
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Tours.Select(t => (t.Number, t.Questions.Count)).Should().Equal(("1", 1), ("2", 1));
+        result.Warnings.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// A line with a period right below the text of a question, its answer or its comment is a sentence.
+    /// The editor is told, because the heading may only lack the blank line above it.
+    /// </summary>
+    [Theory]
+    [InlineData("Третій тур.")]
+    [InlineData("Тур третій.")]
+    [InlineData("Третій тур:")]
+    [InlineData("Додатковий тур.")]
+    [InlineData("Фінальний тур.")]
+    [InlineData("Тур останній:")]
+    public void Parse_PunctuatedLineInsideQuestion_StaysThere(string line)
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block("Тур 2"),
+            Block("1. Що оголосив ведучий?"),
+            Block(line),
+            Block(""),
+            Block(line),
+            Block("Відповідь:"),
+            Block(line),
+            Block(line),
+            Block("Залік: Інше"),
+            Block(line),
+            Block("Коментар: А ми починаємо"),
+            Block(line),
+            Block("Автор: Іван Тестовий"),
+            Block("2. Питання"),
+            Block("Відповідь: Тест")
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        var questions = result.Tours.Should().ContainSingle().Which.Questions;
+        questions.Should().HaveCount(2);
+        questions[0].Text.Should().Be($"Що оголосив ведучий?\n{line}\n\n{line}");
+        questions[0].Answer.Should().Be($"{line}\n{line}");
+        questions[0].AcceptedAnswers.Should().Be($"Інше\n{line}");
+        questions[0].Comment.Should().Be($"А ми починаємо\n{line}");
+        questions[0].Authors.Should().Equal("Іван Тестовий");
+        result.Warnings.Should().HaveCount(6)
+            .And.AllBe($"Питання 1: рядок «{line}» схожий на заголовок туру, але стоїть усередині питання — залишено в питанні");
+    }
+
+    [Theory]
+    [InlineData("Це був другий тур.")]
+    [InlineData("Другий тур. Продовження")]
+    [InlineData("Другий тур, а не третій.")]
+    [InlineData("Другого туру.")]
+    [InlineData("Другий тур..")]
+    [InlineData("Другий тур,")]
+    [InlineData("- Другий тур -")]
+    [InlineData("Тур підготували:")]
+    [InlineData("Тур тестували:")]
+    [InlineData("Перед тур.")]
+    [InlineData("Останній тур підготували:")]
+    [InlineData("Останній тур підготував Іван Тестовий")]
+    [InlineData("Фінальний тур: автори Іван Тестовий та Марія Тестова")]
+    [InlineData("Фінальний тур. Продовження")]
+    [InlineData("У фінальному турі.")]
+    [InlineData("Це був останній тур")]
+    [InlineData("Фінального туру.")]
+    [InlineData("Останні тури")]
+    [InlineData("Останнього тур.")]
+    public void Parse_OtherLinesWithTheWordTour_DoNotStartTour(string line)
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block("Перший тур."),
+            Block("1. Питання"),
+            Block("Відповідь: Тест"),
+            Block("Коментар: Текст"),
+            Block(""),
+            Block(line)
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Tours.Should().ContainSingle()
+            .Which.Questions.Should().ContainSingle()
+            .Which.Comment.Should().Be($"Текст\n\n{line}");
+        result.Warnings.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Тур 1", "Перший тур.", "Перший тур.")]
+    [InlineData("Тур 1", "Перший тур", "Перший тур")]
+    [InlineData("Перший тур.", "Тур 1", "Тур 1")]
+    [InlineData("Тур перший:", "І тур", "І тур")]
+    [InlineData("Перший тур.", "Тур 1. Фізики", "Фізики")]
+    [InlineData("Тур 1. Фізики", "Перший тур.", "Фізики\nПерший тур.")]
+    [InlineData("Перший тур.", "Тур 1. Редактор: Іван Тестовий", null)]
+    public void Parse_HeadingInTwoLines_IsOneTour(string heading, string repeated, string? expectedPreamble)
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block(heading),
+            Block(repeated),
+            Block("1. Питання"),
+            Block("Відповідь: Тест")
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        var tour = result.Tours.Should().ContainSingle().Which;
+        tour.Number.Should().Be("1");
+        tour.Preamble.Should().Be(expectedPreamble);
+        tour.Editors.Should().Equal(expectedPreamble == null ? ["Іван Тестовий"] : []);
+        tour.Questions.Should().ContainSingle();
+        result.Warnings.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_WarmupHeadingInTwoLines_IsOneTour()
+    {
+        var result = _parser.Parse([Block("Розминка"), Block(""), Block("Тур 0"), Block("1. Питання"), Block("Відповідь: Тест")], []);
+
+        result.Tours.Should().ContainSingle().Which.Type.Should().Be(TourType.Warmup);
+        result.Warnings.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// The number of "Додатковий тур" is a guess, so a later heading that states the same number is a tour of its own.
+    /// </summary>
+    [Theory]
+    [InlineData("Додатковий тур", "Преамбула")]
+    [InlineData("Фінальний тур", "Преамбула")]
+    [InlineData("Тур 2", "Блок 1")]
+    public void Parse_SameNumberLowerInTheHeader_StartsAnotherTour(string heading, string lineBetween)
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block("Тур 1"),
+            Block("1. Питання А"),
+            Block("Відповідь: А"),
+            Block(heading),
+            Block(lineBetween),
+            Block("Тур 2"),
+            Block("1. Питання Б"),
+            Block("Відповідь: Б")
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Tours.Select(t => (t.Number, t.TotalQuestions)).Should().Equal(("1", 1), ("2", 0), ("2", 1));
+    }
+
+    /// <summary>
+    /// Only a heading right under the heading of the tour repeats it: the tours of a package can start again from the same number.
+    /// </summary>
+    [Theory]
+    [InlineData("Тур 1")]
+    [InlineData("Перший тур.")]
+    public void Parse_SameNumberAfterQuestions_StartsAnotherTour(string heading)
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block(heading),
+            Block("1. Питання А"),
+            Block("Відповідь: А"),
+            Block(""),
+            Block(heading),
+            Block("1. Питання Б"),
+            Block("Відповідь: Б")
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Tours.Select(t => (t.Number, t.Questions.Count)).Should().Equal(("1", 1), ("1", 1));
+    }
+
+    /// <summary>
+    /// A tour whose questions are numbered in a form that the parser doesn't know has no field for its text:
+    /// the preamble keeps it, the editor is told, and the next heading still starts a tour.
+    /// </summary>
+    [Fact]
+    public void Parse_TourWithoutRecognizedQuestions_KeepsItsTextAndWarns()
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block("Перший тур."),
+            Block("Редактор: Іван Тестовий"),
+            Block("1"),
+            Block("Перше питання"),
+            Block("Відповідь: Об'єкт"),
+            Block("Коментар: Текст\nДругий рядок"),
+            Block("Автор: Іван Тестовий"),
+            Block("2"),
+            Block("[Роздатка: Картка]"),
+            Block("Друге питання"),
+            Block("Другий тур."),
+            Block("1. Питання"),
+            Block("Відповідь: Тест"),
+            Block("Перестрілка"),
+            Block("Питання без номера"),
+            Block("Відповідь: Інше"),
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Tours.Select(t => (t.Number, t.Questions.Count)).Should().Equal(("1", 0), ("2", 1), ("П", 0));
+        result.Tours[0].Editors.Should().Equal("Іван Тестовий");
+        result.Tours[0].Preamble.Should().Be(
+            "1\nПерше питання\nВідповідь: Об\u02BCєкт\nКоментар: Текст\nДругий рядок\nАвтор: Іван Тестовий\n2\n[Роздатка: Картка]\nДруге питання");
+        result.Tours[1].Preamble.Should().BeNull();
+        result.Tours[2].Preamble.Should().Be("Питання без номера\nВідповідь: Інше");
+        result.Warnings.Should().HaveCount(2);
+        result.Warnings[0].Should().Be("Тур 1: запитань не знайдено — перевірте, як у документі записано їхні номери; текст туру, якщо він є, залишено в преамбулі");
+        result.Warnings[1].Should().Be("Перестрілка: запитань не знайдено — перевірте, як у документі записано їхні номери; текст туру, якщо він є, залишено в преамбулі");
+    }
+
+    [Fact]
+    public void Parse_CreditsOfTourInPackageHeader_StayThere()
+    {
+        var result = _parser.Parse(
+            [Block("Кубок"), Block("Тур тестували:"), Block("Іван Тестовий"), Block("Перший тур."), Block("1. Питання"), Block("Відповідь: Тест")], []);
+
+        result.Tours.Should().ContainSingle().Which.Preamble.Should().BeNull();
+        result.Preamble.Should().Contain("Тур тестували:").And.Contain("Іван Тестовий");
+        result.Warnings.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// Until its first question a picture waits for a question to belong to. The next tour must not get it.
+    /// </summary>
+    [Fact]
+    public void Parse_PictureInTourWithoutRecognizedQuestions_DoesNotReachNextTour()
+    {
+        var picture = new AssetReference { FileName = "a.png", RelativeUrl = "/media/a.png", ContentType = "image/png", SizeBytes = 1 };
+        var blocks = new List<DocBlock>
+        {
+            Block("Перший тур."),
+            Block("1"),
+            Block("Питання", [picture]),
+            Block("Другий тур."),
+            Block("1. Питання"),
+            Block("Відповідь: Тест")
+        };
+
+        var result = _parser.Parse(blocks, [picture]);
+
+        var question = result.Tours[1].Questions.Should().ContainSingle().Which;
+        question.HandoutAssetFileName.Should().BeNull();
+        question.CommentAssetFileName.Should().BeNull();
+        result.Tours[0].Preamble.Should().Be("1\nПитання");
+        result.Warnings.Should().Equal(
+            "Тур 1: запитань не знайдено — перевірте, як у документі записано їхні номери; текст туру, якщо він є, залишено в преамбулі; зображень пропущено: 1");
+    }
+
+    [Fact]
+    public void Parse_TourHeadingWithNothingBelow_Warns()
+    {
+        var result = _parser.Parse([Block("Тур 1"), Block("1. Питання"), Block("Відповідь: Тест"), Block("Тур 2")], []);
+
+        result.Tours.Select(t => t.Number).Should().Equal("1", "2");
+        result.Warnings.Should().ContainSingle().Which.Should().StartWith("Тур 2: запитань не знайдено");
+    }
+
+    /// <summary>
+    /// Text before the first question of a tour is not a reason to touch the preamble when the questions are found.
+    /// </summary>
+    [Fact]
+    public void Parse_LabelledLineBeforeFirstQuestion_DoesNotReachThePreamble()
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block("Тур 1"),
+            Block("Блок 1"),
+            Block("Відповідь: на розминку"),
+            Block("1. Питання"),
+            Block("Відповідь: Тест"),
+            Block("Тур 2")
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Tours[0].Preamble.Should().BeNull();
+        result.Tours[1].Preamble.Should().BeNull();
+        result.Warnings.Should().ContainSingle().Which.Should().StartWith("Тур 2: запитань не знайдено");
+    }
+
+    /// <summary>
+    /// A label ends the heading of the tour, and the parser has no field for the lines after it: the name would be lost.
+    /// </summary>
+    [Fact]
+    public void Parse_UnknownWordAfterLabelUnderTourHeading_IsNotLost()
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block("Тур 1"),
+            Block("Автори: Іван Тестовий"),
+            Block("Технічний тур"),
+            Block("1. Питання"),
+            Block("Відповідь: Тест")
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Tours.Select(t => t.Number).Should().Equal("1", "2");
+        result.Tours[1].Preamble.Should().Be("Технічний тур");
+        result.Warnings.Should().ContainSingle(w => w.StartsWith("Тур 2: у заголовку «Технічний тур» немає номера"));
+    }
+
+    [Theory]
+    [InlineData("Світовий тур", "Тур століття")]
+    [InlineData("Фінальний тур", "Останній тур")]
+    [InlineData("Тур останній", "Финальный тур")]
+    public void Parse_UnknownWordBeforeTheAnswer_StaysInTheQuestion(string lineOfText, string answer)
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block("Тур 1"),
+            Block($"1. Назвіть захід, який афіша описує словами\n{lineOfText}"),
+            Block("Відповідь:"),
+            Block(answer),
+            Block("2. Друге питання"),
+            Block("Відповідь: Тест")
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        var questions = result.Tours.Should().ContainSingle().Which.Questions;
+        questions.Should().HaveCount(2);
+        questions[0].Text.Should().EndWith($"\n{lineOfText}");
+        questions[0].Answer.Should().Be(answer);
+        result.Warnings.Should().HaveCount(2).And.AllSatisfy(w => w.Should().Contain("схожий на заголовок туру"));
+    }
+
+    /// <summary>
+    /// Apart from "фінальний" and "останній", words that begin with other letters than the ordinals are not headings,
+    /// not even those that begin like "одинадцятий" or like these two.
+    /// </summary>
+    [Theory]
+    [InlineData("Один тур")]
+    [InlineData("Одиничний тур")]
+    [InlineData("Одинадцятирічний тур")]
+    [InlineData("Одинадцятка тур")]
+    [InlineData("Тур Сёмина")]
+    [InlineData("Тур Європою")]
+    [InlineData("Основний тур")]
+    [InlineData("Остаточний тур")]
+    [InlineData("Останкінський тур")]
+    [InlineData("Фінансовий тур")]
+    [InlineData("Тур фіналістів")]
+    [InlineData("Фінал тур")]
+    [InlineData("Фінал")]
+    public void Parse_WordWithOtherFirstLetter_DoesNotStartTour(string line)
+    {
+        var blocks = new List<DocBlock>
+        {
+            Block("Тур 1"),
+            Block("1. Питання"),
+            Block("Відповідь: Тест"),
+            Block("Коментар: Текст"),
+            Block(line)
+        };
+
+        var result = _parser.Parse(blocks, []);
+
+        result.Tours.Should().ContainSingle()
+            .Which.Questions.Should().ContainSingle()
+            .Which.Comment.Should().Be($"Текст\n{line}");
+        result.Warnings.Should().BeEmpty();
+    }
+
+    /// <summary>
     /// Tests "N Тур" format where the number precedes the word "Тур".
     /// </summary>
     [Theory]
@@ -5631,16 +6642,6 @@ public class PackageParserTests
         Index = 0,
         Text = text,
         Assets = assets
-    };
-
-    /// <summary>
-    /// Creates a bold DocBlock.
-    /// </summary>
-    private static DocBlock BoldBlock(string text, int index = 0) => new()
-    {
-        Index = index,
-        Text = text,
-        IsBold = true
     };
 
     /// <summary>

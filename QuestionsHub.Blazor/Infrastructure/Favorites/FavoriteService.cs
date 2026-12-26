@@ -265,7 +265,6 @@ public class FavoriteService(
                 PackageId = t.PackageId,
                 Number = t.Number,
                 OrderIndex = t.OrderIndex,
-                Type = t.Type,
                 Blocks = t.Blocks.Select(b => new Block { Id = b.Id, OrderIndex = b.OrderIndex }).ToList()
             })
             .ToListAsync();
@@ -273,7 +272,7 @@ public class FavoriteService(
         var numbers = new Dictionary<int, int>();
         foreach (var package in packages)
         {
-            var ordered = TourOrdering.ForDisplay(tours.Where(t => t.PackageId == package.Id), package.Type);
+            var ordered = TourOrdering.InOrder(tours.Where(t => t.PackageId == package.Id));
             foreach (var (blockId, number) in PackageLabels.BlockNumbers(ordered))
                 numbers[blockId] = number;
         }

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using QuestionsHub.Blazor.Domain;
+using QuestionsHub.Blazor.Utils;
 
 namespace QuestionsHub.Blazor.Infrastructure.Results.GoogleSheets;
 
@@ -70,10 +71,8 @@ public static partial class ShvagerStatsMapper
     /// <summary>Throws <see cref="ResultsLoadException"/> when fewer than half of the sheet's themes are in the package.</summary>
     public static ShvagerMapping Map(Package package, ShvagerSheet sheet)
     {
-        var tours = package.Tours
-            .OrderBy(t => t.OrderIndex)
-            .Select(t => t.Questions
-                .OrderBy(q => q.OrderIndex)
+        var tours = TourOrdering.InOrder(package.Tours)
+            .Select(t => TourOrdering.QuestionsInOrder(t)
                 .Select(q => new PackageQuestion(q.Id, q.Number.Trim(), Words(q.Text)))
                 .ToList())
             .ToList();

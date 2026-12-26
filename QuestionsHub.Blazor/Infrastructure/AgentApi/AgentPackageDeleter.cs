@@ -1,24 +1,11 @@
 using System.Data;
-using System.Globalization;
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using QuestionsHub.Blazor.Controllers;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
-using QuestionsHub.Blazor.Infrastructure.RateLimiting;
 
 namespace QuestionsHub.Blazor.Infrastructure.AgentApi;
-
-/// <summary>
-/// A draft deletion was refused: <see cref="StatusCode"/> is the HTTP status, <see cref="RetryAfterSeconds"/> the hint
-/// for a 429/503.
-/// </summary>
-public sealed class AgentPackageDeleteException(int statusCode, string message, int? retryAfterSeconds = null)
-    : Exception(message)
-{
-    public int StatusCode { get; } = statusCode;
-    public int? RetryAfterSeconds { get; } = retryAfterSeconds;
-}
 
 /// <summary>A deleted draft: its id and title, and how many of its media files were removed from the server.</summary>
 public sealed record DeletedDraft(int PackageId, string Title, int DeletedMediaFiles);
@@ -33,7 +20,7 @@ public sealed record DeletedDraft(int PackageId, string Title, int DeletedMediaF
 public sealed class AgentPackageDeleter(
     IDbContextFactory<QuestionsHubDbContext> dbContextFactory,
     PackageService packageService,
-    ClientRateLimiter rateLimiter,
+    AgentWriteGuard guard,
     ILogger<AgentPackageDeleter> logger)
 {
     private static readonly TimeSpan LockTimeout = TimeSpan.FromSeconds(10);
@@ -42,40 +29,21 @@ public sealed class AgentPackageDeleter(
     /// The package <c>version</c> the caller saw, or null to skip the check. Any other value — an empty string included —
     /// must equal the current version.
     /// </param>
-    /// <exception cref="AgentPackageDeleteException">Any refusal, with its HTTP status.</exception>
+    /// <exception cref="AgentApiException">Any refusal, with its HTTP status.</exception>
     public async Task<DeletedDraft> DeleteDraft(ClaimsPrincipal agent, int packageId, string? expectedVersion, CancellationToken ct = default)
     {
-        var tokenId = agent.GetTokenId()
-            ?? throw new InvalidOperationException("Package deletion requires a principal authenticated with a personal access token.");
-        if (agent.FindFirst(AgentClaims.Scope)?.Value != nameof(TokenScope.ReadWrite))
-            throw new AgentPackageDeleteException(403, "The token's scope does not allow changes (read-only token).");
-
-        using (var lease = rateLimiter.Acquire(RateLimitBudgets.AgentWrite, tokenId.ToString(CultureInfo.InvariantCulture)))
-        {
-            if (!lease.IsAcquired)
-            {
-                throw new AgentPackageDeleteException(429, "Write rate limit exceeded. Please retry later.",
-                    (int)RateLimitBudgets.WindowFor(RateLimitBudgets.AgentWrite).TotalSeconds);
-            }
-        }
+        var tokenId = agent.RequireTokenId();
+        AgentWriteGuard.RequireWriteScope(agent);
+        guard.ChargeWrite(agent);
 
         // Serializes with changesets, media uploads and results loading on this package.
         using var packageLock = await PackageWriteLocks.TryAcquire(packageId, LockTimeout, ct)
-            ?? throw new AgentPackageDeleteException(503, "Another change is being applied to this package. Retry shortly.", 5);
+            ?? throw new AgentApiException(503, "Another change is being applied to this package. Retry shortly.", 5);
 
         // The version check materializes the whole graph: it takes a slot of the full-graph read gate, like GET.
         var readsGraph = expectedVersion != null;
         if (readsGraph)
-        {
-            try
-            {
-                await AgentPackageReader.EnterGraphRead(ct);
-            }
-            catch (AgentApiBusyException ex)
-            {
-                throw new AgentPackageDeleteException(503, ex.Message, 5);
-            }
-        }
+            await AgentPackageReader.EnterGraphRead(ct);
 
         PackageDeletion deletion;
         string title;
@@ -126,10 +94,10 @@ public sealed class AgentPackageDeleter(
             if (package == null && committing is { } committed)
                 return committed;
             if (package == null || !agent.CanEditAsAgent(package))
-                throw new AgentPackageDeleteException(404, "Package not found.");
+                throw new AgentApiException(404, "Package not found.");
             if (package.Status != PackageStatus.Draft)
             {
-                throw new AgentPackageDeleteException(409,
+                throw new AgentApiException(409,
                     $"Only drafts can be deleted through the API; this package is {AgentApiNames.Of(package.Status)} — ask its owner to delete it in the editor.");
             }
 
@@ -139,7 +107,7 @@ public sealed class AgentPackageDeleter(
                 var graph = await context.Packages.AsNoTracking().WithEditableGraph().FirstAsync(p => p.Id == packageId, attemptCt);
                 if (expectedVersion != PackageGraph.Fingerprint(graph))
                 {
-                    throw new AgentPackageDeleteException(409,
+                    throw new AgentApiException(409,
                         "The package changed since 'expectedVersion'. Re-read it (GET /api/v1/manage/packages/{id}) and make sure it is still the draft to delete.");
                 }
             }

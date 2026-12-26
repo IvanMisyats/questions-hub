@@ -38,7 +38,7 @@ public sealed class AgentPackageExporter(
     // ordinary package reads (and cheap 304s) out of the graph gate.
     private static readonly SemaphoreSlim OpenArchives = new(2, 2);
 
-    /// <exception cref="AgentApiBusyException">Too many package reads or exports are running.</exception>
+    /// <exception cref="AgentApiException">503: too many package reads or exports are running.</exception>
     public async Task<AgentExportResult> Export(
         ClaimsPrincipal agent, int packageId, IList<EntityTagHeaderValue> ifNoneMatch, CancellationToken ct = default)
     {
@@ -48,7 +48,7 @@ public sealed class AgentPackageExporter(
             await using var context = await contextFactory.CreateDbContextAsync(ct);
             var package = await PackageGraph.LoadSnapshot(context, AgentPackageReader.EditablePackages(context, agent), packageId, ct);
 
-            // EditablePackages applied the rights; CanEditAsAgent is its in-memory twin, kept as a guard.
+            // EditablePackages applied the rights; asked once more for the loaded package, as a guard.
             if (package == null || !agent.CanEditAsAgent(package))
                 return new AgentExportResult.NotFound();
 
@@ -58,7 +58,7 @@ public sealed class AgentPackageExporter(
                 return new AgentExportResult.NotModified(etag);
 
             if (!OpenArchives.Wait(0, CancellationToken.None))
-                throw new AgentApiBusyException();
+                throw AgentPackageReader.Busy();
 
             // The lease is handed to the file only once the file exists, so a failed creation releases the
             // slot here and a half-constructed file (finalized later) has nothing to release.

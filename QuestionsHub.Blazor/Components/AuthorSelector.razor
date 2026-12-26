@@ -5,101 +5,84 @@
 
 @inject AuthorService AuthorService
 
-<div class="author-selector @(_isReadOnly ? "readonly" : "")">
-    @if (_isReadOnly)
-    {
-        @* Read-only mode: just show tags *@
-        <div class="d-flex flex-wrap gap-1">
+<div class="author-selector">
+    @* Tags + input in same container, using Bootstrap dropdown *@
+    <div class="dropdown">
+        <div class="form-control author-input-container d-flex flex-wrap align-items-center gap-1 p-1"
+             style="min-height: 38px; cursor: text;"
+             @onclick="FocusInput"
+             data-bs-toggle="dropdown"
+             data-bs-auto-close="outside">
             @foreach (var author in SelectedAuthors)
             {
-                <span class="badge bg-secondary">
-                    <a href="/editor/@author.Id" class="text-white text-decoration-none">
-                        @author.FullName
-                    </a>
+                <span class="badge bg-secondary d-flex align-items-center">
+                    @author.FullName
+                    <button type="button" class="btn-close btn-close-white ms-1"
+                            style="font-size: 0.6rem;"
+                            @onclick="() => RemoveAuthor(author)"
+                            @onclick:preventDefault
+                            @onclick:stopPropagation></button>
                 </span>
             }
+            <input type="text"
+                   @ref="_inputRef"
+                   class="author-input border-0 flex-grow-1"
+                   style="outline: none; min-width: 150px;"
+                   placeholder="@(SelectedAuthors.Any() ? "" : Placeholder)"
+                   value="@_searchQuery"
+                   @oninput="OnInput"
+                   @onfocus="OnFocus"
+                   @onkeydown="OnKeyDown" />
         </div>
-    }
-    else
-    {
-        @* Edit mode: tags + input in same container, using Bootstrap dropdown *@
-        <div class="dropdown">
-            <div class="form-control author-input-container d-flex flex-wrap align-items-center gap-1 p-1"
-                 style="min-height: 38px; cursor: text;"
-                 @onclick="FocusInput"
-                 data-bs-toggle="dropdown"
-                 data-bs-auto-close="outside">
-                @foreach (var author in SelectedAuthors)
-                {
-                    <span class="badge bg-secondary d-flex align-items-center">
-                        @author.FullName
-                        <button type="button" class="btn-close btn-close-white ms-1"
-                                style="font-size: 0.6rem;"
-                                @onclick="() => RemoveAuthor(author)"
-                                @onclick:preventDefault
-                                @onclick:stopPropagation></button>
-                    </span>
-                }
-                <input type="text"
-                       @ref="_inputRef"
-                       class="author-input border-0 flex-grow-1"
-                       style="outline: none; min-width: 150px;"
-                       placeholder="@(SelectedAuthors.Any() ? "" : Placeholder)"
-                       value="@_searchQuery"
-                       @oninput="OnInput"
-                       @onfocus="OnFocus"
-                       @onkeydown="OnKeyDown" />
-            </div>
 
-            @* Bootstrap dropdown menu *@
-            <ul class="dropdown-menu w-100 @(_showDropdown ? "show" : "")" style="max-height: 250px; overflow-y: auto;">
-                @if (_isSearching)
-                {
-                    <li>
-                        <span class="dropdown-item text-muted">
-                            <span class="spinner-border spinner-border-sm me-2"></span>
-                            Пошук...
-                        </span>
-                    </li>
-                }
-                else if (_searchResults.Any())
-                {
-                    @foreach (var author in _searchResults)
-                    {
-                        var isSelected = SelectedAuthors.Any(a => a.Id == author.Id);
-                        <li>
-                            <button type="button"
-                                    class="dropdown-item @(isSelected ? "disabled" : "")"
-                                    @onclick="() => SelectAuthor(author)"
-                                    disabled="@isSelected">
-                                @author.FullName
-                                @if (isSelected)
-                                {
-                                    <Icon Name="check" Class="ms-2" />
-                                }
-                            </button>
-                        </li>
-                    }
-                }
-                else if (!string.IsNullOrEmpty(_searchQuery))
-                {
-                    <li>
-                        <span class="dropdown-item text-muted">
-                            Авторів не знайдено
-                        </span>
-                    </li>
-                }
-
-                <li><hr class="dropdown-divider" /></li>
+        @* Bootstrap dropdown menu *@
+        <ul class="dropdown-menu w-100 @(_showDropdown ? "show" : "")" style="max-height: 250px; overflow-y: auto;">
+            @if (_isSearching)
+            {
                 <li>
-                    <button type="button" class="dropdown-item text-primary"
-                            @onclick="OpenAddAuthorModal">
-                        <Icon Name="plus" Class="me-2" />Додати нового автора
-                    </button>
+                    <span class="dropdown-item text-muted">
+                        <span class="spinner-border spinner-border-sm me-2"></span>
+                        Пошук...
+                    </span>
                 </li>
-            </ul>
-        </div>
-    }
+            }
+            else if (_searchResults.Any())
+            {
+                @foreach (var author in _searchResults)
+                {
+                    var isSelected = SelectedAuthors.Any(a => a.Id == author.Id);
+                    <li>
+                        <button type="button"
+                                class="dropdown-item @(isSelected ? "disabled" : "")"
+                                @onclick="() => SelectAuthor(author)"
+                                disabled="@isSelected">
+                            @author.FullName
+                            @if (isSelected)
+                            {
+                                <Icon Name="check" Class="ms-2" />
+                            }
+                        </button>
+                    </li>
+                }
+            }
+            else if (!string.IsNullOrEmpty(_searchQuery))
+            {
+                <li>
+                    <span class="dropdown-item text-muted">
+                        Авторів не знайдено
+                    </span>
+                </li>
+            }
+
+            <li><hr class="dropdown-divider" /></li>
+            <li>
+                <button type="button" class="dropdown-item text-primary"
+                        @onclick="OpenAddAuthorModal">
+                    <Icon Name="plus" Class="me-2" />Додати нового автора
+                </button>
+            </li>
+        </ul>
+    </div>
 </div>
 
 <AddAuthorModal IsVisible="_showAddAuthorModal"
@@ -126,12 +109,8 @@
     public EventCallback<Author> OnAuthorRemoved { get; set; }
 
     [Parameter]
-    public bool IsReadOnly { get => _isReadOnly; set => _isReadOnly = value; }
-
-    [Parameter]
     public string Placeholder { get; set; } = "Почніть вводити прізвище...";
 
-    private bool _isReadOnly;
     private string _searchQuery = string.Empty;
     private List<Author> _searchResults = [];
     private bool _showDropdown;

@@ -1,6 +1,6 @@
 using FluentAssertions;
 using QuestionsHub.Blazor.Domain;
-using QuestionsHub.Blazor.Infrastructure.AgentApi;
+using QuestionsHub.Blazor.Infrastructure;
 using Xunit;
 
 namespace QuestionsHub.UnitTests;
@@ -81,7 +81,7 @@ public class PackageGraphFingerprintTests
     };
 
     [Theory]
-    [MemberData(nameof(ContentChanges))]
+    [MemberData(nameof(ContentChanges), DisableDiscoveryEnumeration = true)]
     public void ContentChange_ChangesFingerprint(string what, Action<Package> change)
     {
         var package = Sample();

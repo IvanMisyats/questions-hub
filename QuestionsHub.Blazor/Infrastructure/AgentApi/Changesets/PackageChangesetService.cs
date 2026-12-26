@@ -1,5 +1,4 @@
 using System.Data;
-using System.Globalization;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -9,7 +8,6 @@ using QuestionsHub.Blazor.Controllers;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure.Media;
-using QuestionsHub.Blazor.Infrastructure.RateLimiting;
 
 namespace QuestionsHub.Blazor.Infrastructure.AgentApi.Changesets;
 
@@ -76,6 +74,20 @@ public record ChangesetResult(
 {
     public static ChangesetResult Fail(ChangesetStatus status, string error, int? operationIndex = null) =>
         new(status, null, error, operationIndex);
+
+    /// <summary>The response, or the refusal with the HTTP status of its kind.</summary>
+    public ChangesetResponse ResponseOrThrow() => Status == ChangesetStatus.Ok ? Response! : throw Refusal();
+
+    private AgentApiException Refusal() => Status switch
+    {
+        ChangesetStatus.Invalid when OperationIndex != null => new(422, Error!) { OperationIndex = OperationIndex },
+        ChangesetStatus.Invalid => new(400, Error!),
+        ChangesetStatus.NotFound => new(404, Error!),
+        ChangesetStatus.Conflict => new(409, Error!),
+        ChangesetStatus.RateLimited => new(429, Error!, AgentWriteGuard.WriteRetryAfterSeconds),
+        ChangesetStatus.Busy => new(503, Error!, 5),
+        _ => throw new InvalidOperationException($"Unexpected changeset status {Status}.")
+    };
 }
 
 /// <summary>
@@ -88,9 +100,8 @@ public record ChangesetResult(
 public class PackageChangesetService(
     IDbContextFactory<QuestionsHubDbContext> dbContextFactory,
     PackageRenumberingService renumbering,
-    ClientRateLimiter rateLimiter,
+    AgentWriteGuard guard,
     PackageListService packageListService,
-    TagService tagService,
     MediaService mediaService,
     TimeProvider timeProvider,
     ILogger<PackageChangesetService> logger)
@@ -101,7 +112,7 @@ public class PackageChangesetService(
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     // At most two graph loads + engine runs at once to bound memory (single-instance app). Per package,
-    // changesets serialize with each other and with results loading via PackageWriteLocks.
+    // changesets serialize with each other and with the other writers via PackageWriteLocks.
     private static readonly SemaphoreSlim EngineSlots = new(2, 2);
 
     /// <summary>Applies or previews a changeset for a REST or MCP request; charges the agent write budget.</summary>
@@ -129,8 +140,7 @@ public class PackageChangesetService(
         bool chargeWriteBudget,
         CancellationToken ct)
     {
-        var tokenId = agent.GetTokenId()
-            ?? throw new InvalidOperationException("Changesets require a principal authenticated with a personal access token.");
+        var tokenId = agent.RequireTokenId();
 
         if (request.Summary?.Length > MaxSummaryLength)
             return ChangesetResult.Fail(ChangesetStatus.Invalid, $"'summary' is longer than {MaxSummaryLength} characters.");
@@ -151,12 +161,8 @@ public class PackageChangesetService(
         }
 
         // Applies and dry runs share the write budget (both load and process the whole package).
-        if (chargeWriteBudget)
-        {
-            using var lease = rateLimiter.Acquire(RateLimitBudgets.AgentWrite, tokenId.ToString(CultureInfo.InvariantCulture));
-            if (!lease.IsAcquired)
-                return ChangesetResult.Fail(ChangesetStatus.RateLimited, "Changeset rate limit exceeded. Please retry later.");
-        }
+        if (chargeWriteBudget && !guard.TryChargeWrite(agent))
+            return ChangesetResult.Fail(ChangesetStatus.RateLimited, "Changeset rate limit exceeded. Please retry later.");
 
         var requestHash = HashRequest(request);
 
@@ -243,7 +249,7 @@ public class PackageChangesetService(
 
                 if (request.DryRun)
                 {
-                    var preview = ChangeFormatter.ToDtos(engine.Changes, package, context);
+                    var preview = ChangeFormatter.ToDtos(engine.Changes, package);
                     return Ok(new ChangesetResponse(null, true, false, versionBefore, null, preview,
                         CreatedOf(preview), engine.Warnings, package.TotalQuestions));
                     // The transaction is rolled back on dispose; nothing was written anyway.
@@ -251,7 +257,7 @@ public class PackageChangesetService(
 
                 await PackageGraph.Save(context, attemptCt);
 
-                var changes = ChangeFormatter.ToDtos(engine.Changes, package, context);
+                var changes = ChangeFormatter.ToDtos(engine.Changes, package);
                 var versionAfter = PackageGraph.Fingerprint(package);
                 var changeset = new PackageChangeset
                 {
@@ -292,7 +298,7 @@ public class PackageChangesetService(
         {
             return ChangesetResult.Fail(ChangesetStatus.Invalid, ex.Message, ex.OperationIndex);
         }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } pg)
+        catch (Exception ex) when (UniqueViolation(ex) is { } pg)
         {
             if (pg.ConstraintName == QuestionsHubDbContext.PackageChangesetRequestIndex)
             {
@@ -306,11 +312,30 @@ public class PackageChangesetService(
                     return Confirmed(replay);
             }
 
+            // The renumbering gives every position once and the lock lets one writer in, so this is a bug or a second instance
+            // of the app (during a deploy). Either way nothing was saved.
+            if (pg.ConstraintName != null && QuestionsHubDbContext.PositionConstraints.Contains(pg.ConstraintName))
+            {
+                logger.LogError(ex, "Changeset on package {PackageId} broke the order of the package ({Constraint})", packageId, pg.ConstraintName);
+                return ChangesetResult.Fail(ChangesetStatus.Conflict,
+                    "Another change put tours, blocks or questions of this package in the same places at the same moment. " +
+                    "Nothing was saved: re-read the package and retry the changeset.");
+            }
+
             logger.LogInformation(ex, "Changeset on package {PackageId} lost a uniqueness race ({Constraint})", packageId, pg.ConstraintName);
             return ChangesetResult.Fail(ChangesetStatus.Conflict,
                 "Another change created the same author or tag at the same moment. Retry the changeset.");
         }
     }
+
+    /// <summary>
+    /// The unique constraint an exception reports, or null. A constraint checked at once fails the statement, which EF wraps;
+    /// a deferred one fails the commit, which it doesn't.
+    /// </summary>
+    private static PostgresException? UniqueViolation(Exception ex) =>
+        (ex is DbUpdateException ? ex.InnerException : ex) is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } violation
+            ? violation
+            : null;
 
     /// <summary>
     /// Deletes the files of media URLs the committed changeset replaced or cleared, each only if no question
@@ -358,7 +383,7 @@ public class PackageChangesetService(
     /// <summary>
     /// Whether a signed-in user may edit (and so see the history of) the package, from the user's
     /// <em>current</em> roles in the database — not the session cookie's, which outlive a demotion.
-    /// Same rule as the editor: admins any package, editors their own.
+    /// The rule is the editor's: <see cref="PackageAccessContext.GetEditFilter"/>.
     /// </summary>
     public async Task<bool> UserCanEdit(string? userId, int packageId, CancellationToken ct = default)
     {
@@ -371,11 +396,9 @@ public class PackageChangesetService(
             .Join(context.Roles, ur => ur.RoleId, r => r.Id, (_, r) => r.Name)
             .ToListAsync(ct);
 
-        if (roles.Contains("Admin"))
-            return await context.Packages.AnyAsync(p => p.Id == packageId, ct);
-
-        return roles.Contains("Editor")
-               && await context.Packages.AnyAsync(p => p.Id == packageId && p.OwnerId == userId, ct);
+        // Editing doesn't depend on a verified e-mail, so it isn't read.
+        var access = new PackageAccessContext(roles.Contains("Admin"), roles.Contains("Editor"), HasVerifiedEmail: false, userId);
+        return await context.Packages.Where(access.GetEditFilter()).AnyAsync(p => p.Id == packageId, ct);
     }
 
     /// <summary>Whether the agent may edit (and so see the history of) the package.</summary>
@@ -466,7 +489,7 @@ public class PackageChangesetService(
     }
 
     /// <summary>
-    /// After a confirmed apply (fresh or replayed) the cached package lists and popular tags may be
+    /// After a confirmed apply (fresh or replayed) the cached lists of the public filters may be
     /// stale. Invalidated unconditionally: cheap, and correct even when an uncertain commit was only
     /// confirmed by the replay check of a retry.
     /// </summary>
@@ -475,7 +498,6 @@ public class PackageChangesetService(
         if (result is { Status: ChangesetStatus.Ok, Response.DryRun: false })
         {
             packageListService.InvalidateCache();
-            tagService.InvalidatePopularTagsCache();
         }
 
         return result;

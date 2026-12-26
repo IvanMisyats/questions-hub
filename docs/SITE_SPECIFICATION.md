@@ -73,7 +73,7 @@ Both types share: statuses (Draft/Published/Archived), access levels, owners, ed
   - Has SharedEditors flag: when true, editors are defined at package level; when false, computed from tour/block editors (applies to both types)
   - Has Tags (many-to-many), including the special 18+ tag that blurs content
 - **Tour (Тур / Тема)** - A round within a ЩДК package, or a theme within a Shvager package
-  - Has OrderIndex (0-based, source of truth for order) and Number for display
+  - Has OrderIndex (0-based, source of truth for order: warmup first, shootout last) and Number for display
   - Has optional **Title** — the theme name; used by Shvager (required for a complete theme), null for ЩДК
   - Has optional **Stage** — the name of the stage («Етап 1», «Фінал») that starts at this theme and lasts until the next theme with one — **Shvager only**; see [SHVAGER_STAGES.md](SHVAGER_STAGES.md)
   - Has Type: Regular / Warmup / Shootout — **ЩДК only**; Shvager themes are always Regular
@@ -81,7 +81,7 @@ Both types share: statuses (Draft/Published/Archived), access levels, owners, ed
   - Can optionally contain Blocks — **ЩДК only**
 - **Block (Блок)** - Optional grouping within a ЩДК tour (rare feature). Not applicable to Shvager.
 - **Question (Запитання)** - A single question
-  - Has OrderIndex (0-based, unique within tour) and Number for display
+  - Has OrderIndex (0-based, unique within tour: positions run through the whole tour, block after block) and Number for display
     - ЩДК: Number assigned per package NumberingMode
     - Shvager: Number holds the **value** — «10»/«20»/«30»/«40»/«50», auto-derived from position within the theme: `(OrderIndex + 1) × 10`
   - Has Text and Answer (required); optional Залік (AcceptedAnswers), Незалік (RejectedAnswers), Comment, Source, handout text/media, comment attachment
@@ -104,8 +104,10 @@ Both types share: statuses (Draft/Published/Archived), access levels, owners, ed
 Two **type tabs** above the content: «Що?Де?Коли?» (default) and «Своя гра». The active tab persists in the query string (`?type=shvager`) so views are shareable. Each tab shows:
 
 - Popular-tag pill row and filter panel (package title search, editor dropdown, sort by publication/play date) — filters apply within the active tab
-- Total count for the active type
-- Responsive card grid of published packages (24/page, paginated), ordered by play date (newest first)
+- The number of packages: «Пакетів на сайті N» for the whole tab, «Знайдено N пакетів» with any filter (search, editor or tag); an empty list has a text for each of the two cases
+- Responsive card grid of published packages (24/page, paginated), ordered by publication date (newest first) unless sorted otherwise
+
+The number, the cards and the pager are one component (`PackageList.razor`). A changed filter, sorting or page doesn't reload the page: `home-filters.js` fetches the same component as an HTML fragment for the same query string, `/api/packages/list?…`, and puts the new address into the browser's history. Without JavaScript the tabs and the pager are plain links.
 
 Package cards carry a type badge. ЩДК cards show question count («N запитань»); Shvager cards show theme and question counts («N тем · M запитань»).
 
@@ -201,6 +203,10 @@ Single-page editor; the header shows the package's type badge. Common to both ty
 
 **Package Status**: Draft (owner/admin only) → Published (visible per access level) → Archived (hidden from lists, direct link only). The editor shows a publication bar in the package card's footer: the current state (and publication date — editable only while Published) plus one button per status the package can move to (Опублікувати / Архівувати / У чернетки). The first publication sets the date; publishing again from the drafts or the archive keeps it. Publish warnings open a dialog, which doesn't block: a ЩДК package or tour without questions, and for Своя гра the soft validation above and a package without themes. Under the buttons the bar says why a package wasn't published, or that it already was (in another tab or by an agent). An agent can publish a draft too, but not archive a package or return it to the drafts ([PUBLISHING.md](PUBLISHING.md)).
 
+**A package with tournament results keeps its structure**: tours, themes, blocks and questions can't be added, deleted or moved, a tour's type can't be changed and a tour can't be split until all results sources are removed. A note above the tours says so, the buttons are disabled and there are no drag handles. Texts, authors, editors, tags, stages and the numbering mode stay editable.
+
+**Several tabs**: an action in a tab opened earlier is applied to the package as it is now (a question goes after the one it was dropped behind, a new tour to the end). When that is no longer possible, a message says why, and the page shows the current package.
+
 **Deleting tours/themes/blocks** asks for confirmation only when there is something to lose: a tour/theme or block with no questions and an empty preamble is deleted immediately.
 
 **Package Access Level**: Всі / Зареєстровані користувачі / Лише редактори. Admins and owners always have access.
@@ -245,11 +251,11 @@ API-key authenticated, CORS-restricted, rate-limited. See [API.md](API.md).
 | GET | `/api/v1/editors` | Authors list |
 | GET | `/api/v1/tags/popular` | Popular tags |
 
-Internal (cookie-auth) endpoints: `/api/packages/search` (home filters, incl. `type`), `/api/packages/{id}/export`, `/api/Auth/*`, `/api/favorites/*` (heart buttons).
+Internal (cookie-auth) endpoints: `/api/packages/list` (the home page's list as an HTML fragment), `/api/packages/editors` (its editor filter), `/api/packages/{id}/export`, `/api/Auth/*`, `/api/favorites/*` (heart buttons).
 
 ### 16. Notifications
 
-Publishing a package posts to the site's Telegram channel; the message includes the game type. «Опублікувати» in the editor always posts, also when the package is published again; an agent has to choose (`notify`). One publication gives one post at most, and only after the package was saved. A failed post doesn't undo the publication: the editor and the API report it, and it isn't sent again.
+Publishing a package posts to the site's Telegram channel; the message includes the game type. «Опублікувати» in the editor posts when the package is open to everyone, also when it is published again, and says so when it didn't post a restricted one; an agent has to choose (`notify`). One publication gives one post at most, and only after the package was saved. A failed post doesn't undo the publication: the editor and the API report it, and it isn't sent again.
 
 ### 17. Database Seeding
 
@@ -357,13 +363,15 @@ See [TRAINING_PLAN.md](TRAINING_PLAN.md) for the rules, design and decisions.
 │   │   │                  # TrainingPage, MyTrainings, PackageResults,
 │   │   │                  # EditorProfile, Disclaimer, ManagePackages, ManagePackageDetail
 │   │   └── Admin/         # Editors, Users, ApiKeys
+│   ├── PackageEditor/     # The parts of ManagePackageDetail (package card, results, tours, question dialog)
+│   ├── PackageList.razor       # The home page's list: count, cards, pager (page and fragment)
 │   ├── PackageTypeBadge.razor  # Game-type badge (ЩДК / Своя гра)
 │   ├── QuestionCard.razor / QuestionContent.razor
 │   ├── FavoriteButton.razor    # Heart toggle (wwwroot/favorites.js)
 │   ├── TourNavigation.razor    # Sidebar navigation (tours or themes)
 │   ├── PackageImportSection.razor / ImportWarnings.razor
 │   └── AuthorSelector.razor, TagSelector.razor, Icon.razor, MediaDisplay.razor
-├── Controllers/           # AuthController, PackageListController,
+├── Controllers/           # AuthController, PackageListController, PackageListFragmentController,
 │   │                      # PackageExportController, TrainingController
 │   └── Api/V1/            # PackagesController, SearchController, MetadataController
 ├── Data/                  # DbContext, seeding, migrations
@@ -376,7 +384,7 @@ See [TRAINING_PLAN.md](TRAINING_PLAN.md) for the rules, design and decisions.
 │   ├── Export/            # QhubExporter
 │   ├── Training/          # TrainingService, AnswerMatcher, TrainingTimers, TrainingOrder,
 │   │                      # TrainingComparison (ЩДК), ShvagerTrainingComparison, TrainingOverviewService
-│   └── ...                # PackageListService, PackageManagementService,
+│   └── ...                # PackageListService, PackageManagementService, PackageStructureService,
 │                          # PackageRenumberingService, AuthorService, TagService, MediaService
 └── wwwroot/               # app.css, icons.svg, question-card.js, home-filters.js, ...
 ```
@@ -408,6 +416,7 @@ See [TRAINING_PLAN.md](TRAINING_PLAN.md) for the rules, design and decisions.
 
 | Date | Version | Changes |
 |------|---------|---------|
+| Dec 26, 2026 | 2.8 | **The structure of a package with results can't be changed** in the editor, as in the agent API; actions in an old editor tab are applied to the package as it is now |
 | Dec 23, 2026 | 2.7 | **Stages (етапи) in Своя гра packages**: a tournament played in rounds is one package, its themes divided by stage names on the package page, in the sidebar, the results tables, training and the editor; `stage` in `.qhub` 1.3 and the APIs |
 | Dec 22, 2026 | 2.6 | **Uploaded results** (ЩДК): an agent converts a results table of any format to one canonical JSON and uploads it through the agent API or MCP; the results page shows the organizers' places, a tie-break column and per-tour sums |
 | Dec 22, 2026 | 2.5 | **Своя гра results of other tournaments**: Google Sheets tabs of any similar grid, paired by text (another theme order, other values, a part of the package); several sources of one package shown with a mean score per source and battle counts on the board |

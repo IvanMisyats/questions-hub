@@ -21,7 +21,7 @@ delegates the work to an agent with a token limited to that one package for a fe
 | 7 | Out of scope (v1) | ~~Publish~~ (done: see [PUBLISHING.md](PUBLISHING.md)), unpublish/archive, `AccessLevel`, package create (use `.qhub` import), block split, ~~block create/delete~~, ~~**media upload/delete**~~ (needs its own staging/atomicity design), ~~package delete~~ (media, block create/delete/move and draft deletion done 2026-12, see `AGENT_EDITING_PLAN.md`), **orphan author/tag deletion** (cross-package side effects), results/stats changes, refactoring `ManagePackageDetail.razor` onto the engine |
 | 8 | Concurrency | Content **version** (SHA-256 fingerprint of the editable graph) returned by reads/dry-runs and checked against `expectedVersion` inside the apply transaction → 409 on mismatch (covers edits made in the UI too). In-process per-package lock + global engine concurrency limit (2). `TotalQuestions` recounted, never incremented. Stale-tab risk accepted (see Risks) |
 | 9 | Rate limiting | **Two layers.** Pre-auth per-IP admission (middleware policies) + post-auth per-principal budgets keyed by **validated** token / API-client id (filter + singleton limiter, shared by REST and MCP). Fixes today's global-bucket bugs |
-| 10 | Results safety | Structural operations are **rejected (422)** on packages that have any results source (results are mapped positionally to questions; structure changes would silently invalidate them). Field edits are allowed |
+| 10 | Results safety | Structural operations are **rejected (422)** on packages that have any results source (results are mapped positionally to questions; structure changes would silently invalidate them). Field edits are allowed. The package editor follows the same rule |
 | 11 | MCP | Late phase: in-app MCP endpoint `/mcp` (official C# SDK, Streamable HTTP), same bearer token, tools mirror the REST API |
 | 12 | URL namespace | `/api/v1/manage/...` (mirrors the site's `/manage/package/{id}`); separate nginx location |
 | 13 | Testing | Unit tests (InMemory) for pure engine semantics; **PostgreSQL integration tests (Testcontainers, `postgres:16-alpine` + migrations)** for transactions, generated IDs, audit, idempotency, uniqueness races, cascades; **HTTP tests (`WebApplicationFactory`)** for auth isolation and rate limits |
@@ -58,7 +58,7 @@ Bounds unauthenticated/garbage-credential traffic and token-lookup DB load befor
 |---|---|---|
 | `app.general` / `app.detail` / `app.search` | `api_client_id` claim | 60 / 30 / 20 per min (existing numbers, now truly per key) |
 | `agent.read` | `pat_id` claim | 120/min (all REST manage requests and every MCP request) |
-| `agent.write` | `pat_id` claim | 40/min (20 until 2026-12; changeset apply **and** dry-run, REST and MCP; enforced in the service so both paths share it) |
+| `agent.write` | `pat_id` claim | 40/min (20 until 2026-12; changeset apply **and** dry-run, REST and MCP; charged by the services through `AgentWriteGuard`, so both paths share it) |
 
 Sliding window, 6 segments, no queue; same JSON 429 body + `Retry-After`. Limits live in `appsettings.json` (`RateLimits` section) so they can be tuned without code changes. Web UI (Blazor/SignalR) has no app-level limits (unchanged). Humans never call `/api/v1/manage` (cookies rejected there), so "users vs agents vs apps" are structurally separate budgets.
 
@@ -112,7 +112,7 @@ New zone `manage_zone` (per IP, 150r/m, burst 50) for `location /api/v1/manage/`
 - Scheme `PersonalAccessToken` (`PersonalAccessTokenAuthenticationHandler`): reads `Authorization: Bearer qh_pat_…`; anything else → `NoResult`. `PersonalAccessTokenService.Validate(raw)` does one query: token by hash, not revoked, not expired, user exists, not locked out, user roles ∋ Editor|Admin. No cache.
 - Principal claims: `NameIdentifier` = user id, `Name` (display), role claims (`Editor`/`Admin` as currently assigned), `pat_id`, `pat_scope`, `pat_packages` (comma list; absent = unrestricted).
 - Policies: `AgentRead` (`AuthenticationSchemes = PAT` only, authenticated, role Editor|Admin), `AgentWrite` (`AgentRead` + `pat_scope == ReadWrite`).
-- `AgentAccess.CanEdit(principal, package)` = editing rights (`ClaimsPrincipal.CanAccessPackage`: admin, or editor-owner) **and** allowlist contains `package.Id` when present. **Not** `PackageAccessContext.GetAccessFilter()` (that is *viewing* rights).
+- `AgentAccess.CanEdit(principal, package)` = editing rights (`ClaimsPrincipal.CanEditPackage`: admin, or editor-owner) **and** allowlist contains `package.Id` when present. **Not** `PackageAccessContext.GetViewFilter()` (that is *viewing* rights).
 - Error contract (all manage endpoints and MCP): missing/invalid token → 401 `{"error":"Missing or invalid token. Provide Authorization: Bearer qh_pat_…"}`; insufficient **scope** → 403; package not found / not editable / outside allowlist → **404** (never reveals existence).
 - Token management UI actions are normal Blazor interactions under the cookie session (antiforgery unchanged). Raw tokens never appear in logs, URLs or audit rows.
 
@@ -169,13 +169,13 @@ New zone `manage_zone` (per IP, 150r/m, burst 50) for `location /api/v1/manage/`
 - **Author refs:** `{ "id": n }` or `{ "firstName", "lastName" }` (trimmed, both non-empty; exact match reuses, else a new `Author` is **added to the changeset context** — never saved on dry-run). A changeset-local identity map dedups repeated names; a unique-index race with another writer → whole changeset fails with 409 (`retry`). ≤20 refs per op; duplicates removed.
 - **Tags:** by name, trimmed, case-insensitive match via `ToLower()` equality (no `ILike` patterns), else added to the context; same identity map / 409 rule; ≤30 tags.
 - **Cascades (identical to the editor):**
-  - Своя гра `setTourEditors` on a theme that had **no** editors fills that theme's author-less questions (`CascadeThemeAuthorsToEmptyQuestions`).
-  - Своя гра `setPackageEditors` (non-empty) fills author-less questions whose theme has no editors and whose block (if any) has no editors (`CascadePackageEditorsToEmptyQuestions`).
+  - Своя гра `setTourEditors` on a theme that had **no** editors fills that theme's author-less questions.
+  - Своя гра `setPackageEditors` (non-empty) fills author-less questions whose theme has no editors and whose block (if any) has no editors.
   - `setSharedEditors(true)` with no package editors copies the union of each tour's `AllEditors` (block editors for tours with blocks, tour editors otherwise).
-  - `addQuestion` without `authors`: in a block → that block's editors only; otherwise tour editors, else package editors when `SharedEditors`, else none. Block-editor changes never cascade.
-- **Structural invariants:** every referenced id belongs to this package and is not deleted earlier in the changeset; a `blockId` must belong to the target `tourId`; moving into a tour that has blocks requires `blockId`, into a tour without blocks forbids it; `position` is 0-based within the target container (tour root questions or a block), omitted = append, clamped to the end; entities are removed from/added to the in-memory collections (not only marked Deleted) so renumbering and counting see the real state. Своя гра: only `Regular` tours, no blocks; ЩДК: at most one warmup and one shootout (`setTourType` mirrors `OnTourTypeChanged` / `PackageRenumberingService.SetTourType`). `addTour` may include its `questions` (so a theme and its questions are one atomic op); later ops in the same changeset cannot reference entities created in it.
+  - `addQuestion` without `authors`: the editors of the nearest level that has any: block, tour, package when `SharedEditors`; else none. Block-editor changes never cascade.
+- **Structural invariants:** every referenced id belongs to this package and is not deleted earlier in the changeset; a `blockId` must belong to the target `tourId`; moving into a tour that has blocks requires `blockId`, into a tour without blocks forbids it; `position` is 0-based within the target container (tour root questions or a block), omitted = append, clamped to the end; entities are removed from/added to the in-memory collections (not only marked Deleted) so renumbering and counting see the real state. Своя гра: only `Regular` tours, no blocks; ЩДК: at most one warmup and one shootout (`PackageStructure.SetTourType`, which the editor uses too). `addTour` may include its `questions` (so a theme and its questions are one atomic op); later ops in the same changeset cannot reference entities created in it.
 - **After ops:** renumber in memory if any structural op or `setNumberingMode` ran; `TotalQuestions` = surviving question count; validate; compute `versionAfter`.
-- **Side effects after commit:** `PackageListService.InvalidateCache()` when title/editors/tags/shared-editors changed; `TagService.InvalidatePopularTagsCache()` when tags changed. **No orphan author/tag deletion** (deferred — the existing orphan check ignores package-level editor links). Deleted questions/tours keep their media files.
+- **Side effects after commit:** `PackageListService.InvalidateCache()`, which drops the editors and the tags of the public filters. **No orphan author/tag deletion** (deferred — the existing orphan check ignores package-level editor links). Deleted questions/tours keep their media files.
 - **Limits:** request body ≤ 512 KB, 1–200 operations, ≤20 author refs/op, ≤30 tags, `addTour.questions` ≤ 30.
 
 ### Changeset response (200)
@@ -197,7 +197,7 @@ New zone `manage_zone` (per IP, 150r/m, burst 50) for `location /api/v1/manage/`
   "totalQuestions": 36
 }
 ```
-Each op records its own entries (a field changed by two ops appears twice, with the op that changed it). Relationship values (authors, editors, tags) are `{ id, name }` objects; `id` is null for entities that do not exist yet (dry run). Renumbering side effects (`number`, `orderIndex`) have `operationIndex: null`. Generated search columns are never diffed. Replaying an applied `requestId` with the same body returns the stored result (200, `"replayed": true`); with a different body → 409.
+Each op records its own entries (a field changed by two ops appears twice, with the op that changed it). The exception is a question's `orderIndex`: one entry from the value before the changeset to the one after it, under the last op that renumbered the question in its block (or outside blocks), and none when they are equal (`ChangeFormatter`; the steps of the ops and of the renumbering count from different starts, so listed one by one they say nothing). Stored diffs are never rewritten: older rows can have several entries. Relationship values (authors, editors, tags) are `{ id, name }` objects; `id` is null for entities that do not exist yet (dry run). Renumbering side effects (`number`, `orderIndex`) have `operationIndex: null`. Generated search columns are never diffed. Replaying an applied `requestId` with the same body returns the stored result (200, `"replayed": true`); with a different body → 409.
 
 Errors: 400 malformed JSON / limits exceeded / missing `requestId` on apply; 403 read-only token; 404 package not found/not editable/outside allowlist; 409 `expectedVersion` mismatch, `requestId` reuse with different body, uniqueness race; 422 `{ "error": "…", "operationIndex": 3 }` (validation; nothing saved); 429 rate limit; 503 package lock not acquired within 10 s.
 
@@ -215,6 +215,40 @@ Errors: 400 malformed JSON / limits exceeded / missing `requestId` on apply; 403
 ## MCP (Phase 10)
 
 `ModelContextProtocol.AspNetCore` mapped at `/mcp` (Streamable HTTP), `RequireAuthorization("AgentRead")`, `ip_manage` policy, `agent.read` budget via endpoint filter. Tools call the same services as REST: `whoami`, `list_packages`, `get_package`, `search_authors`, `search_tags`, `apply_changeset(operations, summary, dry_run, request_id, expected_version)` (checks `ReadWrite` scope + `agent.write`), `list_changesets`. Usage: `claude mcp add --transport http questions-hub https://questions.com.ua/mcp --header "Authorization: Bearer qh_pat_…"`.
+
+---
+
+## Refusals, the scope and the budgets
+
+One place for each, shared by REST and MCP. `QuestionsHub.IntegrationTests/AgentApiContractTests.cs` holds the contract to the byte (statuses, bodies, texts, `Retry-After`, what wins, what is charged, log lines, the shape of the tools). It asserts on raw HTTP, so a refactoring must not need to change an expected value there.
+
+- **`AgentApiException`** is every refusal of the services: the HTTP status, the text, the `Retry-After` seconds, and the operation index or the publish warnings when there are any. `PackageChangesetService` returns a `ChangesetResult` instead, because most of its refusals come out of a transaction as values; `ResponseOrThrow()` turns one into the exception.
+- **`AgentWriteGuard`** checks the scope (`RequireWriteScope`) and charges the budgets (`ChargeWrite` per token, `ChargeImport` per user). Besides the `AgentWrite` policy, nothing else decides by the scope claim or takes from those two budgets.
+- **REST:** `this.Respond(…)` (`Controllers/Api/Manage/AgentApiResponses.cs`) → status, `Retry-After`, `{ error }` plus `operationIndex` or `warnings`.
+- **MCP:** `Call(…)` in `AgentMcpTools`, and `Write(…)` for the tools that change something: `/mcp` admits read-only tokens too, so the tool checks the scope first, as the `AgentWrite` policy does for REST.
+- The **response types** are in `Infrastructure/AgentApi`, next to the services. The request bodies `ChangesetRequestBody` and `AttachResultsSourceRequest` stay in the controllers: the `400` for a body of the wrong type names the .NET type, so moving or renaming one changes that answer.
+
+A service calls the guard where its own order wants it, because the order is part of the contract:
+
+| Call | What wins, first to last | Budget charged |
+|---|---|---|
+| Changeset | 403 → 400 the request, 422 the operations' form → 429 → 404 → 409 `requestId` reused (or the replay) → 503 → 409 version → 422 an operation → 409 the race for a new author or tag. A preview ignores `requestId` and meets the 503 before the 404 | once the operations are parsed |
+| Results write | 403 → 404 package, source → 429 → 422 | once both are found |
+| Publish | 403 → 400 the body (REST) → 429 → 503 → 404 → 409 status, version → 422 warnings | before the package is looked at |
+| Delete a draft | 403 → 429 → 503 → 404 → 409 status, version | before the package is looked at |
+| Media upload | 400 the target → 403 → 404 → 429 / 503 uploads in progress → 429 → 408, 400, 413 the body → 422 the file → the changeset's | once admitted, before the body |
+| Import upload | 403 a package list → 403 → 429 unfinished jobs → 429 the hourly budget → 408, 400, 413 the body → 422 the file | once admitted, before the body |
+
+Differences between the operations that clients see, kept as they are:
+
+- The two uploads check the scope in the service, before the body is read, and answer in other words ("… does not allow changes (read-only token).") than the `AgentWrite` policy ("… does not allow this operation."). MCP always uses the former.
+- The changeset service has no scope check of its own: a new caller of it must check first.
+- When to retry over MCP: at the end of the text for `apply_changeset`, `publish_package` and `delete_package`; in `Retry-After` for the results tools, which only clients of protocol 2026-07-28 or later can get (for others the answer starts before the tool runs); nowhere for `get_package`.
+- A client that stops sending gets a `400` "Malformed multipart form." from both uploads after about five seconds, not the `408`: Kestrel gives up on a body slower than 240 bytes a second long before the deadline.
+
+**The deadline of an upload** (`PackageImportOptions.AgentUploadTimeout`, 10 minutes for imports and media) is answered with a `408` while the client is still sending. The token of the deadline must not reach `Request.ReadFormAsync`: that aborts the connection when its token is cancelled, and no answer leaves. The import gives it to the body instead (`DeadlineStream`); the media upload reads its parts one by one and passes it to each read. After the answer Kestrel closes the connection: at once when the body has a `Content-Length` (its log says at the error level that it could not drain the body, which is harmless), within five seconds when it is chunked. nginx (`proxy_request_buffering off`) passes the answer on. The test server can't show any of this, so `SlowUploadTests` runs on Kestrel.
+
+Alternatives dropped: an MVC exception filter and an MCP call filter (the mapping would leave the call site, a controller called directly by a test would not have it, and the MCP texts differ per tool); a base class for the services; one "admit" method for scope and budget (the charge comes at different moments); a changeset service that throws (its result is also what the media upload cleans up by).
 
 ---
 
@@ -242,14 +276,14 @@ Each phase: build → tests → **Codex review** (`gpt-6-astra`, effort `high`, 
 
 ### Future (not in this branch)
 Media upload/delete, block create/delete/move and draft package deletion were done 2026-12 (see `AGENT_EDITING_PLAN.md`).
-Revert a changeset; orphan author/tag cleanup (after fixing the orphan check for all relationships); concurrency token on `Question` for the editor's blur-save; consolidating `ManagePackageDetail.razor` onto the engine; per-entity REST endpoints.
+Revert a changeset; orphan author/tag cleanup (after fixing the orphan check for all relationships); concurrency token on `Question` for the editor's blur-save; per-entity REST endpoints.
 
 ## Risks & Notes
 
-- **Stale editor tab (accepted).** `ManagePackageDetail.razor` keeps the package in memory; the question editor saves *all* question fields on blur, and its structural handlers adjust `TotalQuestions` and order relative to stale state. If a human edits the same package while an agent applies a changeset, the UI can write stale values back or skew counters. Mitigations in v1: `expectedVersion` stops an agent from applying over edits it has not seen; `TotalQuestions` is recounted on every changeset; the audit log keeps before/after values for manual recovery; guidance "close the editor while an agent works". Possible later fix: concurrency token (`xmin`) checked by the editor's saves.
-- **Logic duplication.** The editor's save rules are re-implemented in the engine (normalization, cascades, counters). Tests pin the engine; consolidating the razor page onto the engine is a follow-up.
+- **Stale editor tab (accepted).** The package editor keeps the package in memory. Its forms write only the fields edited in that tab, never a position, and a number only when it was edited; its structural actions are applied to the state the database has now ([PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) → "The package editor"). What remains: of two edits of the *same field* the last one wins, without a warning. Mitigations: `expectedVersion` stops an agent from applying over edits it has not seen; `TotalQuestions` is recounted on every changeset; the audit log keeps before/after values for manual recovery; guidance "close the editor while an agent works". Possible later fix: concurrency token (`xmin`) checked by the editor's saves.
+- **Logic duplication.** The operations on the structure and the rules for authors are shared with the editor (`PackageStructure`, `QuestionAuthors`). The normalization of the fields is still written twice, in the editor's forms and in the engine; tests pin both.
 - **Admin token blast radius.** An unrestricted admin token can edit every package; the UI defaults to a package allowlist and short expiry.
-- **InMemory provider limits.** No relational transactions, no generated IDs semantics, no unique-index races, no jsonb/`int[]` SQL, and `InMemoryDbContextFactory` ignores transaction warnings — hence the Postgres integration tests for Phases 6–8. Manual transactions need `CreateExecutionStrategy` under `EnableRetryOnFailure`.
+- **InMemory provider limits.** No relational transactions, no generated IDs semantics, no unique-index races, no jsonb/`int[]` SQL — hence only the engine's rules are tested on it, everything else on PostgreSQL. Manual transactions need `CreateExecutionStrategy` under `EnableRetryOnFailure`.
 - **Memory.** Container limit is 512 MB. Graph loads use split queries; engine work is limited to 2 concurrent executions; request sizes are bounded.
 - **Pre-existing bug found in review:** `AuthorService.TryDeleteAuthorIfOrphaned` ignores package-level editor links — the editor can delete an author who is still a package editor elsewhere (cascade removes them from that package). Fixed in Phase 1.
 
@@ -274,7 +308,7 @@ Revert a changeset; orphan author/tag cleanup (after fixing the orphan check for
 
 ### Phase 2 — Tokens backend (2026-10-08)
 - As planned, plus: validation also requires a **confirmed email** (password login does), creation and validation both check it; undefined `TokenScope` values are rejected; token creation is serialized by a process-wide lock so concurrent requests cannot exceed the 10-active cap (single-instance app; creation is rare).
-- `LastUsedAt` stays a tracked, throttled update; concurrent validations may each write (harmless, milliseconds) — an atomic conditional update would need `ExecuteUpdate`, which the InMemory provider lacks.
+- `LastUsedAt` stays a tracked, throttled update; concurrent validations may each write (harmless, milliseconds), so an atomic conditional update isn't worth it.
 - The write policy is tested over HTTP through a test-only `AgentPolicyProbeController` loaded as an application part of the test host (read token → 403 JSON, read-write → 200, admin cookie alone → 401). Cookie tests log in through the real form and prove the cookie authenticates cookie endpoints.
 - Codex review: 2 medium (email confirmation, cap race), 2 low (scope enum, `LastUsedAt` race — accepted), 1 test gap (403) — all handled as above.
 
@@ -300,7 +334,7 @@ Revert a changeset; orphan author/tag cleanup (after fixing the orphan check for
 - **Not changed (by design):** a concurrent editor-UI write to *other rows* during a changeset's Repeatable Read transaction commits alongside it. The schedule is serializable as "changeset, then UI write" (the changeset read nothing the UI wrote afterwards), so `VersionAfter` is consistent for that order and the next agent request with it as `expectedVersion` correctly gets 409. Same-row conflicts raise `40001`, which the execution strategy retries — the retry re-reads and the `expectedVersion` check then catches the change. Recorded under "Stale editor tab".
 
 ### Phase 7 — Structural operations (2026-10-08)
-- `addQuestion` / `deleteQuestion` / `moveQuestion` / `addTour` (inline `questions`) / `deleteTour` / `moveTour` / `setTourType` in the engine. Positions are container-local (a tour's questions outside blocks, or one block) and every sibling `orderIndex` an operation shifts is recorded under that operation; renumbering then normalizes tour-wide and records the rest as side effects. Moves record a `location` field (`{tourId, blockId, position}` before/after). New entities are reported as `kind: "added"` with a snapshot of their final state (ids once saved) and listed in `created`; they cannot be addressed by id later in the same changeset. Deleted entities carry a full snapshot (tour: blocks with editors, questions with authors). Placeholder number `"0"` like the editor (kept in Manual mode); Своя гра pinned values (e.g. `10-30`) survive. Structural operations are rejected when results are attached (checked in the changeset's snapshot).
+- `addQuestion` / `deleteQuestion` / `moveQuestion` / `addTour` (inline `questions`) / `deleteTour` / `moveTour` / `setTourType` in the engine. Positions are container-local (a tour's questions outside blocks, or one block) and every sibling `orderIndex` an operation shifts is recorded under that operation (`ChangeFormatter` merges the steps of a question in the diff); renumbering then normalizes tour-wide and records the rest as side effects. Moves record a `location` field (`{tourId, blockId, position}` before/after). New entities are reported as `kind: "added"` with a snapshot of their final state (ids once saved) and listed in `created`; they cannot be addressed by id later in the same changeset. Deleted entities carry a full snapshot (tour: blocks with editors, questions with authors). Placeholder number `"0"` like the editor (kept in Manual mode); Своя гра pinned values (e.g. `10-30`) survive. Structural operations are rejected when results are attached (checked in the changeset's snapshot).
 - Codex review (1 high, 2 medium) — fixed: results loading and changesets now share `PackageWriteLocks` (per-package, process-wide; the changeset takes it before its transaction and holds it through commit, `PackageResultsService.LoadSource` fetches from the platform first and then reads the layout, maps and writes under the lock), so a structural changeset cannot interleave with stats being mapped onto the old layout; a question added and later removed with its tour is dropped from the diff and `created` (no phantom creation); deletion snapshots are frozen at deletion time but rendered after saving, so authors created in the same changeset get real ids in the audit. Also: earlier records of entities that end up deleted keep the label they had. Regression tests for each, plus Manual `"0"`, pinned Своя гра values, clamped positions, same-container `location`, block-to-block move before deleting the tour, parser boundaries.
 
 ### Phase 8 — Changeset REST endpoints (2026-10-08)
@@ -339,8 +373,8 @@ Goal: an agent that knows only `/mcp` and a token can edit a package without the
 - Revert a changeset (the audit already stores full before/after values and deletion snapshots).
 - ~~Media upload/delete through the API~~, block create/delete/move and draft package deletion: done 2026-12 (`AGENT_EDITING_PLAN.md`).
 - Orphan author/tag cleanup after changesets (the orphan check now covers all relationships).
-- Optimistic concurrency for the editor's own saves (e.g. `xmin` on `Question`) to close the stale-tab gap.
-- Moving `ManagePackageDetail.razor` onto the changeset engine (one implementation of the save rules).
+- Optimistic concurrency for the editor's own saves (e.g. `xmin` on `Question`) to notice two edits of the same field.
+- One implementation of the normalization of fields for the editor's forms and the changeset engine.
 - Site-wide time zone for displayed times (currently server-local `ToLocalTime()` everywhere).
 - Per-entity REST endpoints if a UI client ever needs them.
 - Package export and import through the agent API — see the next section.

@@ -8,7 +8,6 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using QuestionsHub.Blazor.Controllers.Api.Manage;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure;
@@ -24,13 +23,19 @@ namespace QuestionsHub.IntegrationTests;
 /// the log line. The transaction itself is covered by <see cref="PackagePublisherPostgresTests"/>.
 /// </summary>
 [Collection(IntegrationCollection.Name)]
-public sealed class ManagePublishHttpTests(PostgresFixture database)
+public sealed class ManagePublishHttpTests(PostgresFixture database) : IDisposable
 {
     private const string Silently = """{ "notify": false }""";
     private const string Loudly = """{ "notify": true }""";
 
     private readonly TelegramStub _telegram = new();
     private readonly PublicationLog _log = new();
+
+    public void Dispose()
+    {
+        _telegram.Dispose();
+        _log.Dispose();
+    }
 
     private QuestionsHubAppFactory Factory(int? writePerMinute = null, Action<IServiceCollection>? services = null)
     {
@@ -304,7 +309,7 @@ public sealed class ManagePublishHttpTests(PostgresFixture database)
         await using var factory = Factory(services: s => s.AddScoped(sp =>
         {
             var telegram = ActivatorUtilities.CreateInstance<TelegramNotificationService>(sp);
-            telegram.Timeout = TimeSpan.FromMilliseconds(300);
+            telegram.Timeout = TimeSpan.FromSeconds(2);
             return telegram;
         }));
         var editor = await TestBrowser.CreateUser(factory, "Editor");
@@ -479,8 +484,8 @@ public sealed class ManagePublishHttpTests(PostgresFixture database)
         async Task<(bool Page, bool Editor, bool Tag)> Shown()
         {
             using var scope = factory.Services.CreateScope();
-            var editors = await scope.ServiceProvider.GetRequiredService<PackageListService>().GetEditorsForFilter();
-            var tags = await scope.ServiceProvider.GetRequiredService<TagService>().GetPopularPublished(limit: int.MaxValue);
+            var editors = await scope.ServiceProvider.GetRequiredService<PackageListService>().GetEditorsForFilter(PackageAccessContext.Anonymous);
+            var tags = await scope.ServiceProvider.GetRequiredService<TagService>().GetPopularPublished(PackageAccessContext.Anonymous, limit: int.MaxValue);
             return ((await TestBrowser.GetDecodedHtml(visitor, "/")).Contains(title, StringComparison.Ordinal),
                 editors.Any(e => e.Id == draft.Tours[0].Editors[0].Id), tags.Any(t => t.Name == tag));
         }

@@ -1,7 +1,12 @@
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using QuestionsHub.Blazor.Infrastructure.Api;
 using Xunit;
 
@@ -35,6 +40,30 @@ public class ApiErrorResponsesTests
     {
         public bool IsReadOnly => false;
         public long? MaxRequestBodySize { get; set; } = 30_000_000;
+    }
+
+    /// <summary>An empty body has an error under "" and one under the parameter's name, <c>body</c>.</summary>
+    [Fact]
+    public void BindingErrors_OfTheSameField_StandUnderOneKey()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddControllers();
+        services.AddApiErrorResponses();
+        using var provider = services.BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = provider };
+        http.Request.Path = "/api/v1/manage/packages/1/changesets";
+        var context = new ActionContext(http, new RouteData(), new ActionDescriptor());
+        context.ModelState.AddModelError("", "Empty.");
+        context.ModelState.AddModelError("body", "Required.");
+        context.ModelState.AddModelError("page", "");
+
+        var result = provider.GetRequiredService<IOptions<ApiBehaviorOptions>>().Value.InvalidModelStateResponseFactory(context);
+
+        JsonSerializer.Serialize(result.Should().BeOfType<BadRequestObjectResult>().Which.Value).Should().Be(JsonSerializer.Serialize(new
+        {
+            error = "Invalid request — body: Empty.; page: Invalid value.",
+            details = new Dictionary<string, string[]> { ["body"] = ["Empty.", "Required."], ["page"] = ["Invalid value."] }
+        }));
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Text.Json;
 
@@ -20,7 +21,7 @@ public partial class PackageDbImporter
     private readonly AuthorService _authorService;
     private readonly TagService _tagService;
     private readonly ILogger<PackageDbImporter> _logger;
-    private readonly IDbContextFactory<QuestionsHubDbContext>? _verifyContextFactory;
+    private readonly IDbContextFactory<QuestionsHubDbContext> _verifyContextFactory;
 
     /// <summary>Assets copied to the handouts folder by the current import attempt: source name → URL.</summary>
     private readonly Dictionary<string, string> _storedAssets = new(StringComparer.Ordinal);
@@ -31,7 +32,7 @@ public partial class PackageDbImporter
         AuthorService authorService,
         TagService tagService,
         ILogger<PackageDbImporter> logger,
-        IDbContextFactory<QuestionsHubDbContext>? verifyContextFactory = null)
+        IDbContextFactory<QuestionsHubDbContext> verifyContextFactory)
     {
         _db = db;
         _mediaOptions = mediaOptions.Value;
@@ -115,12 +116,14 @@ public partial class PackageDbImporter
                         catch (Exception ex)
                         {
                             _logger.LogWarning(ex, "Failed to create tag: {TagName}", tagName);
+                            parseResult.Warnings.Add($"Не вдалося додати тег «{ImportDiagnostics.Label(tagName)}» — пропущено");
                         }
                     }
                     await _db.SaveChangesAsync(cancellation);
                 }
 
-                // Create tours
+                // Create the tours in the order of the document: new authors get their ids in it, and pages list them by id
+                var positions = TourPositions(parseResult);
                 foreach (var tourDto in parseResult.Tours)
                 {
                     var tour = new Tour
@@ -128,7 +131,7 @@ public partial class PackageDbImporter
                         Number = TruncateWithWarning(tourDto.Number, 50, $"Номер туру {ImportDiagnostics.Label(tourDto.Number)}", parseResult.Warnings) ?? tourDto.Number,
                         Title = TruncateWithWarning(NullIfEmpty(tourDto.Title), 200, $"Назва теми {ImportDiagnostics.Label(tourDto.Number)}", parseResult.Warnings),
                         Stage = TruncateWithWarning(NullIfEmpty(tourDto.Stage), ShvagerStages.MaxLength, $"Етап теми {ImportDiagnostics.Label(tourDto.Number)}", parseResult.Warnings),
-                        OrderIndex = tourDto.OrderIndex,
+                        OrderIndex = positions[tourDto],
                         Type = tourDto.Type,
                         Preamble = tourDto.Preamble,
                         Comment = TruncateWithWarning(NullIfEmpty(tourDto.Comment), 2000, $"Коментар туру {ImportDiagnostics.Label(tourDto.Number)}", parseResult.Warnings),
@@ -253,11 +256,30 @@ public partial class PackageDbImporter
         }, ct);
     }
 
+    /// <summary>
+    /// The positions of the tours. Своя гра: the order of the document. ЩДК: the order of the numbers, which the document may
+    /// not follow — the warmup, the regular tours by number (one that isn't a whole number after those that are), the shootout.
+    /// Tours with the same number stay in the order of the document.
+    /// </summary>
+    private static Dictionary<TourDto, int> TourPositions(ParseResult parseResult)
+    {
+        IEnumerable<TourDto> tours = parseResult.Tours;
+        if (parseResult.Type == PackageType.Www)
+        {
+            tours = tours
+                .OrderBy(t => TourOrdering.TypeRank(t.Type))
+                .ThenBy(t => int.TryParse(t.Number, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) ? number : int.MaxValue)
+                .ThenBy(t => t.Number, StringComparer.Ordinal);
+        }
+
+        return tours
+            .Select((tour, position) => (tour, position))
+            .ToDictionary(t => t.tour, t => t.position);
+    }
+
     /// <summary>Whether package <paramref name="packageId"/> exists, seen through a fresh connection; null when that cannot be told.</summary>
     private async Task<bool?> VerifyCommitted(int packageId)
     {
-        if (_verifyContextFactory == null)
-            return null;
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));

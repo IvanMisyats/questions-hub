@@ -31,6 +31,9 @@ public class PackageImportOptions
     /// <summary>Maximum queued, running or retry-pending imports admitted per agent user.</summary>
     public int MaxActiveImportsPerUser { get; set; } = 3;
 
+    /// <summary>How long a client of the agent API may take to send the body of an upload, an import or a question's media.</summary>
+    public TimeSpan AgentUploadTimeout { get; set; } = TimeSpan.FromMinutes(10);
+
     // Expanded sizes are bytes; these limits also apply to actual reads.
     public int MaxArchiveEntries { get; set; } = 1024;
     public long MaxExpandedBytes { get; set; } = 100 * 1024 * 1024;

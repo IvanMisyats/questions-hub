@@ -6,10 +6,10 @@ using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using QuestionsHub.Blazor.Controllers.Api.Manage;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure.AgentApi.Changesets;
+using QuestionsHub.Blazor.Infrastructure.AgentApi;
 using QuestionsHub.IntegrationTests.Infrastructure;
 using Xunit;
 

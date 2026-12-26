@@ -75,7 +75,7 @@
       "type": "array",
       "minItems": 1,
       "items": { "$ref": "#/$defs/tour" },
-      "description": "Tours ordered by display order. Array index determines ordering."
+      "description": "Tours in their order on the site. The import places the tours of a www package by number, warmup first and shootout last."
     }
   },
   "additionalProperties": false,

@@ -18,6 +18,7 @@ public partial class PackageParser
         var tourType = TourType.Regular;
         string tourNumber;
         string? preamble = null;
+        string? missingNumberWarning = null;
 
         // Check for warmup tour first
         if (TryParseWarmupTourStart(line))
@@ -25,7 +26,7 @@ public partial class PackageParser
             tourType = TourType.Warmup;
             tourNumber = "0";
         }
-        // Check for bold warmup question label (only before any tours exist)
+        // Check for bold warmup question label (only above the first tour)
         else if (TryParseWarmupQuestionLabel(line, ctx))
         {
             tourType = TourType.Warmup;
@@ -36,6 +37,16 @@ public partial class PackageParser
         {
             tourType = TourType.Shootout;
             tourNumber = "П";
+        }
+        else if (TryParseTourStartInWords(line, ctx, out var ordinalNumber))
+        {
+            tourNumber = ordinalNumber ?? NextTourNumber(ctx.Result);
+            if (ordinalNumber == null)
+            {
+                preamble = TextNormalizer.NormalizeApostrophes(line);
+                missingNumberWarning =
+                    $"Тур {tourNumber}: у заголовку «{ImportDiagnostics.Label(preamble)}» немає номера — номер дано за порядком, перевірте місце і тип туру";
+            }
         }
         else if (!TryParseTourStart(line, out tourNumber, out preamble))
         {
@@ -49,8 +60,34 @@ public partial class PackageParser
             tourType = TourType.Warmup;
         }
 
+        // This heading comes before any question, so those without a number above it are lines of the package header
+        if (ctx.MayStillBePackageHeader && missingNumberWarning == null)
+        {
+            ctx.WasHeaderReadAsTour = true;
+            return true;
+        }
+
+        // "Тур 2" and "Другий тур." right under it, in either order, are one heading
+        if (ctx.IsRightUnderTourHeading && tourNumber == ctx.CurrentTour!.Number)
+        {
+            // "Фінальний тур" above "Тур 2" has its number after all
+            if (ctx.MissingNumberWarning != null)
+                ctx.Result.Warnings.Remove(ctx.MissingNumberWarning);
+
+            AddHeadingText(ctx.CurrentTour, preamble ?? TextNormalizer.NormalizeApostrophes(line)!);
+            return true;
+        }
+
+        ctx.MissingNumberWarning = missingNumberWarning;
+        if (missingNumberWarning != null)
+        {
+            ctx.Result.Warnings.Add(missingNumberWarning);
+            ctx.MayStillBePackageHeader |= !ctx.HasCurrentTour;
+        }
+
         SaveCurrentQuestion(ctx);
         SaveCurrentBlock(ctx);
+        CheckCurrentTourHasQuestions(ctx);
         EnsurePackageHeaderParsed(ctx);
 
         // Warmup/shootout tours have independent numbering.
@@ -68,31 +105,17 @@ public partial class PackageParser
             ctx.SavedNumberingState = null;
         }
 
-        // If preamble was captured from a tour-start-with-preamble pattern, check whether
-        // it is actually an editor declaration (e.g., "Тур 1. Редактор – Name").
-        List<string>? inlineEditors = null;
-        if (preamble != null)
-        {
-            var editorsMatch = ParserPatterns.EditorsLabel().Match(preamble);
-            if (editorsMatch.Success)
-            {
-                inlineEditors = ParseAuthorList(editorsMatch.Groups[1].Value);
-                preamble = null;
-            }
-        }
-
         var orderIndex = ctx.Result.Tours.Count;
         ctx.CurrentTour = new TourDto
         {
             Number = tourNumber,
             OrderIndex = orderIndex,
-            Type = tourType,
-            Preamble = preamble
+            Type = tourType
         };
         ctx.Result.Tours.Add(ctx.CurrentTour);
 
-        if (inlineEditors is { Count: > 0 })
-            ctx.CurrentTour.Editors.AddRange(inlineEditors);
+        if (preamble != null)
+            AddHeadingText(ctx.CurrentTour, preamble);
         ctx.CurrentBlockDto = null;
         ctx.CurrentQuestion = null;
         ctx.CurrentSection = ParserSection.TourHeader;
@@ -101,6 +124,18 @@ public partial class PackageParser
 
         _logger.LogDebug("Found tour: {TourNumber}, Type: {TourType}", tourNumber, tourType);
         return true;
+    }
+
+    /// <summary>
+    /// Adds the text of a tour heading to the tour: its editors ("Тур 1. Редактор – Name") or its preamble ("Тур 1. Фізики").
+    /// </summary>
+    private static void AddHeadingText(TourDto tour, string text)
+    {
+        var editorsMatch = ParserPatterns.EditorsLabel().Match(text);
+        if (editorsMatch.Success)
+            tour.Editors.AddRange(ParseAuthorList(editorsMatch.Groups[1].Value));
+        else
+            tour.Preamble = AppendText(tour.Preamble, text);
     }
 
     /// <summary>
@@ -252,24 +287,80 @@ public partial class PackageParser
             }
         }
 
-        // Try ordinal patterns (normalize apostrophes for matching)
-        var normalizedText = TextNormalizer.NormalizeApostrophes(text) ?? text;
-
-        var ordinalMatch = ParserPatterns.OrdinalTourStart().Match(normalizedText);
-        if (ordinalMatch.Success)
-        {
-            tourNumber = OrdinalToNumber(ordinalMatch.Groups[1].Value);
-            return true;
-        }
-
-        var tourOrdinalMatch = ParserPatterns.TourOrdinalStart().Match(normalizedText);
-        if (tourOrdinalMatch.Success)
-        {
-            tourNumber = OrdinalToNumber(tourOrdinalMatch.Groups[1].Value);
-            return true;
-        }
-
         return false;
+    }
+
+    /// <summary>
+    /// Checks for a tour heading in words: "Перший тур", "Тур перший.", "Додатковий тур". Without an ordinal
+    /// <paramref name="number"/> is null. The same line can be content: a line of a question, the name of the tour
+    /// whose heading is right above it, or a line of the package header.
+    /// </summary>
+    private static bool TryParseTourStartInWords(string text, ParserContext ctx, out string? number)
+    {
+        number = null;
+        if (!TryMatchTourWord(text, out var word, out var isPunctuated))
+            return false;
+
+        number = OrdinalToNumber(word);
+
+        // The pattern takes these words only for the ordinals "одинадцятий", "четвёртый" and "сёмый"
+        if (number == null && (word.StartsWith("один", StringComparison.OrdinalIgnoreCase) || word.Contains('ё', StringComparison.OrdinalIgnoreCase)))
+            return false;
+
+        if (number != null && !isPunctuated)
+            return true;
+
+        // An adjective ("Додатковий тур."), not a line of credits ("Тур підготували:")
+        if (number == null && isPunctuated && word[^1] is not ('й' or 'Й'))
+            return false;
+
+        if (ctx.CurrentQuestion is { } question)
+        {
+            if (question.HasAnswer && (!isPunctuated || IsAfterQuestionText(ctx)))
+                return true;
+
+            // The question may just lack its answer or the blank line after it, and then the line was a heading
+            ctx.Result.Warnings.Add(
+                $"Питання {ImportDiagnostics.Label(question.Number)}: рядок «{ImportDiagnostics.Label(text)}» схожий на заголовок туру, але стоїть усередині питання — залишено в питанні");
+            return false;
+        }
+
+        var isInHeaderOfRegularTour = ctx.CurrentTour is { Type: TourType.Regular } &&
+            ctx.CurrentSection is ParserSection.TourHeader or ParserSection.BlockHeader;
+        var isInPackageHeader = !ctx.HasCurrentTour && ctx.KeepsHeadingsWithoutNumberInHeader;
+        return number != null || !(isInHeaderOfRegularTour || isInPackageHeader);
+    }
+
+    /// <summary>
+    /// Whether the answer and the comment of the current question are over. Until then a line with a period is a sentence:
+    /// "Третій тур." can close a comment.
+    /// </summary>
+    private static bool IsAfterQuestionText(ParserContext ctx) =>
+        ctx.IsAfterBlankLine || ctx.CurrentSection is ParserSection.Source or ParserSection.Authors;
+
+    /// <summary>Matches a heading of the word "тур" and one more word, in either order.</summary>
+    private static bool TryMatchTourWord(string text, out string word, out bool isPunctuated)
+    {
+        var normalizedText = TextNormalizer.NormalizeApostrophes(text) ?? text;
+        var success = TryMatchFirst(normalizedText, out var match, ParserPatterns.OrdinalTourStart(), ParserPatterns.TourOrdinalStart());
+        word = match.Groups[1].Value;
+        isPunctuated = match.Groups[2].Length > 0;
+        return success;
+    }
+
+    /// <summary>
+    /// The number for a tour whose heading has none. It follows the greatest number so far, because the import
+    /// (<c>PackageDbImporter</c>) gives the tours their positions in the order of their numbers.
+    /// </summary>
+    private static string NextTourNumber(ParseResult result)
+    {
+        var last = result.Tours
+            .Where(t => t.Type == TourType.Regular)
+            .Select(t => int.TryParse(t.Number, out var number) ? number : 0)
+            .DefaultIfEmpty()
+            .Max();
+
+        return (last + 1).ToString(CultureInfo.InvariantCulture);
     }
 
     /// <summary>
@@ -318,25 +409,64 @@ public partial class PackageParser
     }
 
     /// <summary>
-    /// Maps Ukrainian ordinal words to their numeric values (1-9).
+    /// Stems of the ordinals 1-20, Ukrainian and Russian, as <see cref="OrdinalToNumber"/> normalizes them.
+    /// The numbers above ten come first: "п'ятнадцятий" also begins with the stem of "п'ятий".
     /// </summary>
-    private static string OrdinalToNumber(string ordinal)
+    private static readonly (string Stem, string Number)[] OrdinalStems =
+    [
+        ("одинадцат", "11"), ("одиннадцат", "11"),
+        ("дванадцат", "12"), ("двенадцат", "12"),
+        ("тринадцат", "13"),
+        ("чотирнадцат", "14"), ("четырнадцат", "14"),
+        ("пятнадцат", "15"),
+        ("шістнадцат", "16"), ("шіснадцат", "16"), ("шестнадцат", "16"),
+        ("сімнадцат", "17"), ("семнадцат", "17"),
+        ("вісімнадцат", "18"), ("восемнадцат", "18"),
+        ("девятнадцат", "19"),
+        ("двадцат", "20"),
+        ("перш", "1"), ("перв", "1"),
+        ("друг", "2"), ("втор", "2"),
+        ("трет", "3"),
+        ("четверт", "4"), ("четвёрт", "4"),
+        ("пят", "5"),
+        ("шост", "6"), ("шест", "6"),
+        ("сьом", "7"), ("сём", "7"), ("седьм", "7"),
+        ("восьм", "8"),
+        ("девят", "9"),
+        ("десят", "10")
+    ];
+
+    /// <summary>
+    /// Endings of the ordinals in every case and gender, Ukrainian and Russian. The soft sign of "третього" is left out.
+    /// Any other rest after a stem makes another word: "п'ятниця", "другорядний".
+    /// </summary>
+    private static readonly HashSet<string> OrdinalEndings = new(StringComparer.Ordinal)
     {
-        // Normalize apostrophes and convert to lowercase for matching
-        var normalized = TextNormalizer.NormalizeApostrophes(ordinal)?.ToLowerInvariant() ?? ordinal.ToLowerInvariant();
+        "ий", "ій", "ого", "ому", "им", "ім", "а", "я", "ої", "у", "ю", "ою", "е", "є", "і", "их", "іх", "ими", "іми",
+        "ый", "ой", "его", "ему", "ым", "ом", "ем", "ая", "ую", "ей", "ое", "ые", "и", "ых", "ыми"
+    };
 
-        // Use StartsWith for more robust matching against potential encoding variations
-        if (normalized.StartsWith("перш")) return "1";
-        if (normalized.StartsWith("друг")) return "2";
-        if (normalized.StartsWith("трет")) return "3";
-        if (normalized.StartsWith("четв")) return "4";
-        if (normalized.StartsWith("п") && normalized.Contains("ят")) return "5";
-        if (normalized.StartsWith("шост")) return "6";
-        if (normalized.StartsWith("сьом") || normalized.StartsWith("сём")) return "7";
-        if (normalized.StartsWith("вось")) return "8";
-        if (normalized.StartsWith("дев")) return "9";
+    /// <summary>
+    /// Converts an ordinal word in any case and gender to its number, or returns null when the word is not an ordinal from 1 to 20.
+    /// </summary>
+    private static string? OrdinalToNumber(string word)
+    {
+        // One form for the apostrophes and soft signs of "п'ятий", "пятий", "пьятий", "п'ятьнадцятий" and for the
+        // Ukrainian "-надцят-" and the Russian "-надцат-", which also get mixed ("одиннадцятий")
+        var normalized = TextNormalizer.NormalizeApostrophes(word)!
+            .ToLowerInvariant()
+            .Replace(TextNormalizer.UkrainianApostrophe.ToString(), "", StringComparison.Ordinal)
+            .Replace("ья", "я", StringComparison.Ordinal)
+            .Replace("ьнадц", "надц", StringComparison.Ordinal)
+            .Replace("дцят", "дцат", StringComparison.Ordinal);
 
-        return "1"; // Fallback, should not happen if regex matches
+        foreach (var (stem, number) in OrdinalStems)
+        {
+            if (normalized.StartsWith(stem, StringComparison.Ordinal))
+                return OrdinalEndings.Contains(normalized[stem.Length..].TrimStart('ь')) ? number : null;
+        }
+
+        return null;
     }
 
     private static bool TryParseWarmupTourStart(string text)
@@ -354,12 +484,13 @@ public partial class PackageParser
 
     /// <summary>
     /// Checks if the line is a bold warmup question label that creates an implicit warmup tour.
-    /// Only matches when: text matches warmup label pattern, block is bold, and no tours exist yet.
+    /// Only matches when: text matches warmup label pattern, block is bold, and no tours exist yet, apart from headings
+    /// without a number that may still be lines of the package header.
     /// </summary>
     private static bool TryParseWarmupQuestionLabel(string text, ParserContext ctx)
     {
-        // Only valid before any tours exist
-        if (ctx.Result.Tours.Count > 0)
+        // Only valid above the first tour
+        if (ctx.Result.Tours.Count > 0 && !ctx.MayStillBePackageHeader)
             return false;
 
         // Must be bold

@@ -11,6 +11,7 @@
 
 @inject IDbContextFactory<QuestionsHubDbContext> DbContextFactory
 @inject PackageService PackageService
+@inject PackageManagementService PackageManagement
 @inject AccessControlService AccessControl
 @inject NavigationManager Navigation
 
@@ -229,17 +230,13 @@
 
         try
         {
+            var access = await AccessControl.GetPackageAccessContext();
             await using var context = await DbContextFactory.CreateDbContextAsync();
 
             var query = context.Packages
                 .Include(p => p.Owner)
                 .Include(p => p.Tours)
-                .AsQueryable();
-
-            if (!_isAdmin)
-            {
-                query = query.Where(p => p.OwnerId == _userId);
-            }
+                .Where(access.GetEditFilter());
 
             if (TypeFilter is { } type)
             {
@@ -291,24 +288,8 @@
     {
         try
         {
-            await using var context = await DbContextFactory.CreateDbContextAsync();
-
-            var newPackage = new Package
-            {
-                Title = "Новий пакет",
-                Type = type,
-                Description = null,
-                PlayedFrom = null,
-                PlayedTo = null,
-                Status = PackageStatus.Draft,
-                OwnerId = _userId,
-                TotalQuestions = 0
-            };
-
-            context.Packages.Add(newPackage);
-            await context.SaveChangesAsync();
-
-            Navigation.NavigateTo($"/manage/package/{newPackage.Id}", forceLoad: true);
+            var id = await PackageManagement.CreatePackage(type, _userId);
+            Navigation.NavigateTo($"/manage/package/{id}", forceLoad: true);
         }
         catch (Exception ex)
         {

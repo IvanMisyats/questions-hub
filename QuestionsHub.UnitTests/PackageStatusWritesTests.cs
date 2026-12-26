@@ -23,11 +23,10 @@ public partial class PackageStatusWritesTests
             "PackagePublisher.cs: package.Status = PackageStatus.Published",
             "PackageManagementService.cs: package.Status = status",
             // The editor page's own copy, after the database was changed
-            "ManagePackageDetail.razor: _package.Status = PackageStatus.Published",
-            "ManagePackageDetail.razor: _package.Status = newStatus",
+            "PackagePublication.razor: Package.Status = PackageStatus.Published",
+            "PackagePublication.razor: Package.Status = newStatus",
             // New packages
-            "ManagePackageDetail.razor: Status = PackageStatus.Draft",
-            "ManagePackages.razor: Status = PackageStatus.Draft",
+            "PackageManagementService.cs: Status = PackageStatus.Draft",
             "PackageDbImporter.cs: Status = PackageStatus.Draft",
             "Package.cs: Status { get; set; } = PackageStatus.Draft");
     }

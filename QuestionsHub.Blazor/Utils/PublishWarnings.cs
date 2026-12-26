@@ -11,7 +11,7 @@ public static class PublishWarnings
     /// <param name="package">Loaded with its tours and their questions.</param>
     public static List<string> Of(Package package)
     {
-        var tours = package.Tours.OrderBy(t => t.OrderIndex).ToList();
+        var tours = TourOrdering.InOrder(package.Tours);
         return package.Type == PackageType.Shvager ? OfThemes(tours) : OfTours(tours);
     }
 

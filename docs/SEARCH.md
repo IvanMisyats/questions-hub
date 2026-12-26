@@ -29,6 +29,20 @@ A three-state game-type filter («Усі» / «Що?Де?Коли?» / «Сво�
 | `"exact phrase"` | Exact phrase match | `"Південний полюс"` |
 | `-word` | Exclude word | `Амундсен -Скотт` |
 
+Any text is a valid query:
+
+- **At least one word of two or more characters** is needed. Without one («я», «2 + 2», quotes or operators alone) the
+  result is empty and the database is not asked. Next to a longer word, a one-letter word is not required but raises
+  the rank; inside a phrase it counts like any other. The length is that of the typed text: «я» with a stress mark
+  or an apostrophe has two characters and is searched for.
+- **A term with nothing left in it** (only apostrophes, stress marks or backslashes) is skipped as if it were not
+  there: `кіт OR ''` is `кіт`, and `кіт OR '' пес` is `кіт OR пес`.
+- **Other punctuation** (`& | ! ( ) : * <->`) has no meaning of its own.
+- **The first 15 `OR`s and excluded words are used**, counted together (`SearchQueryParser.LimitOperators`). A later alternative is
+  left out as a whole, of a later excluded word only the exclusion. An alternative or an excluded word that repeats is left out
+  and doesn't count. Required words have no limit. PostgreSQL ranks every match by each alternative, while a required
+  word only narrows the search.
+
 ## Searchable Fields
 
 The search looks in the following question fields (in order of priority):
@@ -48,7 +62,11 @@ The search uses three complementary matching strategies, combined with OR:
 
 1. **Full-word FTS** (`websearch_to_tsquery` + `@@`) — morphological matching via Ukrainian hunspell dictionary. Handles word forms (відмінки, роди, числа) for words in the dictionary.
 
+   `websearch_to_tsquery` accepts any text with one exception: it reads each minus before a word as one more negation and fails with `tsquery stack too small` when more than 32 operators are pending, as in a pasted line of dashes. `SearchQueryParser.ShortenNegations()` reduces a run of more than 30 to `-` or `--`, which means the same.
+
 2. **Prefix FTS** (`to_tsquery('simple', 'term:*')` + `@@`) — matches any word starting with the search term. Handles proper nouns, foreign words, and partial word search. Built by `SearchQueryParser.BuildPrefixTsquery()`.
+
+   The user's text reaches the database only as parameters, but `to_tsquery` still parses its argument and fails on a syntax error, so the parser puts every term in quotes and never emits an empty term, an operator without an operand or a backslash before the closing quote.
 
 3. **Word-level trigram** (`word_similarity` + `<%`) — fuzzy matching for typo tolerance. Uses `word_similarity()` instead of `similarity()` to match at the word level within the document rather than the whole document.
 

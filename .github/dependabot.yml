@@ -1,0 +1,61 @@
+# Weekly update proposals, grouped so that a normal week opens at most one pull request per ecosystem.
+# A major version of a NuGet package comes on its own, unless it is held back below. Merging to main deploys the site.
+version: 2
+updates:
+  # Versions are in Directory.Packages.props
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    groups:
+      nuget:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      # These follow the .NET version: their majors come with the move to the next one
+      - dependency-name: "Microsoft.AspNetCore.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.EntityFrameworkCore.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Npgsql.*"
+        update-types: ["version-update:semver-major"]
+      # From 2.5 on it brings the .NET 11 Microsoft.Extensions packages into a .NET 10 app
+      - dependency-name: "ModelContextProtocol*"
+        versions: [">= 2.5.0"]
+      # Another licence from version 8 on
+      - dependency-name: "FluentAssertions"
+        versions: [">= 8.0.0"]
+      # No test sends a real letter: a new major needs a manual check with the mail service
+      - dependency-name: "Mailjet.Api"
+        versions: [">= 4.0.0"]
+
+  # The actions are pinned by commit; Dependabot updates the version comment with the commit
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The .NET images of the site. The tags name no patch version (10.0-alpine), so every image build takes the
+  # current one and there is nothing to propose until a tag is pinned more closely.
+  - package-ecosystem: docker
+    directory: /QuestionsHub.Blazor
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+    groups:
+      images:
+        patterns: ["*"]
+    ignore:
+      # Changes together with the target framework of the projects
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]

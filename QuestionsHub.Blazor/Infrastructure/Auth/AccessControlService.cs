@@ -86,16 +86,6 @@ public class AccessControlService
     }
 
     /// <summary>
-    /// Checks if the current user can view the specified package.
-    /// Convenience method - for batch operations, use GetPackageAccessContext() instead.
-    /// </summary>
-    public async Task<bool> CanViewPackage(Package package)
-    {
-        var context = await GetPackageAccessContext();
-        return context.CanViewPackage(package);
-    }
-
-    /// <summary>
     /// Checks if the current user can edit the specified package.
     /// User must be authenticated and have Editor or Admin role.
     /// Admins can edit any package; Editors can only edit their own packages.

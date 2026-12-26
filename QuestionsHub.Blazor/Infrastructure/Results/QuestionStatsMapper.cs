@@ -25,6 +25,7 @@ public sealed class QuestionStatsMappingResult
 /// </summary>
 public static class QuestionStatsMapper
 {
+    /// <param name="package">With its tours, and their blocks and questions.</param>
     public static QuestionStatsMappingResult Map(Package package, PlatformResults results)
     {
         var warnings = new List<string>();
@@ -89,13 +90,13 @@ public static class QuestionStatsMapper
     }
 
     /// <summary>
-    /// Package questions of the given tour type, in display order: tours via the shared
-    /// ЩДК sort (must match the package/results pages), questions by OrderIndex.
+    /// Package questions of the given tour type, in the order of the package and results pages
+    /// (<see cref="TourOrdering"/>).
     /// </summary>
     private static List<Question> EligibleQuestions(Package package, TourType tourType)
     {
-        return TourOrdering.OrderWww(package.Tours.Where(t => t.Type == tourType))
-            .SelectMany(t => t.Questions.OrderBy(q => q.OrderIndex))
+        return TourOrdering.InOrder(package.Tours.Where(t => t.Type == tourType))
+            .SelectMany(TourOrdering.QuestionsInOrder)
             .ToList();
     }
 
@@ -176,7 +177,7 @@ public static class QuestionStatsMapper
     /// </summary>
     private static void AddTourBreakdownWarning(Package package, PlatformResults results, HashSet<int> regularIndexes, List<string> warnings)
     {
-        var packageSizes = TourOrdering.OrderWww(package.Tours.Where(t => t.Type == TourType.Regular))
+        var packageSizes = TourOrdering.InOrder(package.Tours.Where(t => t.Type == TourType.Regular))
             .Select(t => t.Questions.Count)
             .ToList();
 

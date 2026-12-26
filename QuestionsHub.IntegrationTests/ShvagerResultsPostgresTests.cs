@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -6,9 +7,9 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using QuestionsHub.Blazor.Controllers.Api.Manage;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
+using QuestionsHub.Blazor.Infrastructure.AgentApi;
 using QuestionsHub.Blazor.Infrastructure.Results;
 using QuestionsHub.IntegrationTests.Infrastructure;
 using Xunit;
@@ -16,9 +17,8 @@ using Xunit;
 namespace QuestionsHub.IntegrationTests;
 
 /// <summary>
-/// The Своя гра results lifecycle on real Postgres — the retrying execution strategy, jsonb columns (the CSV kept
-/// as a JSON string, the players' dictionaries) and the stats recompute that InMemory tests can't exercise.
-/// Google is replaced by a stub that answers the tab export with a small synthetic tab: the league template's or another
+/// The results of a Своя гра package from the link to the pages: attaching, loading, reloading and deleting in the app, and what
+/// the pages show. Google is replaced by a stub that answers the tab export with a small synthetic tab: the league template's or another
 /// tournament's grid.
 /// </summary>
 [Collection(IntegrationCollection.Name)]
@@ -47,7 +47,7 @@ public sealed class ShvagerResultsPostgresTests(PostgresFixture database)
             lines.Add($"junk,Тема {t + 1}: Тема {t + 1},,,,,,,,,,,,");
             for (var q = 0; q < 5; q++)
             {
-                var marks = Enumerable.Range(0, 7).Select(p => mark(p, t, q)).Select(m => m == 0 ? "" : m.ToString()).ToList();
+                var marks = Enumerable.Range(0, 7).Select(p => mark(p, t, q)).Select(m => m == 0 ? "" : m.ToString(CultureInfo.InvariantCulture)).ToList();
                 marks.Insert(4, "");
                 lines.Add($"{(q + 1) * 10},\"{(q + 1) * 10}. {Texts[t][q]}\nВідповідь: щось\",0,0,,{string.Join(",", marks)}");
             }
@@ -111,10 +111,10 @@ public sealed class ShvagerResultsPostgresTests(PostgresFixture database)
             Title = "Своя гра з результатами", OwnerId = ownerId, Type = PackageType.Shvager, Status = status, PackageEditors = [],
             Tours = Enumerable.Range(0, 2).Select(t => new Tour
             {
-                OrderIndex = t, Number = (t + 1).ToString(), Title = $"Тема {t + 1}",
+                OrderIndex = t, Number = (t + 1).ToString(CultureInfo.InvariantCulture), Title = $"Тема {t + 1}",
                 Questions = Enumerable.Range(0, 5).Select(q => new Question
                 {
-                    OrderIndex = q, Number = ((q + 1) * 10).ToString(), Text = Texts[t][q], Answer = "щось"
+                    OrderIndex = q, Number = ((q + 1) * 10).ToString(CultureInfo.InvariantCulture), Text = Texts[t][q], Answer = "щось"
                 }).ToList()
             }).ToList()
         };

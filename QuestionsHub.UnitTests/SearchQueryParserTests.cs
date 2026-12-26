@@ -252,6 +252,144 @@ public class SearchQueryParserTests
         result.Should().Be("'гаджет':*");
     }
 
+    [Theory]
+    [InlineData("''")]
+    [InlineData("-''")]
+    [InlineData("'' OR ''")]
+    [InlineData("\"' '\"")]
+    [InlineData("\u02BC\u02BC")]
+    [InlineData("\u0301\u0301")] // stress marks without letters
+    [InlineData("-\u0301\u0301")]
+    [InlineData("\"\u0301 \u0301\"")]
+    [InlineData("\u0301'\u0301")]
+    [InlineData("\\\\")]
+    [InlineData("'\\")]
+    [InlineData("OR")]
+    [InlineData("--")]
+    [InlineData("2 + 2")]
+    public void BuildPrefixTsquery_NothingToSearchFor_ReturnsNull(string query)
+    {
+        var result = SearchQueryParser.BuildPrefixTsquery(query);
+
+        result.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("книга ''", "'книга':*")]
+    [InlineData("'' книга", "'книга':*")]
+    [InlineData("книга -''", "'книга':*")]
+    [InlineData("книга OR ''", "'книга':*")]
+    [InlineData("'' OR книга", "'книга':*")]
+    [InlineData("\u0301\u0301 книга", "'книга':*")]
+    [InlineData("книга'\u0301", "'книга':*")]
+    [InlineData("\"\u0301\u0301 нова книга\"", "('нова' <-> 'книга':*)")]
+    [InlineData("\"нова \u0301\u0301 книга\"", "('нова' <-> 'книга':*)")]
+    [InlineData("нова '' книга", "'нова':* & 'книга':*")]
+    [InlineData("нова OR '' книга", "'нова':* | 'книга':*")]
+    [InlineData("нова OR -книга", "'нова':* & !'книга':*")]
+    public void BuildPrefixTsquery_EmptyTerm_IsSkippedAsIfNotThere(string query, string expected)
+    {
+        var result = SearchQueryParser.BuildPrefixTsquery(query);
+
+        result.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(@"книга\", "'книга':*")]
+    [InlineData(@"книга\\", "'книга':*")]
+    [InlineData(@"-книга\", "!'книга':*")]
+    [InlineData(@"книга\'яблуко\", "('книга' <-> 'яблуко':*)")]
+    [InlineData("\"нова\\ книга\\\"", "('нова' <-> 'книга':*)")]
+    [InlineData("книга\\\u0301", "'книга':*")] // the backslash is the last character once the mark is removed
+    public void BuildPrefixTsquery_BackslashAtTheEnd_DoesNotEscapeTheQuote(string query, string expected)
+    {
+        var result = SearchQueryParser.BuildPrefixTsquery(query);
+
+        result.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(31, "-")]
+    [InlineData(32, "--")]
+    [InlineData(33, "-")]
+    [InlineData(1000, "--")]
+    public void ShortenNegations_LongRun_KeepsWhetherItIsOdd(int count, string expected)
+    {
+        var run = new string('-', count);
+
+        SearchQueryParser.ShortenNegations(run).Should().Be(expected);
+        SearchQueryParser.ShortenNegations($"книга {run}яблуко").Should().Be($"книга {expected}яблуко");
+        SearchQueryParser.ShortenNegations($"\"книга\"{run} яблуко").Should().Be($"\"книга\"{expected} яблуко");
+        SearchQueryParser.ShortenNegations($"книга!{run}яблуко").Should().Be($"книга!{expected}яблуко");
+        SearchQueryParser.ShortenNegations(string.Join(" !(|)&\n", run.ToCharArray())).Should().Be(expected);
+    }
+
+    [Fact]
+    public void ShortenNegations_ShortRunsAndRunsInsideAWord_StayAsTheyAre()
+    {
+        var run = new string('-', 30);
+
+        foreach (var query in new[] { "", "-", "--книга", "книга - яблуко", run, $"книга {run} яблуко", $"книга{run}--яблуко" })
+            SearchQueryParser.ShortenNegations(query).Should().Be(query);
+    }
+
+    private static string[] Words(int count) => [.. Enumerable.Range(0, count).Select(i => $"слово{(char)('а' + i / 26)}{(char)('а' + i % 26)}")];
+
+    /// <summary>Within the limit nothing is rewritten: not the spaces, the punctuation or an operator that means nothing.</summary>
+    [Fact]
+    public void LimitOperators_OrdinaryQueries_StayExactlyAsTheyAre()
+    {
+        string[] queries =
+        [
+            "", " ", "OR", "-", "OR OR", "- -", "книга", "  книга   яблуко\n", "книга OR яблуко", "книга or яблуко -груша", "книга - яблуко",
+            "\"синя книга\" -\"біле яблуко\"", "\"незакрита фраза", "книга|(яблуко)&!груша", "орел ORел -OR", "книга книга", "OR книга OR", "кни\u0301га OR яблуко",
+            string.Join(' ', Words(100)), string.Join(" OR ", Words(16)), "книга -" + string.Join(" -", Words(15)),
+            string.Join(" OR ", Words(6)) + " -" + string.Join(" -", Words(10)),
+        ];
+
+        foreach (var query in queries)
+            SearchQueryParser.LimitOperators(query).Should().Be(query);
+    }
+
+    [Fact]
+    public void LimitOperators_LaterAlternatives_AreLeftOutAsAWhole()
+    {
+        var first = string.Join(" OR ", Words(16));
+
+        SearchQueryParser.LimitOperators($"{first} OR книга").Should().Be(first);
+        SearchQueryParser.LimitOperators($"{first} OR книга яблуко -груша OR \"ще одна\"").Should().Be(first);
+        SearchQueryParser.LimitOperators($"{first} яблуко OR книга").Should().Be($"{first} яблуко", "a required word belongs to its alternative");
+    }
+
+    [Fact]
+    public void LimitOperators_OfLaterExcludedWords_OnlyTheExclusionIsLeftOut()
+    {
+        var excluded = "-" + string.Join(" -", Words(15));
+
+        SearchQueryParser.LimitOperators($"книга {excluded} -груша яблуко").Should().Be($"книга {excluded} яблуко");
+        SearchQueryParser.LimitOperators($"книга {excluded} OR яблуко").Should().Be($"книга {excluded}", "both kinds count together");
+    }
+
+    [Theory]
+    [InlineData("книга OR Книга OR яблуко", "книга OR яблуко")]
+    [InlineData("книга OR кни\u0301га", "книга")]
+    [InlineData("синя книга OR яблуко OR синя книга", "синя книга OR яблуко")]
+    [InlineData("книга -яблуко -Яблуко -груша", "книга -яблуко -груша")]
+    [InlineData("книга - яблуко - яблуко", "книга - яблуко")]
+    [InlineData("\"синя книга\" OR \"синя книга\"", "\"синя книга\"")]
+    [InlineData("книга -груша OR яблуко -груша OR книга", "книга -груша OR яблуко -груша OR книга")] // no alternative repeats
+    public void LimitOperators_WhatRepeats_IsLeftOut(string query, string expected) =>
+        SearchQueryParser.LimitOperators(query).Should().Be(expected);
+
+    [Fact]
+    public void LimitOperators_WhatRepeats_DoesNotCount()
+    {
+        var repeated = string.Concat(Enumerable.Repeat("книга OR ", 100));
+
+        SearchQueryParser.LimitOperators(repeated + "яблуко").Should().Be("книга OR яблуко");
+        SearchQueryParser.LimitOperators(string.Concat(Enumerable.Repeat("-книга ", 100)) + "-яблуко").Should().Be("-книга -яблуко");
+    }
+
     [Fact]
     public void Tokenize_SimpleWords_ReturnsWordTokens()
     {

@@ -7,60 +7,19 @@ namespace QuestionsHub.Blazor.Infrastructure;
 
 /// <summary>
 /// Service for querying and filtering packages on the home page.
-/// Provides caching for accessible package IDs and editor list with 1-hour TTL.
+/// The editors that the filter offers are cached, see <see cref="PackageFilterLists"/>.
 /// </summary>
 public class PackageListService
 {
     private readonly IDbContextFactory<QuestionsHubDbContext> _dbContextFactory;
-    private readonly IMemoryCache _cache;
-
-    // Cache key prefixes
-    private const string AccessiblePackagesCachePrefix = "accessible_packages_";
-    private const string EditorsCacheKey = "package_editors_all";
-
-    // Cache duration
-    private static readonly TimeSpan CacheDuration = TimeSpan.FromHours(1);
+    private readonly PackageFilterLists _filterLists;
 
     public PackageListService(
         IDbContextFactory<QuestionsHubDbContext> dbContextFactory,
         IMemoryCache cache)
     {
         _dbContextFactory = dbContextFactory;
-        _cache = cache;
-    }
-
-    /// <summary>
-    /// Gets the list of accessible package IDs for the given access context.
-    /// Results are cached for 1 hour.
-    /// </summary>
-    public async Task<HashSet<int>> GetAccessiblePackageIds(PackageAccessContext accessContext)
-    {
-        var cacheKey = GetAccessCacheKey(accessContext);
-
-        if (_cache.TryGetValue(cacheKey, out HashSet<int>? cachedIds) && cachedIds != null)
-        {
-            return cachedIds;
-        }
-
-        await using var context = await _dbContextFactory.CreateDbContextAsync();
-
-        var accessFilter = accessContext.GetAccessFilter();
-
-        var packageIds = await context.Packages
-            .AsNoTracking()
-            .Where(p => p.Status == PackageStatus.Published)
-            .Where(accessFilter)
-            .Select(p => p.Id)
-            .ToListAsync();
-
-        var result = packageIds.ToHashSet();
-
-        _cache.Set(cacheKey, result, new MemoryCacheEntryOptions
-        {
-            AbsoluteExpirationRelativeToNow = CacheDuration
-        });
-
-        return result;
+        _filterLists = new PackageFilterLists(dbContextFactory, cache);
     }
 
     /// <summary>
@@ -72,18 +31,15 @@ public class PackageListService
     {
         await using var context = await _dbContextFactory.CreateDbContextAsync();
 
-        var accessFilter = accessContext.GetAccessFilter();
-
         // Base query with access control
         var query = context.Packages
             .AsNoTracking()
-            .Where(p => p.Status == PackageStatus.Published)
-            .Where(accessFilter);
+            .Where(accessContext.GetListFilter());
 
         // Apply title filter (case-insensitive, partial match)
         if (!string.IsNullOrWhiteSpace(filter.TitleSearch))
         {
-            query = ApplyTitleFilter(query, filter.TitleSearch, context);
+            query = ApplyTitleFilter(query, filter.TitleSearch);
         }
 
         // Apply editor filter
@@ -205,40 +161,31 @@ public class PackageListService
     }
 
     /// <summary>
-    /// Gets all editors who are associated with published packages.
-    /// Can optionally filter by name (partial match) and by game type.
-    /// Results are cached for 1 hour (per game type).
+    /// The editors that the visitor's filter offers: of a published package open to them, or of a tour or a block in one
+    /// (see <see cref="PackageFilterLists"/>, which keeps them for an hour).
     /// </summary>
-    public async Task<List<EditorFilterDto>> GetEditorsForFilter(string? searchTerm = null, PackageType? type = null)
+    /// <param name="accessContext">The visitor; <see cref="PackageAccessContext.Anonymous"/> for the public API.</param>
+    /// <param name="searchTerm">Only the names with this text.</param>
+    /// <param name="type">Only the editors of this game type.</param>
+    public async Task<List<EditorFilterDto>> GetEditorsForFilter(
+        PackageAccessContext accessContext, string? searchTerm = null, PackageType? type = null)
     {
-        var cacheKey = GetEditorsCacheKey(type);
-
-        // Get all editors from cache first
-        if (!_cache.TryGetValue(cacheKey, out List<EditorFilterDto>? allEditors) || allEditors == null)
+        var allEditors = await _filterLists.Get("editors", accessContext, type, async (context, packages) =>
         {
-            await using var context = await _dbContextFactory.CreateDbContextAsync();
-
-            // Get authors who are editors of any published package (package, tour, or block level)
-            var packageEditorIds = await context.Packages
-                .AsNoTracking()
-                .Where(p => p.Status == PackageStatus.Published)
-                .Where(p => type == null || p.Type == type)
+            var packageEditorIds = await packages
                 .SelectMany(p => p.PackageEditors)
                 .Select(a => a.Id)
                 .ToListAsync();
 
-            var tourEditorIds = await context.Tours
-                .AsNoTracking()
-                .Where(t => t.Package.Status == PackageStatus.Published)
-                .Where(t => type == null || t.Package.Type == type)
+            var tourEditorIds = await packages
+                .SelectMany(p => p.Tours)
                 .SelectMany(t => t.Editors)
                 .Select(a => a.Id)
                 .ToListAsync();
 
-            var blockEditorIds = await context.Blocks
-                .AsNoTracking()
-                .Where(b => b.Tour.Package.Status == PackageStatus.Published)
-                .Where(b => type == null || b.Tour.Package.Type == type)
+            var blockEditorIds = await packages
+                .SelectMany(p => p.Tours)
+                .SelectMany(t => t.Blocks)
                 .SelectMany(b => b.Editors)
                 .Select(a => a.Id)
                 .ToListAsync();
@@ -249,19 +196,13 @@ public class PackageListService
                 .Distinct()
                 .ToList();
 
-            allEditors = await context.Authors
-                .AsNoTracking()
+            return await context.Authors
                 .Where(a => allEditorIds.Contains(a.Id))
                 .OrderBy(a => a.LastName)
                 .ThenBy(a => a.FirstName)
                 .Select(a => new EditorFilterDto(a.Id, a.FirstName + " " + a.LastName))
                 .ToListAsync();
-
-            _cache.Set(cacheKey, allEditors, new MemoryCacheEntryOptions
-            {
-                AbsoluteExpirationRelativeToNow = CacheDuration
-            });
-        }
+        });
 
         // Filter in memory if search term provided
         if (!string.IsNullOrWhiteSpace(searchTerm))
@@ -275,36 +216,19 @@ public class PackageListService
     }
 
     /// <summary>
-    /// Gets an editor by ID. Returns null if not found.
+    /// The editor from the visitor's filter; null for an unknown one and for one whom the filter doesn't offer.
     /// </summary>
-    public async Task<EditorFilterDto?> GetEditorById(int editorId)
+    public async Task<EditorFilterDto?> GetEditorById(int editorId, PackageAccessContext accessContext)
     {
-        var editors = await GetEditorsForFilter();
+        var editors = await GetEditorsForFilter(accessContext);
         return editors.FirstOrDefault(e => e.Id == editorId);
     }
 
     /// <summary>
-    /// Invalidates all package-related caches.
-    /// Should be called when package status changes to/from Published.
+    /// Drops the cached lists of the filters, the editors and the tags, for every visitor. To be called after the commit of
+    /// whatever changes the status, the access level, the editors or the tags of a package, or deletes one.
     /// </summary>
-    public void InvalidateCache()
-    {
-        // Remove all access cache entries by using a pattern
-        // Since MemoryCache doesn't support pattern removal, we use a token-based approach
-        _cache.Remove(GetEditorsCacheKey(null));
-        _cache.Remove(GetEditorsCacheKey(PackageType.Www));
-        _cache.Remove(GetEditorsCacheKey(PackageType.Shvager));
-
-        // Remove known access cache keys for each role type
-        // Note: This approach clears common role-based keys but may not catch user-specific keys
-        _cache.Remove(GetAccessCacheKeyForRole("anonymous"));
-        _cache.Remove(GetAccessCacheKeyForRole("user"));
-        _cache.Remove(GetAccessCacheKeyForRole("editor"));
-        _cache.Remove(GetAccessCacheKeyForRole("admin"));
-
-        // For a more thorough approach, we could use CancellationTokenSource
-        // but for this use case, the above is sufficient
-    }
+    public void InvalidateCache() => _filterLists.Invalidate();
 
     /// <summary>
     /// Escapes special characters in a LIKE pattern to prevent SQL injection.
@@ -322,27 +246,12 @@ public class PackageListService
             .Replace("_", "\\_");
     }
 
-    /// <summary>
-    /// Applies title filter using ILike for PostgreSQL or Contains for InMemory provider.
-    /// </summary>
-    internal static IQueryable<Package> ApplyTitleFilter(
-        IQueryable<Package> query,
-        string titleSearch,
-        QuestionsHubDbContext context)
+    /// <summary>Packages whose title contains the text, whatever the case; <c>%</c>, <c>_</c> and <c>\</c> mean themselves.</summary>
+    internal static IQueryable<Package> ApplyTitleFilter(IQueryable<Package> query, string titleSearch)
     {
-        var escapedPattern = $"%{EscapeLikePattern(titleSearch)}%";
-
-        // Check if we're using InMemory provider (for tests)
-        if (context.Database.ProviderName == "Microsoft.EntityFrameworkCore.InMemory")
-        {
-            // Use in-memory case-insensitive contains
-            var searchLower = titleSearch.ToLowerInvariant();
-            return query.Where(p => p.Title.ToLower().Contains(searchLower));
-        }
-
-        // Use PostgreSQL ILike for case-insensitive pattern matching. The escape character must be
-        // named: without it Npgsql emits ESCAPE '' and the escaped wildcards would match anything.
-        return query.Where(p => EF.Functions.ILike(p.Title, escapedPattern, @"\"));
+        // The escape character must be named: without it Npgsql emits ESCAPE '' and the escaped wildcards would match anything
+        var pattern = $"%{EscapeLikePattern(titleSearch)}%";
+        return query.Where(p => EF.Functions.ILike(p.Title, pattern, @"\"));
     }
 
     private static IQueryable<Package> ApplySorting(
@@ -371,31 +280,5 @@ public class PackageListService
             _ => query.OrderByDescending(p => p.PublicationDate ?? DateTime.MinValue)
                     .ThenByDescending(p => p.Id)
         };
-    }
-
-    private static string GetAccessCacheKey(PackageAccessContext context)
-    {
-        // Admin sees everything
-        if (context.IsAdmin)
-            return $"{AccessiblePackagesCachePrefix}admin";
-
-        // Build key based on access level capabilities + userId for owner check
-        var roleKey = context.IsEditor ? "editor" : (context.HasVerifiedEmail ? "user" : "anonymous");
-
-        // Include userId for owner-based access (user can see their own packages)
-        if (!string.IsNullOrEmpty(context.UserId))
-            return $"{AccessiblePackagesCachePrefix}{roleKey}_{context.UserId}";
-
-        return $"{AccessiblePackagesCachePrefix}{roleKey}";
-    }
-
-    private static string GetAccessCacheKeyForRole(string role)
-    {
-        return $"{AccessiblePackagesCachePrefix}{role}";
-    }
-
-    private static string GetEditorsCacheKey(PackageType? type)
-    {
-        return type == null ? EditorsCacheKey : $"{EditorsCacheKey}_{type}";
     }
 }

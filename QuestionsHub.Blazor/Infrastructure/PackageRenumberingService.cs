@@ -1,45 +1,20 @@
-﻿using System.Globalization;
-using Microsoft.EntityFrameworkCore;
-using QuestionsHub.Blazor.Data;
+using System.Globalization;
 using QuestionsHub.Blazor.Domain;
+using QuestionsHub.Blazor.Utils;
 
 namespace QuestionsHub.Blazor.Infrastructure;
 
 /// <summary>
 /// Service responsible for renumbering questions and tours within a package.
-/// Implements the single source of truth for ordering via OrderIndex fields.
+/// Implements the single source of truth for ordering via OrderIndex fields: whatever positions a change leaves, afterwards
+/// the tours of the package have 0..n-1 (ЩДК: warmup first, shootout last) and the questions of each tour 0..n-1, block after
+/// block. Every change of a package's structure ends with it, because all pages read the order from the positions.
 /// </summary>
-public class PackageRenumberingService(IDbContextFactory<QuestionsHubDbContext> dbContextFactory)
+public class PackageRenumberingService
 {
     /// <summary>
-    /// Renumbers all tours and questions within a package according to the package's numbering mode.
-    /// </summary>
-    /// <param name="packageId">The ID of the package to renumber.</param>
-    /// <returns>True if renumbering was successful, false if package was not found.</returns>
-    public async Task<bool> RenumberPackage(int packageId)
-    {
-        await using var context = await dbContextFactory.CreateDbContextAsync();
-
-        var package = await context.Packages
-            .Include(p => p.Tours)
-                .ThenInclude(t => t.Blocks)
-            .Include(p => p.Tours)
-                .ThenInclude(t => t.Questions)
-            .FirstOrDefaultAsync(p => p.Id == packageId);
-
-        if (package == null)
-            return false;
-
-        RenumberPackageInMemory(package);
-
-        await context.SaveChangesAsync();
-        return true;
-    }
-
-    /// <summary>
-    /// Renumbers all tours and questions within a package in memory.
-    /// Useful when you have a tracked package entity and want to avoid an extra DB load.
-    /// Call SaveChanges on the context after calling this method.
+    /// Renumbers all tours and questions of a package that is loaded with its tours, blocks and questions. The caller saves,
+    /// together with the change that made it necessary.
     /// </summary>
     public void RenumberPackageInMemory(Package package)
     {
@@ -68,7 +43,7 @@ public class PackageRenumberingService(IDbContextFactory<QuestionsHubDbContext> 
     /// </summary>
     private static void RenumberShvagerPackage(Package package)
     {
-        var orderedTours = package.Tours.OrderBy(t => t.OrderIndex).ToList();
+        var orderedTours = TourOrdering.InOrder(package.Tours);
 
         for (int i = 0; i < orderedTours.Count; i++)
         {
@@ -76,7 +51,7 @@ public class PackageRenumberingService(IDbContextFactory<QuestionsHubDbContext> 
             tour.OrderIndex = i;
             tour.Number = (i + 1).ToString(CultureInfo.InvariantCulture);
 
-            var orderedQuestions = tour.Questions.OrderBy(q => q.OrderIndex).ToList();
+            var orderedQuestions = TourOrdering.QuestionsInOrder(tour);
             for (int j = 0; j < orderedQuestions.Count; j++)
             {
                 orderedQuestions[j].OrderIndex = j;
@@ -90,23 +65,12 @@ public class PackageRenumberingService(IDbContextFactory<QuestionsHubDbContext> 
     }
 
     /// <summary>
-    /// Ensures the warmup tour (if any) has OrderIndex = 0, and the shootout tour (if any) has the highest OrderIndex.
+    /// Gives every tour its position: the warmup first, the regular tours in their order, the shootout last. There should be
+    /// one of each special type; if there are more, they stay next to each other.
     /// </summary>
     private static void EnforceSpecialTourPositions(Package package)
     {
-        var warmupTour = package.Tours.FirstOrDefault(t => t.Type == TourType.Warmup);
-        var shootoutTour = package.Tours.FirstOrDefault(t => t.Type == TourType.Shootout);
-
-        // Build ordered list: warmup first, then regular tours by OrderIndex, then shootout last
-        var regularTours = package.Tours
-            .Where(t => t.Type == TourType.Regular)
-            .OrderBy(t => t.OrderIndex)
-            .ToList();
-
-        var orderedTours = new List<Tour>();
-        if (warmupTour != null) orderedTours.Add(warmupTour);
-        orderedTours.AddRange(regularTours);
-        if (shootoutTour != null) orderedTours.Add(shootoutTour);
+        var orderedTours = TourOrdering.InOrder(package.Tours).OrderBy(t => TourOrdering.TypeRank(t.Type)).ToList();
 
         for (int i = 0; i < orderedTours.Count; i++)
         {
@@ -120,7 +84,7 @@ public class PackageRenumberingService(IDbContextFactory<QuestionsHubDbContext> 
     /// </summary>
     private static void RenumberTours(Package package)
     {
-        var orderedTours = package.Tours.OrderBy(t => t.OrderIndex).ToList();
+        var orderedTours = TourOrdering.InOrder(package.Tours);
         int mainTourNumber = 1;
 
         foreach (var tour in orderedTours)
@@ -157,13 +121,12 @@ public class PackageRenumberingService(IDbContextFactory<QuestionsHubDbContext> 
             return;
         }
 
-        var orderedTours = package.Tours.OrderBy(t => t.OrderIndex).ToList();
+        var orderedTours = TourOrdering.InOrder(package.Tours);
         int globalQuestionNumber = 1;
 
         foreach (var tour in orderedTours)
         {
-            // Sort questions: if tour has blocks, sort by block order first, then by question order
-            var orderedQuestions = GetOrderedQuestions(tour);
+            var orderedQuestions = TourOrdering.QuestionsInOrder(tour);
 
             // Normalize OrderIndex to be sequential (0, 1, 2...)
             for (int i = 0; i < orderedQuestions.Count; i++)
@@ -204,39 +167,6 @@ public class PackageRenumberingService(IDbContextFactory<QuestionsHubDbContext> 
     }
 
     /// <summary>
-    /// Gets questions for a tour ordered correctly.
-    /// If the tour has blocks, orders by block OrderIndex first, then by question OrderIndex within each block.
-    /// Questions without a block (orphans) come after all block questions.
-    /// </summary>
-    private static List<Question> GetOrderedQuestions(Tour tour)
-    {
-        if (tour.Blocks.Count == 0)
-        {
-            // No blocks - simple ordering by OrderIndex
-            return tour.Questions.OrderBy(q => q.OrderIndex).ToList();
-        }
-
-        // Block order by id, for questions whose Block navigation is not set. Blocks not saved yet all have
-        // id 0 (the agent API's changeset engine adds several to one tour): they are found by reference instead.
-        var blockOrderById = new Dictionary<int, int>();
-        foreach (var block in tour.Blocks.Where(b => b.Id != 0))
-            blockOrderById.TryAdd(block.Id, block.OrderIndex);
-
-        int BlockOrder(Question q)
-        {
-            if (q.Block != null && tour.Blocks.Contains(q.Block))
-                return q.Block.OrderIndex;
-            return q.BlockId is { } blockId ? blockOrderById.GetValueOrDefault(blockId, int.MaxValue) : int.MaxValue;
-        }
-
-        // Sort questions: first by block order (nulls last), then by question order within block
-        return tour.Questions
-            .OrderBy(BlockOrder)
-            .ThenBy(q => q.OrderIndex)
-            .ToList();
-    }
-
-    /// <summary>
     /// Normalizes OrderIndex values for all questions in the package to be sequential within each tour.
     /// Respects block ordering when blocks are present.
     /// </summary>
@@ -244,44 +174,11 @@ public class PackageRenumberingService(IDbContextFactory<QuestionsHubDbContext> 
     {
         foreach (var tour in package.Tours)
         {
-            var orderedQuestions = GetOrderedQuestions(tour);
+            var orderedQuestions = TourOrdering.QuestionsInOrder(tour);
             for (int i = 0; i < orderedQuestions.Count; i++)
             {
                 orderedQuestions[i].OrderIndex = i;
             }
         }
-    }
-
-    /// <summary>
-    /// Sets the type of a tour (Regular, Warmup, or Shootout).
-    /// Ensures at most one warmup and one shootout tour per package.
-    /// Warmup is moved to the first position, shootout to the last.
-    /// </summary>
-    /// <param name="package">The package containing the tour.</param>
-    /// <param name="tourId">The tour ID to update.</param>
-    /// <param name="newType">The new tour type to set.</param>
-    public void SetTourType(Package package, int tourId, TourType newType)
-    {
-        // Special tour types are a Що?Де?Коли? concept; Своя гра themes are always Regular
-        if (package.Type == PackageType.Shvager && newType != TourType.Regular)
-            return;
-
-        var tour = package.Tours.FirstOrDefault(t => t.Id == tourId);
-        if (tour == null)
-            return;
-
-        // Clear the same type from other tours (at most one warmup, one shootout)
-        if (newType != TourType.Regular)
-        {
-            foreach (var t in package.Tours.Where(t => t.Type == newType && t.Id != tourId))
-            {
-                t.Type = TourType.Regular;
-            }
-        }
-
-        tour.Type = newType;
-
-        // Renumber everything (positions + numbers)
-        RenumberPackageInMemory(package);
     }
 }

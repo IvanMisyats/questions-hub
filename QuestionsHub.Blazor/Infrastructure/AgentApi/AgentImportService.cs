@@ -2,19 +2,10 @@ using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using QuestionsHub.Blazor.Controllers;
-using QuestionsHub.Blazor.Controllers.Api.Manage;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure.Import;
-using QuestionsHub.Blazor.Infrastructure.RateLimiting;
 
 namespace QuestionsHub.Blazor.Infrastructure.AgentApi;
-
-/// <summary>An agent import call failed; <see cref="StatusCode"/> is the HTTP status, <see cref="RetryAfterSeconds"/> the hint for a 429.</summary>
-public sealed class AgentImportException(int statusCode, string message, int? retryAfterSeconds = null) : Exception(message)
-{
-    public int StatusCode { get; } = statusCode;
-    public int? RetryAfterSeconds { get; } = retryAfterSeconds;
-}
 
 /// <summary>
 /// Imports through the agent API, shared by REST and MCP: the token's user's own jobs only (admins too),
@@ -24,16 +15,10 @@ public sealed class AgentImportException(int statusCode, string message, int? re
 /// </summary>
 public sealed class AgentImportService(
     PackageImportService imports,
-    ClientRateLimiter rateLimiter,
+    AgentWriteGuard guard,
     IOptions<PackageImportOptions> options,
     ILogger<AgentImportService> logger)
 {
-    /// <summary>How long a client may take to send an upload's body, by default (imports and media uploads).</summary>
-    public static readonly TimeSpan DefaultUploadTimeout = TimeSpan.FromMinutes(10);
-
-    /// <summary>How long a client may take to send an upload's body.</summary>
-    internal static TimeSpan UploadTimeout { get; set; } = DefaultUploadTimeout;
-
     // Uploads admitted but not yet saved as jobs, per user. The lock only covers the admission check
     // (a count query), never the upload itself. Single-instance app, so process-wide is enough.
     private static readonly Dictionary<string, int> InFlight = new(StringComparer.Ordinal);
@@ -50,7 +35,7 @@ public sealed class AgentImportService(
     {
         CheckAccess(agent);
         var job = await imports.GetJobForUser(agent.GetUserId()!, jobId, ct);
-        return job == null ? throw new AgentImportException(404, "Import not found.") : Map(job);
+        return job == null ? throw new AgentApiException(404, "Import not found.") : Map(job);
     }
 
     /// <summary>The callback reads the body; it runs only after authorization and admission.</summary>
@@ -58,31 +43,25 @@ public sealed class AgentImportService(
         ClaimsPrincipal agent, Func<CancellationToken, Task<ImportUpload>> readUpload, CancellationToken ct = default)
     {
         CheckAccess(agent);
-        if (agent.FindFirst(AgentClaims.Scope)?.Value != nameof(TokenScope.ReadWrite))
-            throw new AgentImportException(403, "The token's scope does not allow changes (read-only token).");
+        AgentWriteGuard.RequireWriteScope(agent);
         var userId = agent.GetUserId()!;
 
         await Admit(userId, ct);
         try
         {
-            using (var permit = rateLimiter.Acquire(RateLimitBudgets.AgentImport, userId))
-            {
-                if (!permit.IsAcquired)
-                    throw new AgentImportException(429, "Import rate limit exceeded. Please retry later.",
-                        (int)RateLimitBudgets.WindowFor(RateLimitBudgets.AgentImport).TotalSeconds);
-            }
+            guard.ChargeImport(agent);
 
             ImportUpload upload;
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
-                timeout.CancelAfter(UploadTimeout);
+                timeout.CancelAfter(options.Value.AgentUploadTimeout);
                 try
                 {
                     upload = await readUpload(timeout.Token);
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
-                    throw new AgentImportException(408, "The upload took too long.");
+                    throw new AgentApiException(408, "The upload took too long.");
                 }
             }
 
@@ -90,6 +69,10 @@ public sealed class AgentImportService(
             var job = await imports.Enqueue(userId, upload.FileName, stream, upload.Length, upload.Type, ct);
             logger.LogInformation("Agent token {TokenId} enqueued import {JobId}", agent.GetTokenId(), job.Id);
             return Map(job);
+        }
+        catch (ValidationException ex)
+        {
+            throw new AgentApiException(422, ex.Message);
         }
         finally
         {
@@ -105,7 +88,7 @@ public sealed class AgentImportService(
         {
             var unfinished = await imports.CountUnfinishedJobsForUser(userId, ct) + InFlight.GetValueOrDefault(userId);
             if (unfinished >= options.Value.MaxActiveImportsPerUser)
-                throw new AgentImportException(429, "Too many unfinished imports. Please retry later.", 60);
+                throw new AgentApiException(429, "Too many unfinished imports. Please retry later.", 60);
             InFlight[userId] = InFlight.GetValueOrDefault(userId) + 1;
         }
         finally
@@ -133,7 +116,7 @@ public sealed class AgentImportService(
     private static void CheckAccess(ClaimsPrincipal agent)
     {
         if (agent.GetPackageAllowlist() != null)
-            throw new AgentImportException(403, "Imports need a token that is not limited to specific packages.");
+            throw new AgentApiException(403, "Imports need a token that is not limited to specific packages.");
     }
 
     internal ManageImportJobDto Map(PackageImportJob job) => new(

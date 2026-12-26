@@ -12,6 +12,10 @@ These must stay as-is or the app will break:
 | WebSockets | **ON** | Required for SignalR (Blazor Server) |
 | Page Rule: `_blazor/*` | **Cache Bypass** (priority 1) | SignalR must never be cached |
 
+E-mail obfuscation is ON: Cloudflare replaces addresses in HTML and adds a script that puts them back when the page loads. HTML that a script
+inserts later (`/api/packages/list`, the home page's list) is not decoded, so an address in a package description would read
+«[email protected]» after a filter is changed, until a refresh.
+
 ## SSL/TLS
 
 - **Encryption mode: Full (Strict)** — both legs encrypted (visitor→Cloudflare, Cloudflare→origin)

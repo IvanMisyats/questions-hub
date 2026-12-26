@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 using QuestionsHub.Blazor.Data;
-using QuestionsHub.Blazor.Infrastructure.AgentApi;
+using QuestionsHub.Blazor.Infrastructure;
 using QuestionsHub.Blazor.Infrastructure.Export;
 
 namespace QuestionsHub.Blazor.Controllers;
@@ -43,7 +43,7 @@ public class PackageExportController : ControllerBase
         if (package == null)
             return NotFound();
 
-        if (!User.CanAccessPackage(package))
+        if (!User.CanEditPackage(package))
             return Forbid();
 
         _logger.LogInformation("Exporting package {PackageId} ({Title}) as .qhub", id, package.Title);

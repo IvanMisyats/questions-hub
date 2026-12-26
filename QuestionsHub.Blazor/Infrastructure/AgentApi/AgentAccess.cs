@@ -41,6 +41,10 @@ public static class AgentAccess
                 ? id
                 : null;
 
+        /// <summary>The token id, where only a principal that authenticated with a token can come.</summary>
+        public int RequireTokenId() =>
+            user.GetTokenId() ?? throw new InvalidOperationException("This needs a principal authenticated with a personal access token.");
+
         /// <summary>Packages the token is limited to, or null when it is unrestricted.</summary>
         public IReadOnlySet<int>? GetPackageAllowlist()
         {
@@ -60,7 +64,7 @@ public static class AgentAccess
         /// </summary>
         public bool CanEditAsAgent(Package package)
         {
-            if (!user.CanAccessPackage(package))
+            if (!user.CanEditPackage(package))
                 return false;
 
             var allowlist = user.GetPackageAllowlist();

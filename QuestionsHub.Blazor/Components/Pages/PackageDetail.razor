@@ -218,7 +218,7 @@ else
                                         </div>
                                     }
 
-                                    @foreach (var question in tour.Questions.Where(q => q.BlockId == block.Id).OrderBy(q => q.OrderIndex))
+                                    @foreach (var question in tour.Questions.Where(q => q.BlockId == block.Id))
                                     {
                                         <div id="question-@question.Id">
                                             <QuestionCard Question="@question" IsBlurred="_isAdult" Type="_package.Type" Stat="@_questionStats.GetValueOrDefault(question.Id)" Favorites="_favorites" />
@@ -228,7 +228,7 @@ else
                             }
 
                             @* Display orphan questions (not assigned to any block) after all blocks *@
-                            var orphanQuestions = tour.Questions.Where(q => q.BlockId == null).OrderBy(q => q.OrderIndex).ToList();
+                            var orphanQuestions = tour.Questions.Where(q => q.BlockId == null).ToList();
                             if (orphanQuestions.Any())
                             {
                                 <div class="orphan-questions-section">
@@ -270,7 +270,7 @@ else
                                 <p class="small">@tour.Comment</p>
                             }
 
-                            @foreach (var question in tour.Questions.OrderBy(q => q.OrderIndex))
+                            @foreach (var question in tour.Questions)
                             {
                                 <div id="question-@question.Id">
                                     <QuestionCard Question="@question" IsBlurred="_isAdult" Type="_package.Type" Stat="@_questionStats.GetValueOrDefault(question.Id)" Favorites="_favorites" />
@@ -300,19 +300,7 @@ else
 
     protected override async Task OnInitializedAsync()
     {
-        _package = await DbContext.Packages
-            .AsNoTracking()
-            .Include(p => p.PackageEditors)
-            .Include(p => p.Tags)
-            .Include(p => p.Tours)
-                .ThenInclude(t => t.Editors)
-            .Include(p => p.Tours)
-                .ThenInclude(t => t.Blocks)
-                    .ThenInclude(b => b.Editors)
-            .Include(p => p.Tours)
-                .ThenInclude(t => t.Questions)
-                    .ThenInclude(q => q.Authors)
-            .FirstOrDefaultAsync(p => p.Id == Id);
+        _package = await PackageGraph.LoadSorted(DbContext, DbContext.Packages.AsNoTracking(), Id);
 
         if (_package == null)
         {
@@ -351,21 +339,6 @@ else
                 .AsNoTracking()
                 .Where(s => s.Question.Tour.PackageId == Id)
                 .ToDictionaryAsync(s => s.QuestionId);
-        }
-
-        // Sort tours by Number (ЩДК: warmup "0" first, shootout "П" last) or by OrderIndex (Своя гра),
-        // blocks by OrderIndex, and questions by OrderIndex
-        _package.Tours = TourOrdering.ForDisplay(_package.Tours, _package.Type);
-
-        foreach (var tour in _package.Tours)
-        {
-            tour.Blocks = tour.Blocks
-                .OrderBy(b => b.OrderIndex)
-                .ToList();
-
-            tour.Questions = tour.Questions
-                .OrderBy(q => q.OrderIndex)
-                .ToList();
         }
     }
 }

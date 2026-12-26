@@ -209,6 +209,21 @@ Tours are detected by patterns like:
 
 When a tour header includes text after the number (e.g., `Тур 1. Фізики`), this text becomes the tour's preamble.
 
+**Tour numbers in words:** a heading of one ordinal and the word «тур», in either order (`Десятий тур`, `Тур десятий`), gives the numbers 1–20. Nothing else may stand on the line, except a closing period or colon, as after a number in digits (`Десятий тур.`, `Тур десятий:`). Every ending of an ordinal, any apostrophe or none, and the Russian spellings are accepted.
+
+**A line with a closing period or colon** can also be a sentence («Третій тур.» at the end of a comment), so inside a question it starts a tour only when the question has its answer and the line stands after the source or the author, or after a blank line, a page break or a picture in a paragraph of its own. Otherwise it stays in the question, and a warning names it. A word that is not an ordinal must be an adjective here (`Додатковий тур.`): «Тур підготували:» is a line of credits. Known limitation: a paragraph «Третій тур.» set apart by blank lines inside a comment does start a tour. Its number is no evidence against that, because the tours of real packages also start again (1, 2, 1, 2). A list of tours in the package header, with a line like `Тур 1:` or `Перший тур:` above each name, starts tours too; they get the warning about a tour without questions.
+
+**One heading in two lines:** a heading with the same number right under the heading of a tour (`Тур 2` and «Другий тур», in either order) starts no second tour. Its text goes to that tour: the editors (`Тур 2. Редактор: …`) or the preamble.
+
+**A heading without a number:** `Додатковий тур` starts a regular tour. Its number is the greatest tour number so far plus one, because the import places tours in the order of their numbers ([below](#order-of-the-tours)); the heading goes to the tour's preamble; a warning asks the editor to check the place and the type of the tour (it may be a shootout). A later heading that states the same number keeps it, so two tours show one number until the first change of the package's structure, which numbers the tours by position. Right under the line, a heading with that number belongs to the same tour, and there is no warning. The same line is not a heading, and stays content:
+- in the package header, above the first tour, when another heading (a number in any form, a warmup or a shootout) comes before any question: `Фінальний тур` is then the name of the round, and the lines below it belong to the header too. When a question comes first, or no other heading at all, the line starts a tour. A question is what the parser would read as one in a tour, so a list in the header that begins with `1. ` counts. An answer counts as well: a tour whose question numbers the parser doesn't know (`16.Text`) stays a tour, with the warning about a tour without questions;
+- right under the heading of a numbered tour or its block, where it is the name of that tour or block;
+- between a question and its answer, where it is a line of the text. A warning names the line, because the question may only lack its answer.
+
+Only words that begin with a letter of the ordinals (П, Д, Т, Ч, Ш, С, В) are read this way, and two more by name: `Фінальний тур` (also `Финальный тур`) and `Останній тур`. Other words («Основний тур») start no tour: more letters would turn more ordinary lines into tours.
+
+**A tour without questions** gets a warning. Usually its questions are numbered in a form that the parser doesn't know (`16`, `16.Text` without a space), so there is no question to hold the text: it is kept, with its labels, in the preamble of the tour. Its pictures are left out, because otherwise the first question of the next tour would get them; the warning gives their number.
+
 **Warmup Tour Detection:**
 The parser also detects warmup tours using patterns like:
 - `Розминка`
@@ -217,6 +232,14 @@ The parser also detects warmup tours using patterns like:
 - `Розминковий тур`
 
 When a warmup tour is detected, it is automatically placed first in the tour order (OrderIndex = 0) and marked with `IsWarmup = true`.
+
+#### Order of the tours
+
+The site shows tours by position, and `PackageDbImporter` gives the positions, for DOCX and `.qhub` alike:
+- **ЩДК:** the warmup, then the regular tours by number, then the shootout, whatever their order in the document. A tour whose number isn't a whole number («Ф») comes after those whose number is. Tours with the same number stay in the order of the document, so a document that starts again from «Тур 1» gets its tours interleaved (1, 1, 2, 2): number them on before the import, or drag them in the editor.
+- **Своя гра:** the themes stay in the order of the document.
+
+The numbers are saved as the document has them until the first change of the package's structure. The positions of the questions run through the whole tour, also when it has blocks.
 
 ### Block Detection
 
@@ -282,23 +305,6 @@ Images embedded in the document are:
 - Image near "Коментар" → `CommentAttachmentUrl`
 - Unclassified image → `HandoutUrl` (with warning)
 
-## LLM Normalization (Optional)
-
-When the rule-based parser has low confidence, the system may use OpenAI GPT-4o-mini to help structure the content.
-
-### LLM is used when:
-
-- Answer is missing from a question
-- Question text couldn't be detected
-- Parser confidence is below 50%
-- Too many parsing warnings
-
-### Cost
-
-- Model: GPT-4o-mini
-- Typical cost: $0.01-0.02 per package
-- Maximum: $0.05 per package (guardrail)
-
 ## File Storage
 
 ### During Processing
@@ -306,16 +312,15 @@ When the rule-based parser has low confidence, the system may use OpenAI GPT-4o-
 ```
 /uploads/jobs/{jobId}/
 ├── input/           # Original uploaded file
-├── working/         # Intermediate files (converted.docx, extracted.json)
+├── working/         # Intermediate files (extracted.json)
 ├── assets/          # Extracted images
-├── output/          # Final parsed structure
-└── logs/            # Processing log
+└── output/          # Final parsed structure
 ```
 
 ### After Success
 
 - Original file: `/uploads/packages/{packageId}/original.docx`
-- Images: `/uploads/handouts/{jobId}_img_001.png`
+- Images: `/uploads/handouts/`, under random names
 
 ### Cleanup
 

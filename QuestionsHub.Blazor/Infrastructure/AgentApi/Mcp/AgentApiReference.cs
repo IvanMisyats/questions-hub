@@ -41,7 +41,7 @@ public static class AgentApiReference
 
         Authors are {"id": n} (from search_authors, which takes a full name, or the package tree; preferred) or {"firstName": "…", "lastName": "…"} (reused on an exact match, otherwise created). A preview warns when an author or tag will be created: check the spelling first.
         Author, editor and tag lists are replaced as a whole: to add one, send the current entries plus the new one ([] clears the list). 'set' replaces a field's whole value too: to add to Залік or a comment, send the current text plus the addition.
-        Adding, deleting or moving questions, tours and blocks is refused when the package has tournament results (hasResults): fix the structure before attaching results.
+        Adding, deleting or moving questions, tours and blocks is refused when the package has tournament results (hasResults), in the editor too: fix the structure before attaching results. Later it takes deleting all sources first: ask the user.
 
         Results: attach_results_source for a link the site can load. A ЩДК table in any other form (a web page, Word, Excel): read "Uploading results" in the reference, convert it to the qh-results/1 JSON, show the user how you mapped the columns, send it with upload_results and report the warnings; correct it with replace_uploaded_results.
 

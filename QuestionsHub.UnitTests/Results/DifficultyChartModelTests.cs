@@ -1,3 +1,4 @@
+using System.Globalization;
 using FluentAssertions;
 using QuestionsHub.Blazor.Infrastructure.Results;
 using Xunit;
@@ -9,7 +10,7 @@ public class DifficultyChartModelTests
     private static ChartGroup Group(string label, params (int Id, int Correct, int Total)[] questions)
     {
         return new ChartGroup(label, questions
-            .Select((q, i) => new ChartQuestion(q.Id, (i + 1).ToString(), q.Correct, q.Total))
+            .Select((q, i) => new ChartQuestion(q.Id, (i + 1).ToString(CultureInfo.InvariantCulture), q.Correct, q.Total))
             .ToList());
     }
 

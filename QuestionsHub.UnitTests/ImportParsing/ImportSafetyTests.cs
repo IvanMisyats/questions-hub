@@ -1,12 +1,9 @@
 using System.Net;
 using FluentAssertions;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Infrastructure.Import;
 using QuestionsHub.Blazor.Infrastructure.Media;
-using QuestionsHub.UnitTests.TestInfrastructure;
 using Xunit;
 
 namespace QuestionsHub.UnitTests.ImportParsing;
@@ -88,52 +85,18 @@ public class ImportSafetyTests
     }
 }
 
-public class ImportUploadNameTests : IDisposable
+public class ImportUploadNameTests
 {
-    private readonly string _uploads = Path.Combine(Path.GetTempPath(), "qh-upload-" + Guid.NewGuid().ToString("N"));
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_uploads))
-            Directory.Delete(_uploads, recursive: true);
-    }
-
-    private PackageImportService CreateService()
-    {
-        var factory = new InMemoryDbContextFactory();
-        var services = new ServiceCollection();
-        services.AddScoped<QuestionsHubDbContext>(_ => factory.CreateDbContext());
-        return new PackageImportService(
-            services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
-            Options.Create(new PackageImportOptions()),
-            Options.Create(new MediaUploadOptions { UploadsPath = _uploads }),
-            NullLogger<PackageImportService>.Instance);
-    }
-
-    [Theory]
-    [InlineData("../../../escaped.docx")]
-    [InlineData("..\\..\\..\\escaped.docx")]
-    [InlineData("/tmp/escaped.docx")]
-    public async Task UploadName_WithAPath_IsStoredInsideTheJobFolder(string name)
-    {
-        using var content = new MemoryStream([1, 2, 3]);
-
-        var job = await CreateService().Enqueue("owner", name, content, content.Length);
-
-        job.InputFileName.Should().Be("escaped.docx");
-        job.InputFilePath.Should().Be(Path.Combine("jobs", job.Id.ToString(), "input", "escaped.docx"));
-        File.Exists(Path.Combine(_uploads, job.InputFilePath)).Should().BeTrue();
-        Directory.GetFiles(_uploads, "escaped.docx", SearchOption.AllDirectories).Should().ContainSingle();
-    }
-
     [Theory]
     [InlineData("..")]
     [InlineData("dir/")]
     public async Task UploadName_WithoutAFileName_IsRejected(string name)
     {
+        var service = new PackageImportService(null!, Options.Create(new PackageImportOptions()),
+            Options.Create(new MediaUploadOptions()), NullLogger<PackageImportService>.Instance);
         using var content = new MemoryStream([1, 2, 3]);
 
-        var act = () => CreateService().Enqueue("owner", name, content, content.Length);
+        var act = () => service.Enqueue("owner", name, content, content.Length);
 
         await act.Should().ThrowAsync<ValidationException>();
     }

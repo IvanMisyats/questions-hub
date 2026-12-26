@@ -1,0 +1,132 @@
+@using QuestionsHub.Blazor.Utils
+@inject PackageListService PackageListService
+@inject AccessControlService AccessControl
+
+@*
+    One page of the home list: the number of packages, the cards (or the text of an empty list) and the pager.
+    Home.razor renders it inside #package-list. When a filter, the sorting or the page changes, home-filters.js
+    fetches the same component from /api/packages/list and puts it there, so nothing here is repeated in the script.
+    Usage: <PackageList Filter="_filter" />
+*@
+
+<div id="results-header" class="d-flex justify-content-between align-items-center mb-4">
+    <h4 class="mb-0">
+        @if (Filter.IsFiltered)
+        {
+            <span>Знайдено <strong id="packages-count">@_result.TotalCount</strong> пакетів</span>
+        }
+        else
+        {
+            <span>Пакетів на сайті <strong id="packages-count">@_result.TotalCount</strong></span>
+        }
+    </h4>
+</div>
+
+<div id="packages-section">
+    @if (_result.Packages.Count == 0)
+    {
+        <div id="no-results">
+            @if (Filter.IsFiltered)
+            {
+                <div class="alert alert-info">
+                    <p class="mb-2">За вашим запитом нічого не знайдено.</p>
+                    <a href="/" class="btn btn-sm btn-outline-primary" id="reset-filters-btn">Скинути фільтри</a>
+                </div>
+            }
+            else
+            {
+                <p>Поки немає пакетів. Слідкуйте за оновленнями.</p>
+            }
+        </div>
+    }
+    else
+    {
+        <div id="packages-container" class="row row-cols-1 row-cols-md-2 row-cols-lg-3 g-4">
+            @foreach (var package in _result.Packages)
+            {
+                <div class="col">
+                    <a href="/package/@package.Id" class="text-decoration-none text-reset">
+                        <div class="card h-100 package-card">
+                            <div class="card-body">
+                                <h5 class="card-title">@package.Title</h5>
+                                <p class="card-text text-muted mb-2">
+                                    <small>
+                                        <PackageTypeBadge Type="package.Type" Class="me-1" />
+                                        @if (package.Type == PackageType.Shvager)
+                                        {
+                                            <strong>@package.ToursCount</strong><span> тем · </span>
+                                        }
+                                        <strong>@package.QuestionsCount</strong> запитань
+                                        @{ var playedPeriod = PlayedPeriodFormatter.Format(package.PlayedFrom, package.PlayedTo); }
+                                        @if (!string.IsNullOrEmpty(playedPeriod))
+                                        {
+                                            <span> · @playedPeriod</span>
+                                        }
+                                        @if (package.HasResults)
+                                        {
+                                            <span class="package-stats-link ms-1" data-package-id="@package.Id" role="link" title="Є статистика" aria-label="Є статистика">
+                                                <Icon Name="bar-chart" Class="text-warning" />
+                                            </span>
+                                        }
+                                    </small>
+                                </p>
+                                @if (package.PublicationDate.HasValue)
+                                {
+                                    <p class="card-text text-muted mb-2">
+                                        <small>
+                                            <strong>Опубліковано:</strong> <span data-utc="@package.PublicationDate.Value.ToString("o")"></span>
+                                        </small>
+                                    </p>
+                                }
+                                @if (!string.IsNullOrEmpty(package.Description))
+                                {
+                                    <p class="card-text small">@package.Description</p>
+                                }
+                                @if (package.Editors.Count > 0)
+                                {
+                                    <p class="card-text">
+                                        <small class="text-muted">
+                                            <strong>Редактори:</strong>
+                                            @for (var i = 0; i < package.Editors.Count; i++)
+                                            {
+                                                var editor = package.Editors[i];
+                                                @(" ")<a href="/editor/@editor.Id" class="text-muted">@editor.FullName</a>@(i < package.Editors.Count - 1 ? " ·" : "")
+                                            }
+                                        </small>
+                                    </p>
+                                }
+                                @if (package.Tags.Count > 0)
+                                {
+                                    <div class="d-flex flex-wrap gap-1 mt-2">
+                                        @foreach (var tag in package.Tags)
+                                        {
+                                            <span class="badge rounded-pill bg-primary package-tag" data-tag-id="@tag.Id">@tag.Name</span>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    </a>
+                </div>
+            }
+        </div>
+
+        <div id="pagination-container">
+            <Pagination CurrentPage="_result.CurrentPage" TotalPages="_result.TotalPages" BaseUrl="@PackageListQuery.ToUrl(Filter)" PageQueryName="page" JsIntercepted="true" />
+        </div>
+    }
+</div>
+
+@code {
+    /// <summary>What to show, read from the address by <see cref="PackageListQuery.Parse"/>.</summary>
+    [Parameter, EditorRequired]
+    public required PackageListFilter Filter { get; set; }
+
+    private PackageListResult _result = new([], 0, 0, 1);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var accessContext = await AccessControl.GetPackageAccessContext();
+        _result = await PackageListService.SearchPackages(Filter, accessContext);
+    }
+}

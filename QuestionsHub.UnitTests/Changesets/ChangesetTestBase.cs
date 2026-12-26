@@ -3,26 +3,18 @@ using Microsoft.EntityFrameworkCore;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure;
-using QuestionsHub.Blazor.Infrastructure.AgentApi;
 using QuestionsHub.Blazor.Infrastructure.AgentApi.Changesets;
-using QuestionsHub.UnitTests.TestInfrastructure;
 
 namespace QuestionsHub.UnitTests.Changesets;
 
 /// <summary>
 /// Seeds packages in an in-memory database and runs the changeset engine against a tracked graph
-/// loaded in a fresh context, like the real service does.
+/// loaded in a fresh context, like the real service does. What the engine leaves to the database (ids of new
+/// entities, a dry run that writes nothing, constraints) is tested in <c>ChangesetEnginePostgresTests</c>.
 /// </summary>
-public abstract class ChangesetTestBase : IDisposable
+public abstract class ChangesetTestBase
 {
-    protected readonly InMemoryDbContextFactory DbFactory = new();
-
-    public void Dispose()
-    {
-        using var context = DbFactory.CreateDbContext();
-        context.Database.EnsureDeleted();
-        GC.SuppressFinalize(this);
-    }
+    protected InMemoryDbContextFactory DbFactory { get; } = new();
 
     /// <summary>ids of the seeded ЩДК package (see <see cref="SeedWww"/>).</summary>
     protected sealed record WwwIds(int PackageId, int Tour1, int Tour2, int Block, int Q1, int Q2, int Q3, int AnnaId, int PetroId);
@@ -102,7 +94,7 @@ public abstract class ChangesetTestBase : IDisposable
     {
         var context = DbFactory.CreateDbContext();
         var package = await context.Packages.WithEditableGraph().FirstAsync(p => p.Id == packageId);
-        var engine = new ChangesetEngine(context, package, new PackageRenumberingService(DbFactory), hasResults, allowedNewMedia);
+        var engine = new ChangesetEngine(context, package, new PackageRenumberingService(), hasResults, allowedNewMedia);
         return new Session(context, package, engine);
     }
 
@@ -120,7 +112,7 @@ public abstract class ChangesetTestBase : IDisposable
         using var session = await Open(packageId);
         await Apply(session, operationsJson);
         await PackageGraph.Save(session.Context, CancellationToken.None);
-        return ChangeFormatter.ToDtos(session.Engine.Changes, session.Package, session.Context);
+        return ChangeFormatter.ToDtos(session.Engine.Changes, session.Package);
     }
 
     protected async Task<Question> LoadQuestion(int id)

@@ -41,8 +41,8 @@ links. Such a table is refused with a message. An attached link to another site 
    Skip statistics, standings and rating tabs.
 2. **Copy the link with the tab open**: `https://docs.google.com/spreadsheets/d/{id}/edit#gid={tab}`. The `gid` is required: it
    differs per document, and gid 0 isn't always the first tab. When the fragment and the query disagree, the fragment wins.
-3. **Finish the package's structure first.** Any attached source, a failed one included, blocks structural changesets of the
-   agent API (add, delete or move a question or theme). Field edits stay allowed.
+3. **Finish the package's structure first.** Any attached source, a failed one included, blocks structural changes (add,
+   delete or move a question or theme), by the agent API and in the editor. Field edits stay allowed.
 4. **Attach**: the «Результати» card of the package editor, `POST /api/v1/manage/packages/{id}/results` or the MCP tool
    `attach_results_source`. It loads before it answers.
 5. **Check the source**: `loadError` is null, `statsMapped` is true, `teamsCount` (players) and `battlesCount` match the tab,

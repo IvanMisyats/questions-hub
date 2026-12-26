@@ -23,23 +23,14 @@ public class ManageExportController(AgentPackageExporter exporter) : ControllerB
     public const string MissingAssetsHeader = "X-Qhub-Missing-Assets";
 
     [HttpGet("packages/{id:int}/export")]
-    public async Task<IActionResult> Export(int id, CancellationToken ct)
+    public Task<IActionResult> Export(int id, CancellationToken ct) => this.Respond(async () =>
     {
         // With If-Match present, MVC evaluates the preconditions on the built archive (If-Match comes first);
         // only without it may a matching If-None-Match short-circuit to 304 before anything is built.
         var headers = Request.GetTypedHeaders();
         var ifNoneMatch = headers.IfMatch.Count == 0 ? headers.IfNoneMatch : [];
 
-        AgentExportResult result;
-        try
-        {
-            result = await exporter.Export(User, id, ifNoneMatch, ct);
-        }
-        catch (AgentApiBusyException ex)
-        {
-            Response.Headers.RetryAfter = "5";
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = ex.Message });
-        }
+        var result = await exporter.Export(User, id, ifNoneMatch, ct);
 
         // Per-user content: shared caches must not keep it, and clients revalidate every time.
         Response.Headers.CacheControl = "private, no-cache";
@@ -61,5 +52,5 @@ public class ManageExportController(AgentPackageExporter exporter) : ControllerB
             default:
                 return NotFound(new { error = "Package not found." });
         }
-    }
+    });
 }

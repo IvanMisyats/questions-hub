@@ -5,6 +5,7 @@
 
 @inject IDbContextFactory<QuestionsHubDbContext> DbContextFactory
 @inject AuthorService AuthorService
+@inject PackageListService PackageListService
 @inject AccessControlService AccessControl
 @inject FavoriteService Favorites
 
@@ -351,22 +352,22 @@
     /// <summary>The first <see cref="ShownCount"/> of the author's questions in accessible published packages.</summary>
     private async Task LoadQuestions(QuestionsHubDbContext context, PackageAccessContext accessContext)
     {
-        var accessiblePackageIds = context.Packages
-            .Where(accessContext.GetAccessFilter())
+        var listedPackageIds = context.Packages
+            .Where(accessContext.GetListFilter())
             .Select(p => p.Id);
 
         // One extra row tells whether there is more, and where "show more" should land
         var questions = await context.Questions
             .AsNoTracking()
             .Where(q => q.Authors.Any(a => a.Id == Id))
-            .Where(q => q.Tour.Package.Status == PackageStatus.Published)
-            .Where(q => accessiblePackageIds.Contains(q.Tour.PackageId))
+            .Where(q => listedPackageIds.Contains(q.Tour.PackageId))
             .Include(q => q.Authors)
             .Include(q => q.Tour)
                 .ThenInclude(t => t.Package)
                     .ThenInclude(p => p.Tags)
             .OrderByDescending(q => q.Tour.PackageId)
-            .ThenBy(q => q.Tour.Number)
+            .ThenBy(q => q.Tour.OrderIndex)
+            .ThenBy(q => q.TourId)
             .ThenBy(q => q.OrderIndex)
             .ThenBy(q => q.Id) // a total order: "show more" re-queries and must list the same questions first
             .Take(ShownCount + 1)
@@ -488,6 +489,8 @@
         var result = await AuthorService.MergeAuthors(Id, targetId);
         if (result.Success)
         {
+            PackageListService.InvalidateCache();
+
             // The current (source) author is deleted; continue on the surviving author's page.
             Navigation.NavigateTo($"/editor/{targetId}", forceLoad: true);
             return;

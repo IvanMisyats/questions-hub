@@ -1,4 +1,5 @@
 using FluentAssertions;
+using FluentAssertions.Execution;
 using Microsoft.Extensions.DependencyInjection;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
@@ -9,8 +10,8 @@ using Xunit;
 namespace QuestionsHub.IntegrationTests;
 
 /// <summary>
-/// The authors list on PostgreSQL: what the in-memory provider can't show (the grouped queries in SQL, the name search,
-/// the order of names). The database is shared, so every test searches for its own unique last name.
+/// The authors list: its numbers against those of the author's own page, the name search and the order of names. The database is
+/// shared, so every test searches for its own unique last name. The rules of counting: <see cref="AuthorServicePostgresTests"/>.
 /// </summary>
 [Collection(IntegrationCollection.Name)]
 public sealed class AuthorListPostgresTests(PostgresFixture database)
@@ -26,11 +27,15 @@ public sealed class AuthorListPostgresTests(PostgresFixture database)
     {
         Number = "1",
         Editors = [.. editors],
-        Questions = [.. questionAuthors.Select(a => new Question { Number = "1", Text = "Т", Answer = "В", Authors = [a] })]
+        Questions = [.. questionAuthors.Select((a, i) => new Question { OrderIndex = i, Number = "1", Text = "Т", Answer = "В", Authors = [a] })]
     };
 
-    private static Package NewPackage(PackageType type, params Tour[] tours) =>
-        new() { Title = "Пакет", Type = type, Status = PackageStatus.Published, Tours = [.. tours] };
+    private static Package NewPackage(PackageType type, params Tour[] tours)
+    {
+        foreach (var (position, tour) in tours.Index())
+            tour.OrderIndex = position;
+        return new() { Title = "Пакет", Type = type, Status = PackageStatus.Published, Tours = [.. tours] };
+    }
 
     private static async Task Save(IServiceScope scope, params Package[] packages)
     {
@@ -48,8 +53,8 @@ public sealed class AuthorListPostgresTests(PostgresFixture database)
         var service = scope.ServiceProvider.GetRequiredService<AuthorService>();
         var (tour, block, shared, writer) = (NewAuthor("Тур"), NewAuthor("Блок"), NewAuthor("Пакет"), NewAuthor("Запитання"));
 
-        var mixed = NewPackage(PackageType.Www, NewTour([tour], writer, writer, tour), NewTour([tour, block], block));
-        mixed.Tours.Add(new Tour { Number = "3", Blocks = [new Block { Editors = [block, tour] }] });
+        var mixed = NewPackage(PackageType.Www, NewTour([tour], writer, writer, tour), NewTour([tour, block], block),
+            new Tour { Number = "3", Blocks = [new Block { Editors = [block, tour] }] });
         var together = NewPackage(PackageType.Www, NewTour([], shared));
         together.SharedEditors = true;
         together.PackageEditors = [shared, tour];
@@ -101,6 +106,28 @@ public sealed class AuthorListPostgresTests(PostgresFixture database)
         (await Find($"немає{_suffix}")).Should().BeEmpty();
     }
 
+    /// <summary>The list and the picker of the editor.</summary>
+    [SkippableTheory]
+    [InlineData("%")]
+    [InlineData("_")]
+    [InlineData("\\")]
+    public async Task Search_TakesWildcardsLiterally(string wildcard)
+    {
+        var contexts = database.EmptyDatabase();
+        var service = new AuthorService(contexts);
+        var (literal, other) = (NewAuthor("Олена", $"{wildcard}я"), NewAuthor("Ігор", "ня"));
+        await using (var db = contexts.CreateDbContext())
+        {
+            db.Packages.Add(NewPackage(PackageType.Www, NewTour([literal, other])));
+            await db.SaveChangesAsync();
+        }
+
+        using var scope = new AssertionScope();
+        (await service.GetAuthorsWithCountsPaginated(Anonymous, searchQuery: $"{wildcard}я{_suffix}")).Items.Select(a => a.Id).Should().Equal(literal.Id);
+        (await service.SearchAuthors($"{wildcard}я{_suffix}")).Select(a => a.Id).Should().Equal(literal.Id);
+        (await service.SearchAuthors($"олена {wildcard}Я{_suffix}")).Select(a => a.Id).Should().Equal(literal.Id);
+    }
+
     [SkippableFact]
     public async Task EqualCounts_AreOrderedByName_AcrossPages()
     {
@@ -117,6 +144,6 @@ public sealed class AuthorListPostgresTests(PostgresFixture database)
             pages.Add(await service.GetAuthorsWithCountsPaginated(Anonymous, page, pageSize: 2, searchQuery: _suffix));
 
         pages.SelectMany(p => p.Items).Select(a => a.FirstName).Should().Equal("Яна", "Ганна", "Анна", "Віра", "Дарина");
-        pages.Select(p => (p.Items.Count, p.HasNextPage, p.TotalCount)).Should().Equal((2, true, 5), (2, true, 5), (1, false, 5));
+        pages.Select(p => (p.Items.Count, p.TotalCount)).Should().Equal((2, 5), (2, 5), (1, 5));
     }
 }

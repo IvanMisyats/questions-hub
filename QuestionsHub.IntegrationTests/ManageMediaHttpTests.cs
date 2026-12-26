@@ -7,11 +7,13 @@ using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using QuestionsHub.Blazor.Controllers.Api.Manage;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure.AgentApi;
 using QuestionsHub.Blazor.Infrastructure.AgentApi.Changesets;
+using QuestionsHub.Blazor.Infrastructure.Import;
 using QuestionsHub.Blazor.Infrastructure.Media;
 using QuestionsHub.IntegrationTests.Infrastructure;
 using Xunit;
@@ -404,8 +406,9 @@ public sealed class ManageMediaHttpTests(PostgresFixture database) : IDisposable
         var questionId = (await QuestionIds(factory, package.Id))[0];
         var agent = await Agent(factory, editor.Id);
 
-        var previous = AgentMediaService.UploadTimeout;
-        AgentMediaService.UploadTimeout = TimeSpan.FromMilliseconds(100);
+        var options = factory.Services.GetRequiredService<IOptions<PackageImportOptions>>().Value;
+        var previous = options.AgentUploadTimeout;
+        options.AgentUploadTimeout = TimeSpan.FromMilliseconds(100);
         try
         {
             // More slow uploads in a row than the user may have in progress: each one gives its slot back.
@@ -416,12 +419,12 @@ public sealed class ManageMediaHttpTests(PostgresFixture database) : IDisposable
                     await Task.Delay(Timeout.Infinite, ct);
                     throw new InvalidOperationException("unreachable");
                 });
-                (await slow.Should().ThrowAsync<AgentMediaException>()).Which.StatusCode.Should().Be(408);
+                (await slow.Should().ThrowAsync<AgentApiException>()).Which.StatusCode.Should().Be(408);
             }
         }
         finally
         {
-            AgentMediaService.UploadTimeout = previous;
+            options.AgentUploadTimeout = previous;
         }
 
         StoredFiles().Should().BeEmpty();
@@ -458,7 +461,7 @@ public sealed class ManageMediaHttpTests(PostgresFixture database) : IDisposable
             {
                 entered.Release();
                 await release.Task.WaitAsync(ct);
-                throw new AgentMediaException(400, "Stopped by the test.");
+                throw new AgentApiException(400, "Stopped by the test.");
             }));
             (await entered.WaitAsync(TimeSpan.FromSeconds(30))).Should().BeTrue("the held upload reached its body");
         }
@@ -488,7 +491,7 @@ public sealed class ManageMediaHttpTests(PostgresFixture database) : IDisposable
             using (var thirdClient = await Client(factory, third.Id))
             using (var busy = await thirdClient.PutAsync(Route(thirdPackage.Id, thirdQuestion), Unreadable()))
             {
-                await Error(busy, HttpStatusCode.ServiceUnavailable);
+                await Error(busy, HttpStatusCode.ServiceUnavailable, "The server is busy with other media uploads; retry shortly.");
                 busy.Headers.RetryAfter!.Delta.Should().Be(TimeSpan.FromSeconds(5));
             }
         }
@@ -499,7 +502,7 @@ public sealed class ManageMediaHttpTests(PostgresFixture database) : IDisposable
         }
 
         held.Should().HaveCount(AgentMediaService.MaxUploadsTotal)
-            .And.OnlyContain(t => t.IsFaulted && ((AgentMediaException)t.Exception!.InnerException!).StatusCode == 400);
+            .And.OnlyContain(t => t.IsFaulted && ((AgentApiException)t.Exception!.InnerException!).StatusCode == 400);
 
         // The failed uploads gave their slots back.
         foreach (var (user, packageId, questionId) in new[] { (first, firstPackage.Id, firstQuestion), (third, thirdPackage.Id, thirdQuestion) })

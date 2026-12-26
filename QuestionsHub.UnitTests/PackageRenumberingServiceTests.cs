@@ -1,4 +1,5 @@
-﻿using System.Globalization;
+using System.Globalization;
+using FluentAssertions;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure;
 using Xunit;
@@ -10,7 +11,7 @@ public class PackageRenumberingServiceTests
     private static PackageRenumberingService CreateService()
     {
         // The service can work with in-memory packages using RenumberPackageInMemory
-        return new PackageRenumberingService(null!);
+        return new PackageRenumberingService();
     }
 
     #region Helper Methods
@@ -272,53 +273,45 @@ public class PackageRenumberingServiceTests
     }
 
     [Fact]
-    public void SetWarmupTour_WhenSet_MakesTourWarmupAndMovesToFront()
+    public void RenumberPackageInMemory_SeveralSpecialTours_AllGetAPositionOfTheirOwn()
     {
-        // Arrange
+        // Two editor tabs can each add a warmup; whatever is there, no two tours may share a position
         var service = CreateService();
-        var package = CreatePackage(QuestionNumberingMode.Global);
+        var package = CreatePackage();
+        package.Tours.Add(CreateTour(1, 0, TourType.Shootout));
+        package.Tours.Add(CreateTour(2, 1));
+        package.Tours.Add(CreateTour(3, 1, TourType.Warmup));
+        package.Tours.Add(CreateTour(4, 5));
+        package.Tours.Add(CreateTour(5, 5, TourType.Shootout));
+        package.Tours.Add(CreateTour(6, 9, TourType.Warmup));
 
-        var mainTour1 = CreateTour(1, 0);
-        mainTour1.Questions.Add(CreateQuestion(1, 0));
+        service.RenumberPackageInMemory(package);
 
-        var mainTour2 = CreateTour(2, 1);
-        mainTour2.Questions.Add(CreateQuestion(2, 0));
-
-        package.Tours.Add(mainTour1);
-        package.Tours.Add(mainTour2);
-
-        // Act - Set mainTour2 as warmup
-        service.SetTourType(package, 2, TourType.Warmup);
-
-        // Assert
-        Assert.False(mainTour1.IsWarmup);
-        Assert.True(mainTour2.IsWarmup);
-        Assert.Equal(0, mainTour2.OrderIndex);
-        Assert.Equal(1, mainTour1.OrderIndex);
+        var tours = package.Tours.OrderBy(t => t.OrderIndex).ToList();
+        tours.Select(t => t.OrderIndex).Should().Equal(0, 1, 2, 3, 4, 5);
+        tours.Select(t => t.Id).Should().Equal(3, 6, 2, 4, 1, 5);
+        tours.Select(t => t.Number).Should().Equal("0", "0", "1", "2", "П", "П");
     }
 
-    [Fact]
-    public void SetWarmupTour_OnlyOneWarmupAllowed()
+    [Theory]
+    [InlineData(PackageType.Www, QuestionNumberingMode.PerTour)]
+    [InlineData(PackageType.Www, QuestionNumberingMode.Manual)]
+    [InlineData(PackageType.Shvager, QuestionNumberingMode.Global)]
+    public void RenumberPackageInMemory_EqualPositionsAndGaps_AreTakenById(PackageType type, QuestionNumberingMode mode)
     {
-        // Arrange
         var service = CreateService();
-        var package = CreatePackage(QuestionNumberingMode.Global);
+        var package = CreatePackage(mode);
+        package.Type = type;
+        var tour = CreateTour(8, 4);
+        foreach (var (id, position) in new[] { (5, 7), (4, 2), (3, 2), (9, 0) })
+            tour.Questions.Add(CreateQuestion(id, position));
+        package.Tours.Add(tour);
+        package.Tours.Add(CreateTour(7, 4));
 
-        var tour1 = CreateTour(1, 0, type: TourType.Warmup);
-        var tour2 = CreateTour(2, 1);
-        var tour3 = CreateTour(3, 2);
+        service.RenumberPackageInMemory(package);
 
-        package.Tours.Add(tour1);
-        package.Tours.Add(tour2);
-        package.Tours.Add(tour3);
-
-        // Act - Set tour3 as warmup (should unset tour1)
-        service.SetTourType(package, 3, TourType.Warmup);
-
-        // Assert - Only tour3 should be warmup
-        Assert.False(tour1.IsWarmup);
-        Assert.False(tour2.IsWarmup);
-        Assert.True(tour3.IsWarmup);
+        package.Tours.OrderBy(t => t.OrderIndex).Select(t => (t.Id, t.OrderIndex)).Should().Equal((7, 0), (8, 1));
+        tour.Questions.OrderBy(q => q.OrderIndex).Select(q => (q.Id, q.OrderIndex)).Should().Equal((9, 0), (3, 1), (4, 2), (5, 3));
     }
 
     #endregion
@@ -592,27 +585,6 @@ public class PackageRenumberingServiceTests
         // Assert
         Assert.Equal("10", theme.Questions.First(q => q.Id == 1).Number);
         Assert.Equal("20", theme.Questions.First(q => q.Id == 2).Number);
-    }
-
-    [Fact]
-    public void SetTourType_Shvager_NonRegularType_IsIgnored()
-    {
-        // Arrange
-        var service = CreateService();
-        var package = CreateShvagerPackage();
-
-        var theme1 = CreateTour(1, 0);
-        var theme2 = CreateTour(2, 1);
-        package.Tours.Add(theme1);
-        package.Tours.Add(theme2);
-
-        // Act - attempt to mark a theme as warmup
-        service.SetTourType(package, 2, TourType.Warmup);
-
-        // Assert - type unchanged, order unchanged
-        Assert.Equal(TourType.Regular, theme2.Type);
-        Assert.Equal(0, theme1.OrderIndex);
-        Assert.Equal(1, theme2.OrderIndex);
     }
 
     #endregion

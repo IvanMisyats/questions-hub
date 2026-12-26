@@ -88,13 +88,10 @@ internal static class ServiceCollectionExtensions
     {
         var connectionString = configuration.GetConnectionString("DefaultConnection");
 
-        services.AddDbContext<QuestionsHubDbContext>(options =>
-            options.UseNpgsql(connectionString, npgsql =>
-                npgsql.EnableRetryOnFailure(maxRetryCount: 3)));
-
+        // The factory also registers a scoped QuestionsHubDbContext with the same options: Identity, the health
+        // check, the static pages and the import get that one.
         services.AddDbContextFactory<QuestionsHubDbContext>(options =>
-            options.UseNpgsql(connectionString, npgsql =>
-                npgsql.EnableRetryOnFailure(maxRetryCount: 3)), ServiceLifetime.Scoped);
+            options.UseQuestionsHubDatabase(connectionString), ServiceLifetime.Scoped);
 
         services.AddHealthChecks()
             .AddDbContextCheck<QuestionsHubDbContext>("database");
@@ -107,6 +104,7 @@ internal static class ServiceCollectionExtensions
         services.AddScoped<PackageService>();
         services.AddScoped<PackageRenumberingService>();
         services.AddScoped<PackageManagementService>();
+        services.AddScoped<PackageStructureService>();
         services.AddScoped<AccessControlService>();
         services.AddScoped<PackageListService>();
         services.AddScoped<PackagePublisher>();
@@ -334,7 +332,7 @@ internal static class ApplicationExtensions
 
         app.MapHealthChecks("/health");
         app.MapStaticAssets();
-        app.MapControllers();
+        app.MapControllers().WithStaticAssets(); // for @Assets in PackageListFragmentController
         app.MapAgentMcp();
         app.MapRazorComponents<App>()
             .AddInteractiveServerRenderMode();

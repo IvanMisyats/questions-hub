@@ -15,8 +15,12 @@ namespace QuestionsHub.Blazor.Infrastructure;
 /// </param>
 /// <param name="IgnoreWarnings">Publish although the package has publish warnings.</param>
 /// <param name="AllowArchived">Publish from the archive too: the editor's right, an agent never gets it.</param>
+/// <param name="NotifyOnlyIfOpen">
+/// With <paramref name="Notify"/>: don't post a package that isn't open to everyone, because most of the channel's readers
+/// couldn't open it. For the editor, where nobody is asked about the post.
+/// </param>
 public sealed record PublishOptions(
-    bool Notify, string? ExpectedVersion = null, bool IgnoreWarnings = false, bool AllowArchived = false);
+    bool Notify, string? ExpectedVersion = null, bool IgnoreWarnings = false, bool AllowArchived = false, bool NotifyOnlyIfOpen = false);
 
 public enum PublishOutcome
 {
@@ -47,7 +51,10 @@ public sealed record PublishedPackage(int Id, string Title, PackageAccessLevel A
 
 /// <param name="Package">Set when the package is published, by this call or before it.</param>
 /// <param name="Warnings">The warnings that refused the call, or that <see cref="PublishOptions.IgnoreWarnings"/> overrode.</param>
-/// <param name="Notification">What became of the channel post; null when none was asked for or nothing was published.</param>
+/// <param name="Notification">
+/// What became of the channel post; null when none was asked for, the package is restricted (<see cref="PublishOptions.NotifyOnlyIfOpen"/>)
+/// or nothing was published.
+/// </param>
 public sealed record PublishResult(
     PublishOutcome Outcome,
     PublishedPackage? Package = null,
@@ -65,7 +72,6 @@ public sealed record PublishResult(
 public sealed class PackagePublisher(
     IDbContextFactory<QuestionsHubDbContext> dbContextFactory,
     PackageListService packageListService,
-    TagService tagService,
     TelegramNotificationService telegram)
 {
     private static readonly TimeSpan LockTimeout = TimeSpan.FromSeconds(10);
@@ -88,9 +94,10 @@ public sealed class PackagePublisher(
             return result;
 
         packageListService.InvalidateCache();
-        tagService.InvalidatePopularTagsCache();
 
-        return options.Notify
+        // The level that was published, whatever the caller believed
+        var post = options.Notify && (!options.NotifyOnlyIfOpen || result.Package!.AccessLevel == PackageAccessLevel.All);
+        return post
             ? result with { Notification = await telegram.NotifyPackagePublished(packageId) }
             : result;
     }
@@ -102,14 +109,8 @@ public sealed class PackagePublisher(
             return await CheckAndSave(packageId, options, canEdit, ct);
 
         // The version check materializes the whole graph: it takes a slot of the full-graph read gate, like GET.
-        try
-        {
-            await AgentPackageReader.EnterGraphRead(ct);
-        }
-        catch (AgentApiBusyException)
-        {
+        if (!await AgentPackageReader.TryEnterGraphRead(ct))
             return new PublishResult(PublishOutcome.ReadsBusy);
-        }
 
         try
         {

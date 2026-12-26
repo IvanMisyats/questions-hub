@@ -60,6 +60,18 @@ csharp_prefer_braces = when_multiline:suggestion
 csharp_style_expression_bodied_methods = when_on_single_line:silent
 csharp_style_expression_bodied_local_functions = when_on_single_line:silent
 
+# Tests: rules about speed only. A test runs its code once, and an inline array, regex or serializer
+# options next to the assertion reads better than a shared static field.
+[{QuestionsHub.UnitTests,QuestionsHub.IntegrationTests}/**.cs]
+# Prefer a concrete type to an interface
+dotnet_diagnostic.CA1859.severity = none
+# Prefer a static readonly field to a constant array argument
+dotnet_diagnostic.CA1861.severity = none
+# Cache JsonSerializerOptions
+dotnet_diagnostic.CA1869.severity = none
+# Generate the regex at compile time
+dotnet_diagnostic.SYSLIB1045.severity = none
+
 # Generated EF migrations: don't nag
 [**/Migrations/*.cs]
 generated_code = true

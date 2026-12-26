@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
+using QuestionsHub.Blazor.Infrastructure;
 using QuestionsHub.Blazor.Infrastructure.AgentApi;
 using QuestionsHub.Blazor.Infrastructure.AgentApi.Changesets;
 using QuestionsHub.Blazor.Infrastructure.Media;
@@ -187,6 +188,41 @@ public sealed class ChangesetServiceTests(PostgresFixture database)
         (await Query(factory, db => db.PackageChangesets.CountAsync(c => c.PackageId == package.Id))).Should().Be(1);
     }
 
+    /// <summary>
+    /// A new diff has one position entry per question. A stored one can have several (each operation's step and the
+    /// renumbering's): it is a record of what was answered, so nothing is merged when it is read.
+    /// </summary>
+    [SkippableFact]
+    public async Task StoredDiff_WithSeveralPositionEntriesOfAQuestion_IsReturnedAsItIs()
+    {
+        await using var factory = CreateFactory();
+        var editor = await TestBrowser.CreateUser(factory, "Editor");
+        var package = await TestData.CreatePackage(factory, editor.Id);
+        var agent = await Agent(factory, editor.Id);
+        var question = await FirstQuestion(factory, package.Id);
+        var request = Request($$"""[ { "op": "updateQuestion", "questionId": {{question.Id}}, "set": { "comment": "К" } } ]""");
+        var changesetId = (await Execute(factory, agent, package.Id, request)).Response!.ChangesetId!.Value;
+
+        ChangeDto Position(int? operation, int before, int after) =>
+            new(operation, "question", question.Id, "Тур 1, запитання 1", "orderIndex", before, after, null, null);
+        List<ChangeDto> stored = [Position(0, 3, 0), Position(null, 0, 2)];
+        var json = JsonSerializer.Serialize(stored, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        await Query(factory, db => db.PackageChangesets.Where(c => c.Id == changesetId)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.ChangesJson, json)));
+
+        static (int?, string?, int, int) Shape(ChangeDto c) =>
+            (c.OperationIndex, c.Field, c.Before!.GetValue<int>(), c.After!.GetValue<int>());
+        (int?, string?, int, int)[] expected = [(0, "orderIndex", 3, 0), (null, "orderIndex", 0, 2)];
+
+        using var scope = factory.Services.CreateScope();
+        var detail = await scope.ServiceProvider.GetRequiredService<PackageChangesetService>().GetChangeset(package.Id, changesetId);
+        detail!.Changes.Select(Shape).Should().Equal(expected, "the history shows the row as stored");
+
+        var replay = await Execute(factory, agent, package.Id, request);
+        replay.Response!.Replayed.Should().BeTrue();
+        replay.Response.Changes.Select(Shape).Should().Equal(expected, "a retry gets the answer of the first request");
+    }
+
     [SkippableFact]
     public async Task RequestIdReused_ForADifferentBody_IsAConflict()
     {
@@ -356,6 +392,7 @@ public sealed class ChangesetServiceTests(PostgresFixture database)
         var result = await changeset;
 
         result.Status.Should().Be(ChangesetStatus.Conflict, result.Error);
+        result.Error.Should().Be("Another change created the same author or tag at the same moment. Retry the changeset.");
         (await FirstQuestion(factory, package.Id)).Authors.Should().NotContain(a => a.LastName == lastName);
     }
 

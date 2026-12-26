@@ -1,0 +1,365 @@
+@inherits EditorPart
+@implements IAsyncDisposable
+@using QuestionsHub.Blazor.Utils
+
+@inject PackageStructureService Structure
+@inject IJSRuntime JS
+@inject ILogger<TourList> Logger
+
+@*
+    The card «Тури» («Теми»): the list of tours, which of them and of their blocks are open, dragging, and deleting a tour, a block
+    or a question. sortable-interop.js finds the lists by their ids: toursAccordion, blocks-tour-…, questions-tour-…,
+    questions-block-… and questions-orphan-…. It moves their children and puts them back, so an item of a list is always an element
+    written by the component that has the list, never a component of its own: that would put comments among the children.
+*@
+
+<div class="card" data-structure>
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <h5 class="mb-0">@(Session.IsShvager ? "Теми" : "Тури") <span class="badge bg-secondary ms-2">@Session.Package.Tours.Count(t => t.Type == TourType.Regular)</span></h5>
+        <div class="d-flex gap-2">
+            @if (!Session.IsShvager && !Session.Package.Tours.Any(t => t.Type == TourType.Warmup))
+            {
+                <button class="btn btn-outline-success btn-sm" @onclick="AddWarmup" disabled="@Session.HasResults">
+                    <Icon Name="plus" Class="me-1" />Додати розминку
+                </button>
+            }
+            <button class="btn btn-success btn-sm" @onclick="AddTour" disabled="@Session.HasResults">
+                <Icon Name="plus" Class="me-1" />@AddTourLabel
+            </button>
+        </div>
+    </div>
+    <div class="card-body">
+        @if (Session.HasResults)
+        {
+            <div class="alert alert-info py-2" data-structure-note>
+                <Icon Name="info-circle" Class="me-1" />До пакета додано результати турнірів, тому не можна
+                @(Session.IsShvager ? "додавати, видаляти й переміщувати теми та запитання."
+                    : "додавати, видаляти й переміщувати тури, блоки та запитання або змінювати тип туру.")
+                Щоб зробити це, спершу видаліть усі джерела в розділі «Результати». Решту можна редагувати.
+            </div>
+        }
+        @if (Session.Package.Tours.Count == 0)
+        {
+            <div class="text-center py-4 text-muted">
+                <Icon Name="collection" Size="40" Class="d-block mb-2" />
+                <p>@(Session.IsShvager ? "Пакет ще не має тем. Натисніть \"Додати тему\", щоб почати." : "Пакет ще не має турів. Натисніть \"Додати тур\", щоб почати.")</p>
+            </div>
+        }
+        else
+        {
+            @foreach (var warning in StageWarnings)
+            {
+                <div class="small mb-2" data-stage-warning>
+                    <Icon Name="exclamation-triangle" Class="text-warning me-1" />@warning
+                </div>
+            }
+            <div class="accordion" id="toursAccordion">
+                @foreach (var tour in TourOrdering.InOrder(Session.Package.Tours))
+                {
+                    <div @key="tour.Id" class="accordion-item" data-tour-id="@tour.Id">
+                        <TourEditor Session="Session" List="this" Tour="tour" />
+                    </div>
+                }
+            </div>
+
+            <div class="mt-3 text-center">
+                <button class="btn btn-success" @onclick="AddTour" disabled="@Session.HasResults">
+                    <Icon Name="plus" Class="me-1" />@AddTourLabel
+                </button>
+            </div>
+        }
+    </div>
+</div>
+
+@if (_tourToDelete is { } deletedTour)
+{
+    <ConfirmDialog Title="@(Session.IsShvager ? "Видалити тему" : "Видалити тур")"
+                   OnConfirm="DeleteConfirmedTour" OnCancel="() => _tourToDelete = null">
+        <p>Ви впевнені, що хочете видалити <strong>@(Session.IsShvager ? deletedTour.ThemeDisplayName : $"Тур {deletedTour.Number}")</strong>?</p>
+        <p class="text-danger mb-0">
+            <Icon Name="exclamation-triangle" Class="me-2" />
+            @if (deletedTour.Questions.Count > 0)
+            {
+                <text>Всі @deletedTour.Questions.Count запитань @(Session.IsShvager ? "теми" : "туру") будуть видалені.</text>
+            }
+            else
+            {
+                <text>Преамбула @(Session.IsShvager ? "теми" : "туру") буде видалена.</text>
+            }
+        </p>
+    </ConfirmDialog>
+}
+
+@if (_questionToDelete is { } deletedQuestion)
+{
+    <ConfirmDialog Title="Видалити запитання" OnConfirm="DeleteConfirmedQuestion" OnCancel="() => _questionToDelete = null">
+        <p>Ви впевнені, що хочете видалити <strong>@(Session.IsShvager ? $"запитання за {deletedQuestion.Number}" : $"Запитання {deletedQuestion.Number}")</strong>?</p>
+    </ConfirmDialog>
+}
+
+@if (_blockToDelete is var (itsTour, deletedBlock))
+{
+    var questionCount = itsTour.Questions.Count(q => q.BlockId == deletedBlock.Id);
+    <ConfirmDialog Title="Видалити блок" OnConfirm="DeleteConfirmedBlock" OnCancel="() => _blockToDelete = null">
+        <p>Ви впевнені, що хочете видалити <strong>@deletedBlock.DisplayName</strong>?</p>
+        <p class="text-info mb-0">
+            <Icon Name="info-circle" Class="me-2" />
+            @if (questionCount > 0)
+            {
+                <text>@questionCount запитань блоку залишаться у турі.</text>
+            }
+            else
+            {
+                <text>Блок не містить запитань.</text>
+            }
+        </p>
+    </ConfirmDialog>
+}
+
+@code {
+    private List<string> StageWarnings =>
+        Session.IsShvager ? ShvagerStages.Warnings(TourOrdering.InOrder(Session.Package.Tours)) : [];
+
+    private string AddTourLabel => Session.IsShvager ? "Додати тему" : "Додати тур";
+
+    #region Open tours and blocks
+
+    private readonly HashSet<int> _openTours = [];
+    private readonly HashSet<int> _openBlocks = [];
+
+    protected override void OnInitialized()
+    {
+        if (Session.Package.Tours is [var first, ..])
+            _openTours.Add(first.Id);
+    }
+
+    public bool IsOpen(Tour tour) => _openTours.Contains(tour.Id);
+
+    public void Toggle(Tour tour)
+    {
+        if (!_openTours.Remove(tour.Id))
+            _openTours.Add(tour.Id);
+    }
+
+    public bool IsOpen(Block block) => _openBlocks.Contains(block.Id);
+
+    /// <summary>Opens or closes a block. The questions of an opened one can be dragged.</summary>
+    public async Task Toggle(Block block)
+    {
+        if (_openBlocks.Remove(block.Id)) return;
+
+        _openBlocks.Add(block.Id);
+        // The list of its questions is on the page only from now on
+        await Task.Delay(50);
+        await MakeSortable(() => MakeQuestionsSortable($"questions-block-{block.Id}"));
+    }
+
+    /// <summary>Opens blocks that were just added.</summary>
+    public void OpenBlocks(IReadOnlyList<int> ids) => _openBlocks.UnionWith(ids);
+
+    #endregion
+
+    #region Adding and deleting
+
+    private Task AddWarmup() => AddTour(TourType.Warmup, "Додавання розминки...", "Розминку додано");
+
+    private Task AddTour() => Session.IsShvager
+        ? AddTour(TourType.Regular, "Додавання теми...", "Тему додано")
+        : AddTour(TourType.Regular, "Додавання туру...", "Тур додано");
+
+    private async Task AddTour(TourType type, string progress, string done)
+    {
+        var result = await Session.ChangeStructure(progress, done, packageId => Structure.AddTour(packageId, type), once: type == TourType.Regular ? null : type);
+        _openTours.UnionWith(result.Created);
+    }
+
+    // What the dialog asks about, as it was when it asked: that is what the user confirms
+    private Tour? _tourToDelete;
+    private Question? _questionToDelete;
+    private (Tour Tour, Block Block)? _blockToDelete;
+
+    /// <summary>Asks first, unless there is nothing to lose.</summary>
+    public async Task Delete(Tour tour)
+    {
+        if (Session.IsUnderWay(Deletion(tour))) return;
+
+        if (tour.Questions.Count == 0 && string.IsNullOrWhiteSpace(tour.Preamble))
+            await DeleteNow(tour);
+        else
+            _tourToDelete = tour;
+    }
+
+    private async Task DeleteConfirmedTour()
+    {
+        if (_tourToDelete is not { } tour) return;
+
+        _tourToDelete = null;
+        await DeleteNow(tour);
+    }
+
+    private Task DeleteNow(Tour tour) => Session.ChangeStructure(
+        Session.IsShvager ? "Видалення теми..." : "Видалення туру...",
+        Session.IsShvager ? "Тему видалено" : "Тур видалено",
+        packageId => Structure.DeleteTour(packageId, tour.Id, [.. tour.Questions.Select(q => q.Id)]),
+        once: Deletion(tour));
+
+    /// <summary>Asks first, unless there is nothing to lose: the questions stay in the tour.</summary>
+    public async Task Delete(Tour tour, Block block)
+    {
+        if (Session.IsUnderWay(Deletion(block))) return;
+
+        if (!tour.Questions.Any(q => q.BlockId == block.Id) && string.IsNullOrWhiteSpace(block.Preamble))
+            await DeleteNow(block);
+        else
+            _blockToDelete = (tour, block);
+    }
+
+    private async Task DeleteConfirmedBlock()
+    {
+        if (_blockToDelete is not var (_, block)) return;
+
+        _blockToDelete = null;
+        await DeleteNow(block);
+    }
+
+    private Task DeleteNow(Block block) => Session.ChangeStructure("Видалення блоку...", "Блок видалено",
+        packageId => Structure.DeleteBlock(packageId, block.Id), once: Deletion(block));
+
+    /// <summary>Always asks.</summary>
+    public void Delete(Question question)
+    {
+        if (!Session.IsUnderWay(Deletion(question)))
+            _questionToDelete = question;
+    }
+
+    private async Task DeleteConfirmedQuestion()
+    {
+        if (_questionToDelete is not { } question) return;
+
+        _questionToDelete = null;
+        await Session.ChangeStructure("Видалення запитання...", "Запитання видалено",
+            packageId => Structure.DeleteQuestion(packageId, question.Id), once: Deletion(question));
+    }
+
+    private static object Deletion(Tour tour) => (nameof(Tour), tour.Id);
+    private static object Deletion(Block block) => (nameof(Block), block.Id);
+    private static object Deletion(Question question) => (nameof(Question), question.Id);
+
+    #endregion
+
+    #region Dragging
+
+    /// <summary>The package whose lists were made sortable last.</summary>
+    private Package? _sortablePackage;
+    private DotNetObjectReference<TourList>? _reference;
+
+    /// <summary>A package that was read again may have other lists.</summary>
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Session.Package == _sortablePackage) return;
+
+        _sortablePackage = Session.Package;
+        // Small delay to ensure DOM is fully rendered
+        await Task.Delay(50);
+        await MakeSortable(MakeAllSortable);
+    }
+
+    private async Task MakeAllSortable()
+    {
+        await JS.InvokeVoidAsync("sortableInterop.initToursSortable", "toursAccordion", _reference);
+
+        foreach (var tour in Session.Package.Tours)
+        {
+            if (!tour.HasBlocks)
+            {
+                await MakeQuestionsSortable($"questions-tour-{tour.Id}");
+                continue;
+            }
+
+            await JS.InvokeVoidAsync("sortableInterop.initBlocksSortable", $"blocks-tour-{tour.Id}", _reference);
+            foreach (var block in tour.Blocks)
+                await MakeQuestionsSortable($"questions-block-{block.Id}");
+            if (tour.Questions.Any(q => q.BlockId == null))
+                await MakeQuestionsSortable($"questions-orphan-{tour.Id}");
+        }
+    }
+
+    /// <summary>The script ignores a list that isn't on the page, like the one of a closed block.</summary>
+    private async Task MakeQuestionsSortable(string listId) =>
+        await JS.InvokeVoidAsync("sortableInterop.initQuestionsSortable", listId, _reference);
+
+    private async Task MakeSortable(Func<Task> call)
+    {
+        _reference ??= DotNetObjectReference.Create(this);
+        try
+        {
+            await call();
+        }
+        catch (JSDisconnectedException)
+        {
+            // The page was closed
+        }
+        catch (JSException ex)
+        {
+            Logger.LogWarning(ex, "Making the lists of the editor sortable failed");
+        }
+    }
+
+    // What the script calls after a drag. The ids come from the browser: the service looks them up in the package. These calls are
+    // no events, so nothing else renders the page at the end.
+
+    /// <param name="afterTourId">The tour it was put after; null = put first.</param>
+    [JSInvokable]
+    public async Task OnTourMoved(int tourId, int? afterTourId)
+    {
+        await Session.ChangeStructure(
+            Session.IsShvager ? "Зміна порядку тем..." : "Зміна порядку турів...",
+            Session.IsShvager ? "Порядок тем змінено" : "Порядок турів змінено",
+            packageId => Structure.MoveTour(packageId, tourId, afterTourId));
+        Session.Render();
+    }
+
+    /// <param name="toBlockId">The block it was put in; null = outside the blocks of <paramref name="toTourId"/>.</param>
+    /// <param name="afterQuestionId">The question it was put after; null = put first there.</param>
+    [JSInvokable]
+    public async Task OnQuestionMoved(int questionId, int toTourId, int? toBlockId, int? afterQuestionId)
+    {
+        await Session.ChangeStructure("Оновлення порядку запитань...", "Порядок запитань оновлено",
+            packageId => Structure.MoveQuestion(packageId, questionId, toTourId, toBlockId, afterQuestionId));
+        Session.Render();
+    }
+
+    /// <param name="afterBlockId">The block of that tour it was put after; null = put first.</param>
+    [JSInvokable]
+    public async Task OnBlockMoved(int blockId, int toTourId, int? afterBlockId)
+    {
+        var withinTour = Session.Package.Tours.Any(t => t.Id == toTourId && t.Blocks.Any(b => b.Id == blockId));
+        await Session.ChangeStructure(
+            withinTour ? "Зміна порядку блоків..." : "Переміщення блоку...",
+            withinTour ? "Порядок блоків змінено" : "Блок переміщено",
+            packageId => Structure.MoveBlock(packageId, blockId, toTourId, afterBlockId));
+        Session.Render();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_reference == null) return;
+
+        try
+        {
+            await JS.InvokeVoidAsync("sortableInterop.destroyAll");
+        }
+        catch (JSDisconnectedException)
+        {
+            // The page was closed
+        }
+        catch (InvalidOperationException)
+        {
+            // Ignore - JS interop not available (e.g., during prerendering)
+        }
+
+        _reference.Dispose();
+    }
+
+    #endregion
+}

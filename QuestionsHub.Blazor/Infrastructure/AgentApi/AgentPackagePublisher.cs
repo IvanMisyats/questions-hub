@@ -1,24 +1,9 @@
-using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
 using QuestionsHub.Blazor.Controllers;
-using QuestionsHub.Blazor.Controllers.Api.Manage;
 using QuestionsHub.Blazor.Domain;
-using QuestionsHub.Blazor.Infrastructure.RateLimiting;
 
 namespace QuestionsHub.Blazor.Infrastructure.AgentApi;
-
-/// <summary>
-/// A publication was refused, so nothing was published: <see cref="StatusCode"/> is the HTTP status,
-/// <see cref="RetryAfterSeconds"/> the hint for a 429/503, <see cref="Warnings"/> the publish warnings of a 422.
-/// </summary>
-public sealed class AgentPackagePublishException(
-    int statusCode, string message, int? retryAfterSeconds = null, IReadOnlyList<string>? warnings = null) : Exception(message)
-{
-    public int StatusCode { get; } = statusCode;
-    public int? RetryAfterSeconds { get; } = retryAfterSeconds;
-    public IReadOnlyList<string>? Warnings { get; } = warnings;
-}
 
 /// <summary>The body of <c>POST /api/v1/manage/packages/{id}/publish</c>.</summary>
 /// <param name="Notify">Post to the Telegram channel. Always stated by the caller: neither choice can be taken back.</param>
@@ -29,7 +14,7 @@ public sealed record PublishPackageRequest(bool Notify, string? ExpectedVersion 
     /// Reads the body strictly: the default binding would turn a missing or misspelt <c>notify</c> into false and take the
     /// last of two.
     /// </summary>
-    /// <exception cref="AgentPackagePublishException">400, naming the property.</exception>
+    /// <exception cref="AgentApiException">400, naming the property.</exception>
     public static PublishPackageRequest Parse(JsonElement body)
     {
         if (body.ValueKind != JsonValueKind.Object)
@@ -74,7 +59,7 @@ public sealed record PublishPackageRequest(bool Notify, string? ExpectedVersion 
         _ => throw Invalid($"'{property.Name}' must be true or false")
     };
 
-    private static AgentPackagePublishException Invalid(string reason) => new(400, $"Invalid request — {reason}.");
+    private static AgentApiException Invalid(string reason) => new(400, $"Invalid request — {reason}.");
 }
 
 /// <summary>
@@ -84,26 +69,16 @@ public sealed record PublishPackageRequest(bool Notify, string? ExpectedVersion 
 /// </summary>
 public sealed class AgentPackagePublisher(
     PackagePublisher publisher,
-    ClientRateLimiter rateLimiter,
+    AgentWriteGuard guard,
     ILogger<AgentPackagePublisher> logger)
 {
-    /// <exception cref="AgentPackagePublishException">Any refusal, with its HTTP status.</exception>
+    /// <exception cref="AgentApiException">Any refusal, with its HTTP status; nothing was published then.</exception>
     public async Task<ManagePublishResponse> Publish(
         ClaimsPrincipal agent, int packageId, PublishPackageRequest request, CancellationToken ct = default)
     {
-        var tokenId = agent.GetTokenId()
-            ?? throw new InvalidOperationException("Publishing requires a principal authenticated with a personal access token.");
-        if (agent.FindFirst(AgentClaims.Scope)?.Value != nameof(TokenScope.ReadWrite))
-            throw new AgentPackagePublishException(403, "The token's scope does not allow changes (read-only token).");
-
-        using (var lease = rateLimiter.Acquire(RateLimitBudgets.AgentWrite, tokenId.ToString(CultureInfo.InvariantCulture)))
-        {
-            if (!lease.IsAcquired)
-            {
-                throw new AgentPackagePublishException(429, "Write rate limit exceeded. Please retry later.",
-                    (int)RateLimitBudgets.WindowFor(RateLimitBudgets.AgentWrite).TotalSeconds);
-            }
-        }
+        var tokenId = agent.RequireTokenId();
+        AgentWriteGuard.RequireWriteScope(agent);
+        guard.ChargeWrite(agent);
 
         var options = new PublishOptions(request.Notify, request.ExpectedVersion, request.IgnoreWarnings);
         var result = await publisher.Publish(packageId, options, agent.CanEditAsAgent, ct);
@@ -130,7 +105,7 @@ public sealed class AgentPackagePublisher(
             result.Warnings);
     }
 
-    private static AgentPackagePublishException Refusal(PublishResult result) => result.Outcome switch
+    private static AgentApiException Refusal(PublishResult result) => result.Outcome switch
     {
         PublishOutcome.NotFound => new(404, "Package not found."),
         PublishOutcome.Archived => new(409,
@@ -138,8 +113,8 @@ public sealed class AgentPackagePublisher(
         PublishOutcome.VersionMismatch => new(409,
             "The package changed since 'expectedVersion'; nothing was published. Re-read it (GET /api/v1/manage/packages/{id}) and make sure it is still ready."),
         PublishOutcome.HasWarnings => new(422,
-            "The package has publish warnings; nothing was published. Show them to the user and repeat the call with ignoreWarnings: true only if they agree.",
-            warnings: result.Warnings),
+            "The package has publish warnings; nothing was published. Show them to the user and repeat the call with ignoreWarnings: true only if they agree.")
+            { Warnings = result.Warnings },
         PublishOutcome.PackageBusy => new(503,
             "Another change is being applied to this package; nothing was published. Retry shortly.", 5),
         PublishOutcome.ReadsBusy => new(503,

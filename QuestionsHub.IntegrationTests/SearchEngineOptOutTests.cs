@@ -29,6 +29,7 @@ public sealed class SearchEngineOptOutTests(PostgresFixture database)
         string[] urls =
         [
             "/", $"/package/{package.Id}", "/search", "/editors", "/disclaimer", // pages
+            "/api/packages/list", // the part of the home page that its script loads
             "/robots.txt", "/images/icon.png", // static files
             "/api/v1/packages", // the API (401 without a key)
             "/media/no-such-file.png", "/no-such-page",

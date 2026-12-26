@@ -14,6 +14,8 @@ EXPOSE 8080
 FROM mcr.microsoft.com/dotnet/sdk:10.0-alpine AS build
 ARG BUILD_CONFIGURATION=Release
 WORKDIR /src
+# Package versions are in Directory.Packages.props, so the restore needs both files
+COPY ["Directory.Packages.props", "./"]
 COPY ["QuestionsHub.Blazor/QuestionsHub.Blazor.csproj", "QuestionsHub.Blazor/"]
 RUN dotnet restore "QuestionsHub.Blazor/QuestionsHub.Blazor.csproj"
 COPY . .

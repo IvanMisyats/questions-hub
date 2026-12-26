@@ -110,10 +110,10 @@ public class AuthorService
 
         foreach (var term in terms)
         {
-            var t = term;
+            var startsWith = PackageListService.EscapeLikePattern(term) + "%";
             authors = authors.Where(a =>
-                EF.Functions.ILike(a.FirstName, t + "%") ||
-                EF.Functions.ILike(a.LastName, t + "%"));
+                EF.Functions.ILike(a.FirstName, startsWith, @"\") ||
+                EF.Functions.ILike(a.LastName, startsWith, @"\"));
         }
 
         return await authors
@@ -144,9 +144,7 @@ public class AuthorService
     {
         await using var context = await _dbContextFactory.CreateDbContextAsync();
 
-        var packages = context.Packages
-            .Where(accessContext.GetAccessFilter())
-            .Where(p => p.Status == PackageStatus.Published);
+        var packages = context.Packages.Where(accessContext.GetListFilter());
 
         var questionCounts = await (
                 from p in packages
@@ -182,11 +180,11 @@ public class AuthorService
         IQueryable<Author> authors = context.Authors;
         if (!string.IsNullOrWhiteSpace(searchQuery))
         {
-            var trimmedQuery = searchQuery.Trim();
+            var literal = PackageListService.EscapeLikePattern(searchQuery.Trim());
             authors = authors.Where(a =>
-                EF.Functions.ILike(a.FirstName, trimmedQuery + "%") ||
-                EF.Functions.ILike(a.LastName, trimmedQuery + "%") ||
-                EF.Functions.ILike(a.FirstName + " " + a.LastName, "%" + trimmedQuery + "%"));
+                EF.Functions.ILike(a.FirstName, literal + "%", @"\") ||
+                EF.Functions.ILike(a.LastName, literal + "%", @"\") ||
+                EF.Functions.ILike(a.FirstName + " " + a.LastName, "%" + literal + "%", @"\"));
         }
 
         var names = await authors
@@ -216,21 +214,18 @@ public class AuthorService
         var offset = (int)Math.Min((page - 1L) * pageSize, ranked.Count);
         return new AuthorListResult(
             ranked.Skip(offset).Take(pageSize).ToList(),
-            hasNextPage: ranked.Count - offset > pageSize,
             totalCount: ranked.Count);
     }
 
     /// <summary>
-    /// Builds a queryable of package IDs that are accessible to the user.
-    /// Uses PackageAccessContext.GetAccessFilter() for consistency with other pages.
+    /// The packages that lists show to the user: an author's page counts and lists the same ones.
     /// </summary>
-    private static IQueryable<int> GetAccessiblePackageIdsQuery(
+    private static IQueryable<int> GetListedPackageIdsQuery(
         QuestionsHubDbContext context,
         PackageAccessContext accessContext)
     {
-        var accessFilter = accessContext.GetAccessFilter();
         return context.Packages
-            .Where(accessFilter)
+            .Where(accessContext.GetListFilter())
             .Select(p => p.Id);
     }
 
@@ -258,10 +253,10 @@ public class AuthorService
             return null;
         }
 
-        var accessiblePackageIds = GetAccessiblePackageIdsQuery(context, accessContext);
+        var listedPackageIds = GetListedPackageIdsQuery(context, accessContext);
 
-        var (wwwQuestions, wwwPackages) = await CountForType(context, authorId, accessiblePackageIds, PackageType.Www);
-        var (shvagerQuestions, shvagerPackages) = await CountForType(context, authorId, accessiblePackageIds, PackageType.Shvager);
+        var (wwwQuestions, wwwPackages) = await CountForType(context, authorId, listedPackageIds, PackageType.Www);
+        var (shvagerQuestions, shvagerPackages) = await CountForType(context, authorId, listedPackageIds, PackageType.Shvager);
 
         return new AuthorStatistics(wwwQuestions, wwwPackages, shvagerQuestions, shvagerPackages);
     }
@@ -272,42 +267,38 @@ public class AuthorService
     private static async Task<(int Questions, int Packages)> CountForType(
         QuestionsHubDbContext context,
         int authorId,
-        IQueryable<int> accessiblePackageIds,
+        IQueryable<int> listedPackageIds,
         PackageType type)
     {
         // Count questions from all accessible published packages where author is a question author
         var questionCount = await context.Questions
             .AsNoTracking()
             .Where(q => q.Authors.Any(a => a.Id == authorId))
-            .Where(q => q.Tour.Package.Status == PackageStatus.Published)
             .Where(q => q.Tour.Package.Type == type)
-            .Where(q => accessiblePackageIds.Contains(q.Tour.PackageId))
+            .Where(q => listedPackageIds.Contains(q.Tour.PackageId))
             .CountAsync();
 
         // Count unique packages where author is an editor (tour, block, or package level)
         var packageCount = await context.Tours
             .AsNoTracking()
             .Where(t => t.Editors.Any(e => e.Id == authorId))
-            .Where(t => t.Package.Status == PackageStatus.Published)
             .Where(t => t.Package.Type == type)
-            .Where(t => accessiblePackageIds.Contains(t.PackageId))
+            .Where(t => listedPackageIds.Contains(t.PackageId))
             .Select(t => t.PackageId)
             .Union(
                 context.Blocks
                     .AsNoTracking()
                     .Where(b => b.Editors.Any(e => e.Id == authorId))
-                    .Where(b => b.Tour.Package.Status == PackageStatus.Published)
                     .Where(b => b.Tour.Package.Type == type)
-                    .Where(b => accessiblePackageIds.Contains(b.Tour.PackageId))
+                    .Where(b => listedPackageIds.Contains(b.Tour.PackageId))
                     .Select(b => b.Tour.PackageId)
             )
             .Union(
                 context.Packages
                     .AsNoTracking()
                     .Where(p => p.SharedEditors && p.PackageEditors.Any(e => e.Id == authorId))
-                    .Where(p => p.Status == PackageStatus.Published)
                     .Where(p => p.Type == type)
-                    .Where(p => accessiblePackageIds.Contains(p.Id))
+                    .Where(p => listedPackageIds.Contains(p.Id))
                     .Select(p => p.Id)
             )
             .Distinct()
@@ -326,18 +317,18 @@ public class AuthorService
     {
         await using var context = await _dbContextFactory.CreateDbContextAsync();
 
-        var accessiblePackageIds = GetAccessiblePackageIdsQuery(context, accessContext);
+        var listedPackageIds = GetListedPackageIdsQuery(context, accessContext);
 
         // Query tours where author is a tour editor
         var tourData = await context.Tours
             .AsNoTracking()
-            .Where(t => t.Package.Status == PackageStatus.Published)
-            .Where(t => accessiblePackageIds.Contains(t.PackageId))
+            .Where(t => listedPackageIds.Contains(t.PackageId))
             .Where(t => t.Editors.Any(e => e.Id == authorId))
             .Select(t => new
             {
                 t.Id,
                 t.Number,
+                t.OrderIndex,
                 t.Title,
                 t.PackageId,
                 PackageTitle = t.Package.Title,
@@ -348,8 +339,7 @@ public class AuthorService
         // Query blocks where author is a block editor
         var blockData = await context.Blocks
             .AsNoTracking()
-            .Where(b => b.Tour.Package.Status == PackageStatus.Published)
-            .Where(b => accessiblePackageIds.Contains(b.Tour.PackageId))
+            .Where(b => listedPackageIds.Contains(b.Tour.PackageId))
             .Where(b => b.Editors.Any(e => e.Id == authorId))
             .Select(b => new
             {
@@ -357,6 +347,7 @@ public class AuthorService
                 b.OrderIndex,
                 TourId = b.Tour.Id,
                 TourNumber = b.Tour.Number,
+                TourOrderIndex = b.Tour.OrderIndex,
                 b.Tour.PackageId,
                 PackageTitle = b.Tour.Package.Title,
                 PackageType = b.Tour.Package.Type
@@ -366,8 +357,7 @@ public class AuthorService
         // Query packages where author is a package-level editor (SharedEditors packages)
         var globalEditorPackages = await context.Packages
             .AsNoTracking()
-            .Where(p => p.Status == PackageStatus.Published)
-            .Where(p => accessiblePackageIds.Contains(p.Id))
+            .Where(p => listedPackageIds.Contains(p.Id))
             .Where(p => p.SharedEditors && p.PackageEditors.Any(e => e.Id == authorId))
             .Select(p => new { p.Id, p.Title, p.Type })
             .ToListAsync();
@@ -384,6 +374,7 @@ public class AuthorService
                 t.PackageType,
                 TourId = t.Id,
                 TourNumber = (string?)t.Number,
+                TourOrderIndex = t.OrderIndex,
                 TourTitle = t.Title,
                 BlockId = (int?)null,
                 BlockOrderIndex = (int?)null,
@@ -399,6 +390,7 @@ public class AuthorService
                 b.PackageType,
                 b.TourId,
                 TourNumber = (string?)b.TourNumber,
+                b.TourOrderIndex,
                 TourTitle = (string?)null,
                 BlockId = (int?)b.Id,
                 BlockOrderIndex = (int?)b.OrderIndex,
@@ -413,6 +405,7 @@ public class AuthorService
                 PackageType = p.Type,
                 TourId = 0,
                 TourNumber = (string?)null,
+                TourOrderIndex = 0,
                 TourTitle = (string?)null,
                 BlockId = (int?)null,
                 BlockOrderIndex = (int?)null,
@@ -431,7 +424,9 @@ public class AuthorService
                 IsGlobalEditor = g.Any(x => x.IsGlobalEditor),
                 Tours = g
                     .Where(x => !x.IsGlobalEditor && x.TourNumber != null)
-                    .GroupBy(x => new { x.TourId, x.TourNumber })
+                    .GroupBy(x => new { x.TourId, x.TourNumber, x.TourOrderIndex })
+                    .OrderBy(tg => tg.Key.TourOrderIndex)
+                    .ThenBy(tg => tg.Key.TourId)
                     .Select(tg => new AuthorTourListItem
                     {
                         TourId = tg.Key.TourId,
@@ -447,8 +442,6 @@ public class AuthorService
                             })
                             .ToList()
                     })
-                    .OrderBy(t => int.TryParse(t.TourNumber, out var num) ? num : int.MaxValue)
-                    .ThenBy(t => t.TourNumber)
                     .ToList()
             })
             .OrderByDescending(p => p.PackageId)
@@ -794,13 +787,11 @@ public class UserForLinking
 public class AuthorListResult
 {
     public List<AuthorListItem> Items { get; }
-    public bool HasNextPage { get; }
     public int TotalCount { get; }
 
-    public AuthorListResult(List<AuthorListItem> items, bool hasNextPage, int totalCount = 0)
+    public AuthorListResult(List<AuthorListItem> items, int totalCount = 0)
     {
         Items = items;
-        HasNextPage = hasNextPage;
         TotalCount = totalCount;
     }
 }

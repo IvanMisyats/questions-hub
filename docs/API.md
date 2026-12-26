@@ -207,6 +207,8 @@ Full-text search across questions from published public packages.
 | `"exact phrase"` | `"чорний кіт"` | Phrase — exact word sequence |
 | `-word` | `тварина -кіт` | Exclude word |
 
+The first 15 `OR`s and excluded words are used, counted together; what repeats doesn't count.
+
 Supports Ukrainian morphology (word forms), accent-insensitive matching, prefix search, and typo tolerance.
 
 **Response:**
@@ -260,7 +262,7 @@ For Своя гра results (`"gameType": "shvager"`): `tourTitle` holds the the
 
 ### `GET /api/v1/editors`
 
-List editors of published packages. Use for filter dropdowns.
+List editors of the published packages that are open to everyone. Use for filter dropdowns.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
@@ -280,7 +282,7 @@ List editors of published packages. Use for filter dropdowns.
 
 ### `GET /api/v1/tags/popular`
 
-Most popular tags across published packages.
+Most popular tags across the published packages that are open to everyone.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
@@ -345,7 +347,7 @@ Authorization: Bearer qh_pat_…
 | ASP.NET, after authentication | Per token | 120 requests/min (except exports) |
 | Shared write budget | Per token | 40 calls/min across changesets (applies **and** dry runs), media uploads (one each, its changeset included), results attach/upload/replace/reload/delete, draft deletions and publications, REST and MCP combined |
 | Media uploads in progress | Per user (all tokens share it) and per server | At most 2 per user and 4 on the server at once (`429` / `503`, `Retry-After: 5`); the body must arrive within 10 minutes (`408`) |
-| Import uploads | Per user (all tokens share it) | 10/hour, counted only for uploads that pass the checks (scope, package list, unfinished jobs); at most 3 unfinished jobs (queued, running, waiting for retry, or still uploading) |
+| Import uploads | Per user (all tokens share it) | 10/hour, counted only for uploads that pass the checks (scope, package list, unfinished jobs); at most 3 unfinished jobs (queued, running, waiting for retry, or still uploading); the body must arrive within 10 minutes (`408`) |
 | Exports | Per token | 60/min on `GET /packages/{id}/export` (304s included), instead of the 120/min budget |
 
 `429` responses carry `Retry-After` (seconds); all errors, including the proxy's own 429/413, are JSON.
@@ -380,7 +382,7 @@ Enum values are camelCase strings (`www`/`shvager`, `draft`, `global`/`perTour`/
 
 #### `GET /api/v1/manage/packages/{id}`
 
-Like the public detail, plus everything needed to address changes: ids, `orderIndex`, `blockId`, `status`, `accessLevel`, `numberingMode`, `sharedEditors`, package `editors` and `tags` with ids, author ids, `hasResults`, and `version` — a SHA-256 fingerprint of the editable content. Questions inside blocks are listed under `tours[].blocks[].questions`; `tours[].questions` holds the questions outside blocks.
+Like the public detail, plus everything needed to address changes: ids, `orderIndex`, `blockId`, `status`, `accessLevel`, `numberingMode`, `sharedEditors`, package `editors` and `tags` with ids, author ids, `hasResults`, and `version` — a SHA-256 fingerprint of the editable content. Questions inside blocks are listed under `tours[].blocks[].questions`; `tours[].questions` holds the questions outside blocks. A question's `orderIndex` runs through the whole tour, block after block, while the `position` of an operation counts within one block.
 
 #### Package model
 
@@ -424,7 +426,7 @@ A successful import creates a **Draft owned by the user** (while it runs, the jo
 
 The POST is **not idempotent**: after a lost response, check `GET /imports` before retrying.
 
-Errors are JSON `{ "error": "…" }`: **400** malformed/non-multipart form, missing/duplicate fields or invalid game type; **403** restricted token (all three routes) or read-only upload; **404** unknown/foreign job; **408** the upload took over 10 minutes; **413** request too large; **422** invalid extension, empty file or file over 50 MiB (Ukrainian validation message); **429** hourly budget or unfinished-job limit (`Retry-After`). Parser failures after acceptance appear in the job's `errorMessage`, not as HTTP errors.
+Errors are JSON `{ "error": "…" }`: **400** malformed/non-multipart form, missing/duplicate fields or invalid game type; **403** restricted token (all three routes) or read-only upload; **404** unknown/foreign job; **408** the body took over 10 minutes, and no job is created; **413** request too large; **422** invalid extension, empty file or file over 50 MiB (Ukrainian validation message); **429** hourly budget or unfinished-job limit (`Retry-After`). Parser failures after acceptance appear in the job's `errorMessage`, not as HTTP errors.
 
 ### Media upload
 
@@ -579,7 +581,8 @@ with fewer than half of its themes in the package (e.g. another round's) fails w
 numbers in the tab), questions not in the package and questions attached by value (theme number: values), and the count
 of questions with another value.
 Any attached source (including a failed load or display-only link) makes `hasResults` true and blocks
-structural changesets; field edits remain allowed. Deleting all sources removes that restriction.
+structural changes, in changesets and in the package editor; field edits remain allowed. Deleting all sources removes that
+restriction.
 
 ### Uploading results
 
@@ -695,7 +698,7 @@ Content-Type: application/json
 
 **Recommended workflow:** `GET` the package → build operations → `dryRun: true` with `expectedVersion` → check the diff → apply with the same `expectedVersion` and a fresh `requestId` (retry with the same id on network errors).
 
-> **Close the package editor while an agent works.** An editor tab opened before the agent's changes keeps the old content in memory and writes a question's fields back when you leave a field. `expectedVersion` protects the agent from overwriting newer edits, not a stale editor tab from overwriting the agent's. Reload the editor after an agent finished; every applied changeset is listed in the package history.
+> **Close the package editor while an agent works.** An editor tab opened before the agent's changes goes on showing the old content. It saves only the fields edited in it, but such an edit replaces the agent's text of the same field, and dragging or adding questions and blocks there works from the old order. `expectedVersion` protects the agent from overwriting newer edits, not a stale editor tab from overwriting the agent's. Reload the editor after an agent finished; every applied changeset is listed in the package history.
 
 #### Operations
 
@@ -721,7 +724,7 @@ Common rules (violations → `422` with the operation index):
 | `setBlockEditors` | `blockId`, `authors` | |
 | `updateQuestion` | `questionId`, `set`: `text`, `answer`, `hostInstructions` (ЩДК), `handoutText`, `acceptedAnswers`, `rejectedAnswers`, `answerForm` (Своя гра), `comment`, `source`, `number`, `handoutUrl`, `commentAttachmentUrl` | `text`/`answer` cannot be `null` (use `""`, which warns). `number` only in ЩДК packages with `manual` numbering. Media URLs: see [Media fields](#media-fields). |
 | `setQuestionAuthors` | `questionId`, `authors` | |
-| `addQuestion` | `tourId`, `blockId`?, `position`?, `set`?, `authors`? | `set` takes the fields of `updateQuestion`, media included. `blockId` is required for (and must belong to) a tour with blocks, forbidden otherwise. Without `authors`: in a block → that block's editors (none if it has none); outside blocks → tour editors, else the package editors when shared. `authors: []` creates it without authors. |
+| `addQuestion` | `tourId`, `blockId`?, `position`?, `set`?, `authors`? | `set` takes the fields of `updateQuestion`, media included. `blockId` is required for (and must belong to) a tour with blocks, forbidden otherwise. Without `authors` it gets the editors of the nearest level that has any: the block, the tour, the package when its editors are shared. `authors: []` creates it without authors. |
 | `deleteQuestion` | `questionId` | Media files are kept |
 | `moveQuestion` | `questionId`, `tourId`, `blockId`?, `position`? | Across tours and blocks |
 | `addTour` | `position`?, `type`?, `set`?, `editors`?, `questions`? (≤ 30 × `{ set?, authors? }`) | A new tour/theme with its questions in one operation. A second warmup/shootout is rejected (use `setTourType`). |
@@ -736,7 +739,7 @@ Positions are 0-based within the target container (a tour's questions outside bl
 
 **Stages when themes move.** A stage's name stays where it is, and what it changes is reported as `stage` changes of the same operation: a theme that started a stage and is moved away leaves the name to the next theme of the stage; the only theme of a stage takes the name along. A theme put right before a stage's first theme joins the previous stage; a theme that starts no stage itself, put before the package's first theme, takes over the stage that starts there. To start a stage at another theme, set `stage` on it and clear the old one.
 
-**Structural operations** (`addQuestion`, `deleteQuestion`, `moveQuestion`, `addTour`, `deleteTour`, `moveTour`, `setTourType`, `addBlock`, `deleteBlock`, `moveBlock`) are rejected when tournament results are attached to the package (`hasResults: true`): per-question statistics are mapped by position. Make such changes in the editor.
+**Structural operations** (`addQuestion`, `deleteQuestion`, `moveQuestion`, `addTour`, `deleteTour`, `moveTour`, `setTourType`, `addBlock`, `deleteBlock`, `moveBlock`) are rejected when tournament results are attached to the package (`hasResults: true`): per-question statistics are mapped by position. The package editor refuses them too. When one is needed, ask the user, delete all results sources (see "Tournament results"), make the change and attach the results again. The site can't fetch an uploaded table again: keep its JSON.
 
 #### Media fields
 
@@ -776,7 +779,7 @@ Positions are 0-based within the target container (a tour's questions outside bl
 
 Every property is always present (`null` when not applicable).
 
-- Every change is listed with the operation that caused it; renumbering side effects have `operationIndex: null`. Question moves (also into or out of a block by `addBlock`/`deleteBlock`) have `field: "location"` with `{ tourId, blockId, position }`; tour and block moves show as `orderIndex` changes. In a dry run a block that `addBlock` creates has no id yet: its snapshot shows `id: null`, and so does the `blockId` of each question moved into it (the snapshot's `questionIds` lists them). The applied changeset shows the real id.
+- Every change is listed with the operation that caused it; renumbering side effects have `operationIndex: null`. A question's `orderIndex` is listed at most once, with its value before and after the whole changeset (for a question deleted later in the changeset: the value in its deletion snapshot) and the last operation that renumbered the questions of its block, or those outside blocks; `null` when it only moved along with the rest of the tour. Diffs stored by earlier versions can list it several times. Question moves (also into or out of a block by `addBlock`/`deleteBlock`) have `field: "location"` with `{ tourId, blockId, position }`; tour and block moves show as `orderIndex` changes. In a dry run a block that `addBlock` creates has no id yet: its snapshot shows `id: null`, and so does the `blockId` of each question moved into it (the snapshot's `questionIds` lists them). The applied changeset shows the real id.
 - Added entities have `kind: "added"` and a `snapshot` of their final state; deleted ones `kind: "deleted"` and a full `snapshot` of what was removed. Ids of new entities are `null` in a dry run. A question's snapshot has all its fields with `tourId`, `blockId` and `authors`; a tour's has its fields, `editors`, `blocks` and `questions`; a block's is `{ id, tourId, orderIndex, name, preamble, editors, questionIds }` — its questions by id, in order (a deleted block's questions are not deleted).
 - `created` lists new questions, tours and blocks. Authors and tags that a changeset creates (referenced by a name that does not exist yet) are reported in `warnings` — `New author 'Ім'я Прізвище' will be created …` — so check their spelling in the preview.
 - `versionAfter` is the package `version` after the changeset (`null` on a dry run; `changesetId` is `null` too) — use it as the next `expectedVersion`. For a dry run use `versionBefore`.
@@ -801,11 +804,11 @@ Every property is always present (`null` when not applicable).
 
 | Status | Meaning |
 |---|---|
-| `400` | Malformed JSON or a wrong type (e.g. `"dryRun": "yes"`, a `requestId` that is not a UUID) — `{ "error": "…", "details": { field: [messages] } }`; no or too many operations; missing `requestId` when applying; `summary` too long |
+| `400` | An empty body, malformed JSON or a wrong type (e.g. `"dryRun": "yes"`, a `requestId` that is not a UUID) — `{ "error": "…", "details": { field: [messages] } }`; no or too many operations; missing `requestId` when applying; `summary` too long |
 | `401` | Missing, invalid, expired or revoked token |
 | `403` | The token's scope does not allow changes (`read`) |
 | `404` | Package not found, or outside the token's rights |
-| `409` | `expectedVersion` is stale; `requestId` reused for another request; a concurrent change created the same author/tag (retry) |
+| `409` | `expectedVersion` is stale; `requestId` reused for another request; a concurrent change created the same author/tag (retry); a concurrent change took the same place in the order (re-read and retry) |
 | `413` | Body over 512 KB |
 | `415` | `Content-Type` is not `application/json` |
 | `422` | An operation is invalid: `{ "error": "…", "operationIndex": 3 }` — nothing was saved. Results endpoints: a refused link or upload, `{ "error": "…" }` |

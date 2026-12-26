@@ -100,8 +100,8 @@ public class TrainingRulesTests
     [InlineData(30, "+30")]
     [InlineData(-30, "−30")]
     [InlineData(0, "0")]
-    public void Labels_Signed(int points, string expected) =>
-        QuestionsHub.Blazor.Utils.TrainingTimerLabels.Signed(points).Should().Be(expected);
+    public void Labels_WithSign(int points, string expected) =>
+        QuestionsHub.Blazor.Utils.TrainingTimerLabels.WithSign(points).Should().Be(expected);
 
     [Theory]
     [InlineData(TrainingTimer.Regular, 1)]
@@ -128,14 +128,14 @@ public class TrainingRulesTests
     };
 
     [Fact]
-    public void Order_Www_WarmupFirst_ShootoutLast_OnlyRegularScored()
+    public void Order_Www_ByPosition_OnlyRegularScored()
     {
         var tours = new[]
         {
-            Tour(3, "П", TourType.Shootout, 0, (31, "1")),
-            Tour(2, "2", TourType.Regular, 1, (21, "3"), (22, "4")),
-            Tour(1, "1", TourType.Regular, 2, (11, "1"), (12, "2")),
-            Tour(0, "0", TourType.Warmup, 3, (1, "0"))
+            Tour(3, "П", TourType.Shootout, 3, (31, "1")),
+            Tour(2, "2", TourType.Regular, 2, (21, "3"), (22, "4")),
+            Tour(1, "1", TourType.Regular, 1, (11, "1"), (12, "2")),
+            Tour(0, "0", TourType.Warmup, 0, (1, "0"))
         };
 
         var order = TrainingOrder.Build(PackageType.Www, tours);

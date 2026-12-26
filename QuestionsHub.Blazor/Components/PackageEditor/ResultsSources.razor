@@ -1,0 +1,250 @@
+@inherits EditorPart
+@using QuestionsHub.Blazor.Utils
+
+@inject PackageResultsService PackageResults
+
+@* The card «Результати»: the links to the package's results, which of them are loaded and how it went. *@
+
+<div class="card mb-4">
+    <div class="card-header">
+        <h5 class="mb-0">Результати</h5>
+    </div>
+    <div class="card-body">
+        @if (_error != null)
+        {
+            <div class="alert alert-danger py-2" role="alert">
+                <Icon Name="exclamation-triangle" Class="me-2" />@_error
+            </div>
+        }
+        <div class="input-group mb-3">
+            <input type="url" class="form-control"
+                   placeholder="@(Session.IsShvager ? "Посилання на вкладку етапу в Google Таблиці з результатами або на інший сайт" : "Посилання на результати: rating.chgk.info, open-quiz.com або інший сайт")"
+                   @bind="_newUrl" disabled="@_isAttaching"
+                   @onkeydown="@(e => e.Key == "Enter" ? Attach() : Task.CompletedTask)" />
+            <button class="btn btn-success" @onclick="Attach" disabled="@_isAttaching">
+                @if (_isAttaching)
+                {
+                    <span class="spinner-border spinner-border-sm me-1" role="status"></span>
+                }
+                else
+                {
+                    <Icon Name="plus" Class="me-1" />
+                }
+                Додати
+            </button>
+        </div>
+        @if (Session.Sources.Count == 0)
+        {
+            <p class="text-muted mb-0">
+                Джерел результатів ще немає. Платформа визначається автоматично з посилання.
+                @if (Session.IsShvager)
+                {
+                    <br />
+                    <span>
+                        Завантажуються таблиці, де запитання йдуть рядками, а гравці — стовпцями за боями з позначками 1 і −1:
+                        «Аналіз кількості взятих» Швагер-ліги й подібні таблиці інших турнірів. Відкрийте вкладку етапу
+                        й скопіюйте посилання з адресного рядка — воно має містити <code>gid=…</code>. Теми й запитання
+                        зіставляються за текстом. Якщо вкладок кілька (ліги, етапи), додайте кожну окремо.
+                    </span>
+                }
+            </p>
+        }
+        else
+        {
+            <div class="d-flex flex-column gap-3">
+                @foreach (var source in Session.Sources)
+                {
+                    <div class="border rounded p-2 px-3">
+                        <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+                            <div class="me-auto" style="min-width: 0;">
+                                <span class="badge @ResultsDisplay.PlatformBadgeClass(source.Platform) me-2">@ResultsDisplay.PlatformName(source.Platform)</span>
+                                @if (!string.IsNullOrWhiteSpace(source.Title))
+                                {
+                                    @* Tabs of one workbook differ only by the gid at the end of the link *@
+                                    <span class="fw-semibold me-2">@source.Title</span>
+                                }
+                                @* An uploaded table may have no public source; an empty href would open this page *@
+                                @if (!string.IsNullOrEmpty(source.Url))
+                                {
+                                    <a href="@source.Url" target="_blank" rel="noopener noreferrer" class="small text-break">@source.Url</a>
+                                }
+                                @if (!string.IsNullOrEmpty(source.Provenance))
+                                {
+                                    <div class="small text-muted text-break">Звідки дані: @source.Provenance</div>
+                                }
+                                <div class="small mt-1">
+                                    @if (_loading.Contains(source.Id))
+                                    {
+                                        <span class="text-muted">
+                                            <span class="spinner-border spinner-border-sm me-1" role="status"></span>
+                                            Завантаження результатів...
+                                        </span>
+                                    }
+                                    else if (source.Platform == ResultsPlatform.Other)
+                                    {
+                                        <span class="text-muted">Зовнішнє посилання — не завантажується автоматично.</span>
+                                    }
+                                    else if (source.LoadError != null)
+                                    {
+                                        <span class="text-danger">
+                                            <Icon Name="exclamation-circle" Class="me-1" />@source.LoadError
+                                        </span>
+                                    }
+                                    else if (source.LoadedAt != null)
+                                    {
+                                        <span class="text-success">
+                                            <Icon Name="check-circle" Class="me-1" />Завантажено: @(source.Platform == ResultsPlatform.GoogleSheets ? $"гравців — {source.TeamsCount ?? 0}, боїв — {source.BattlesCount ?? 0}" : $"{source.TeamsCount ?? 0} команд")@(source.StatsMapped ? ", зі статистикою запитань" : ", без статистики запитань")
+                                            <span class="text-muted">(@source.LoadedAt.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm"))</span>
+                                        </span>
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted">Ще не завантажено.</span>
+                                    }
+                                </div>
+                                @if (source.LoadError != null && !string.IsNullOrEmpty(source.LoadErrorDetail))
+                                {
+                                    <details class="small mt-1">
+                                        <summary class="text-muted" style="cursor: pointer;">Технічні деталі помилки</summary>
+                                        <pre class="small text-danger-emphasis mb-0 mt-1" style="white-space: pre-wrap;">@source.LoadErrorDetail</pre>
+                                    </details>
+                                }
+                                <ImportWarnings WarningsJson="@source.WarningsJson" />
+                            </div>
+                            <div class="d-flex gap-2">
+                                @if (source.Platform != ResultsPlatform.Other)
+                                {
+                                    @* All reload buttons lock while any load runs — concurrent recomputes of one package collide *@
+                                    <button class="btn btn-outline-secondary btn-sm" title="@(source.LoadedAt == null ? "Завантажити результати" : "Оновити результати")"
+                                            disabled="@(_loading.Count > 0)"
+                                            @onclick="() => Load(source.Id)">
+                                        <Icon Name="arrow-repeat" />
+                                    </button>
+                                }
+                                <button class="btn btn-outline-danger btn-sm" title="Видалити джерело"
+                                        @onclick="() => _sourceToDelete = source">
+                                    <Icon Name="trash" />
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@if (_sourceToDelete is { } deleting)
+{
+    <ConfirmDialog Title="Видалити джерело результатів" OnConfirm="Delete" OnCancel="() => _sourceToDelete = null">
+        <p>
+            Ви впевнені, що хочете видалити джерело
+            <strong>@ResultsDisplay.PlatformName(deleting.Platform)</strong>
+            <span class="text-break">(@(deleting.Platform == ResultsPlatform.Upload ? deleting.Title : deleting.Url))</span>?
+        </p>
+        @if (deleting.TeamsCount is > 0)
+        {
+            <p class="text-danger mb-0">
+                <Icon Name="exclamation-triangle" Class="me-2" />
+                Завантажені результати (@(deleting.Platform == ResultsPlatform.GoogleSheets ? $"гравців: {deleting.TeamsCount}" : $"{deleting.TeamsCount} команд")) і відповідна статистика запитань будуть видалені.
+            </p>
+        }
+        @if (deleting.Platform == ResultsPlatform.Upload)
+        {
+            <p class="mt-2 mb-0">
+                Сайт не зможе завантажити цю таблицю знову: повернути її можна, лише якщо надіслати її ще раз через API.
+            </p>
+        }
+    </ConfirmDialog>
+}
+
+@code {
+    private string? _newUrl;
+    private bool _isAttaching;
+    /// <summary>The ids of the sources that are being loaded now.</summary>
+    private readonly HashSet<int> _loading = [];
+    private string? _error;
+    /// <summary>The source the dialog asks about.</summary>
+    private ResultsSourceInfo? _sourceToDelete;
+
+    private async Task Attach()
+    {
+        if (_isAttaching) return;
+
+        if (string.IsNullOrWhiteSpace(_newUrl))
+        {
+            _error = "Вкажіть посилання на результати.";
+            return;
+        }
+
+        _isAttaching = true;
+        _error = null;
+        try
+        {
+            var source = await PackageResults.AttachSource(Session.Package.Id, _newUrl);
+            _newUrl = null;
+            await Session.RefreshSources();
+
+            if (source.Platform != ResultsPlatform.Other)
+            {
+                await Load(source.Id);
+            }
+        }
+        catch (ResultsLoadException ex)
+        {
+            _error = ex.Message;
+        }
+        catch (Exception)
+        {
+            // The circuit must survive any failure; details are in the server log
+            _error = "Несподівана помилка — спробуйте ще раз.";
+        }
+        finally
+        {
+            _isAttaching = false;
+        }
+    }
+
+    private async Task Load(int sourceId)
+    {
+        _loading.Add(sourceId);
+        _error = null;
+        Session.Render();
+        try
+        {
+            // Load failures are stored on the source and shown in its status line
+            await PackageResults.LoadSource(sourceId);
+        }
+        catch (ResultsLoadException ex)
+        {
+            _error = ex.Message;
+        }
+        catch (Exception)
+        {
+            _error = "Несподівана помилка — спробуйте ще раз.";
+        }
+        finally
+        {
+            _loading.Remove(sourceId);
+            await Session.RefreshSources();
+        }
+    }
+
+    /// <summary>The dialog stays open while the source is being deleted.</summary>
+    private async Task Delete()
+    {
+        if (_sourceToDelete is not { } source) return;
+
+        try
+        {
+            await PackageResults.DeleteSource(source.Id);
+        }
+        catch (Exception)
+        {
+            _error = "Не вдалося видалити джерело — спробуйте ще раз.";
+        }
+
+        _sourceToDelete = null;
+        await Session.RefreshSources();
+    }
+}

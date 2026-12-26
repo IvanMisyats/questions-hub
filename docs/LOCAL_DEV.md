@@ -72,6 +72,7 @@ ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://127.0.0.1:5019 \
   bind-mounted in real dev) so a fresh worktree lacks it → `mkdir -p uploads/handouts` in the worktree
   root first, or the app dies on boot.
 - Different port = different origin = **separate auth cookie**; log in again on `:5019`.
+- Port 5040 is often taken on Windows, by the service CDPSvc.
 - Cleanup: kill only the `:5019` PID (`netstat -ano | grep 127.0.0.1:5019` → `taskkill //PID <pid> //F`;
   never the user's `:5018`), then `git worktree remove /tmp/qh-verify --force`.
 - **Leaving the app up for Ivan to test by hand:** a Bash-tool `run_in_background` server is stopped at the
@@ -211,15 +212,25 @@ Captured 2026-11-09 (static public pages for iOS before 16.4).
 - **The package editor** (interactive, 2026-12-19):
   - Wait for the circuit before clicking: `page.waitForFunction(() => window.Blazor !== undefined)`, then about
     1.5 s. Earlier clicks do nothing.
+  - **Wait for a state, not for a time:** the dialog itself, the new order, the row in the database. A fixed pause is too short right
+    after a cold start, and the text of the save status may still be the one of the step before.
   - Tours start collapsed: click the tour's `.accordion-button` first, or its blocks and questions are hidden.
   - Drag-and-drop uses SortableJS with `forceFallback`, so plain mouse events drive it: `mouse.down()` on the
     `.block-drag-handle` (or `.question-drag-handle`), a small first move, `mouse.move(x, y, { steps: 25 })`
-    onto the target (its top edge to drop above, its bottom edge to drop below), then `mouse.up()`.
+    onto the target (its top edge to drop above, its bottom edge to drop below), then `mouse.up()`. Read the coordinates
+    only when the list stands still: opening a tour and the render after a drag are animated.
   - Then compare the page's order with the database. Before blocks had `@key`, an upward drag saved but the
     page still showed the old order.
-  - **First check that the drag happened** (the order in the database changed). A target outside the viewport takes no
-    drop: the order stays as it was, the page equals the database, and the check passes for nothing. Scroll the list into
-    view before reading the coordinates.
+  - **First check that the drag happened:** exactly one `.sortable-drag` right before `mouse.up()`, and what the page sent. To record
+    that, wrap `sortableInterop.save` in the page and keep its arguments (`OnQuestionMoved`, the question, the tour, the block, the
+    previous question). A target outside the viewport takes no drop: the order stays as it was, the page equals the database, and the
+    check passes for nothing. A viewport of 1300×4200 needs no scrolling for a small package.
+  - **Old tabs:** open two tabs of one package, change the same place in one, then in the other, and compare the positions in the
+    database, the order on the page and the numbers after each step. The server side of this (what each action does, refusals) is in
+    the integration tests, over the real page (`EditorTab`); a browser adds what the drag scripts send, the drop-down lists after a
+    refusal, the focus and the dialogs.
+  - **A busy package:** in a transaction of your own, `SELECT … FROM "Packages" WHERE "Id" = … FOR UPDATE`. A structural change in the
+    first tab waits for it and holds the package's lock; one in the second tab gives up after 10 seconds.
   - **Try two drags in a row** without waiting in between. SortableJS keeps the drag in progress in variables shared by all
     lists, so destroying any instance breaks it and leaves a ghost item. That is why `sortable-interop.js` keeps an instance
     while its element is the same (`create`) and lets no drag start during a save (`save`).
@@ -229,9 +240,15 @@ Captured 2026-11-09 (static public pages for iOS before 16.4).
   back to back get a `429` page, whose URL also passes a "no longer on the login page" check; the editor page then never loads its script.
   Start the app with `RateLimits__IpAuthPerMinute=1000`.
 - **`Tab` doesn't leave a date field:** it moves between day, month and year. Use `locator.blur()` to trigger a save on blur.
-- **Check what JS rebuilds, not only the server HTML.** `home-filters.js` redraws the home pagination
-  after a filter change. Its links once pointed to `/2`, which returns 404, while the server-rendered
-  links were fine. After clicking a filter, check the links again.
+- **`selectOption` doesn't focus the list,** so nothing is left and a save on blur never comes: `focus()`, `selectOption`, then `Tab`.
+- **`page.request` doesn't send the `Secure` sign-in cookie over `http`** and gets the login page with status 200. Use `page.goto`.
+- **Check the page after JS has changed it, not only the server HTML.** `home-filters.js` replaces the home list
+  after every change of a filter. The list is the server's own rendering, but its handlers, the dates, the address and
+  the history depend on the script: click a filter, then a tag on a card, the pager, "back" and "refresh".
+  - **Overlapping requests:** delay the first answer with `page.route(…)` and change the filter again meanwhile; then
+    compare the list with the same address opened directly.
+  - **Card links are nested** (editors inside the card's link), so the parser splits a card into several elements:
+    count `h5.card-title`, not `.package-card`.
 
 ## Integration tests
 
@@ -242,11 +259,17 @@ Captured 2026-11-09 (static public pages for iOS before 16.4).
   container `questions-hub-db` comes up with it.
 - **Services that call `AccessControlService`'s parameterless methods** (e.g.
   `PackageService.DeletePackage` → `CanDeletePackage`) throw outside a Razor component ("Do not call
-  GetAuthenticationStateAsync outside of the DI scope for a Razor component"). In a test, reproduce
-  their EF operation directly (e.g. load tours + questions tracked, `Remove`, `SaveChanges`), or call
-  services that take a `PackageAccessContext` / `ClaimsPrincipal`.
+  GetAuthenticationStateAsync outside of the DI scope for a Razor component"). In a test, sign a user in for the
+  scope: `((IHostEnvironmentAuthenticationStateProvider)scope.ServiceProvider.GetRequiredService<AuthenticationStateProvider>())
+  .SetAuthenticationState(…)` (`PackageVisibilityTests`, `EditorTab`). A component that a controller returns as `RazorComponentResult`
+  sees the signed-in user without it.
 - Cookie-auth HTTP tests: `TestBrowser.Login` + `TestBrowser.GetAntiforgeryToken(browser, url)`.
-- **All tests of the collection share one database**, including the seeded admin (`TestData.AdminId`).
+- **A test of a service builds the service itself** over `database.EmptyDatabase("owner", …)`: the app's schema and options, no rows
+  but the named users (what `OwnerId` and the like point to), ids that start at 1. It is one database, emptied at each call in 2–3 ms, so
+  call it once, in the constructor or a field initializer, before anything else. `contexts.With(interceptor)` sees the same database
+  through an interceptor. Give every tour, block and question a position of its own, and every author and tag a name of its own: the
+  unique indexes are real.
+- **All tests that start the app share one database**, including the seeded admin (`TestData.AdminId`).
   Assert about the rows your test created ("the list does not contain this job"), never that a user's
   list is empty — it passes alone and fails in the full run when another test owns rows too. For an admin's
   token create an admin (`TestBrowser.CreateUser(factory, "Admin")`): a user may have 10 active tokens, so tokens
@@ -275,19 +298,80 @@ Captured 2026-11-09 (static public pages for iOS before 16.4).
   check the latest run (`gh run list --branch main`) and the runtime its "Setup .NET" step installed; compare
   patches locally with `dotnet exec --fx-version <ver> <app.dll>` (any version from `dotnet --list-runtimes`).
 
-- **The whole suite in parallel.** One run is slow because all tests share a collection and one database. Build once, then start
-  three processes; each brings up its own container, so they don't disturb each other (about a minute or less instead of two):
-  ```bash
-  N=FullyQualifiedName~IntegrationTests; X=${N/\~/!\~}
-  A="$N.Agent|$N.BlockReorder|$N.Changeset|$N.Favorites"
-  B="$N.Import|$N.Manage"
-  C="$X.Agent&$X.BlockReorder&$X.Changeset&$X.Favorites&$X.Import&$X.Manage"
-  for f in "$A" "$B" "$C"; do dotnet test QuestionsHub.IntegrationTests --no-build --filter "$f" & done; wait
-  ```
-  The last filter is "everything else", so a new test class is never left out. Keep `IntegrationTests.` in the filters: a bare
-  `~.Manage` also matches method names, and those tests run twice. The three totals must add up to the count of `--list-tests`.
-  **A parallel run doesn't replace the single one before a merge:** with a database per process it misses a limit that the tests
-  only reach together. CI runs the suite in one process: `dotnet test QuestionsHub.IntegrationTests`, a bit over two minutes.
+- **The whole suite in parallel: `tools/run-tests.sh`.** It builds, then runs the unit tests and the integration tests in ten
+  parts at once, a minute and a half in all instead of seven for the integration tests in one process: there all tests share a
+  collection and one database. Each part has its own container and its own copy of the output folder; why, and how a new class finds
+  its part, is in the script.
+  - `PackageVisibilityTests` is a part of its own, because each of its tests migrates a database.
+  - To check the total: `--list-tests` has one line for `SavePackageCard_FromAnOldTab…`, a theory of 8 cases, so it lists 7 fewer
+    than what runs.
+  - **It doesn't replace the single run before a merge:** with a database per process it misses a limit that the tests only reach
+    together. CI runs the suite in one process, `dotnet test QuestionsHub.IntegrationTests`.
+- **Pin an order with rows inserted out of it.** PostgreSQL usually returns rows as they were inserted, so a test that adds them in
+  the expected order passes without any `ORDER BY`. Insert the link rows with the greater id first.
+- **A "top N" or "the most popular" list needs a database of its own** (`CreateEmptyDatabase`, passed as `connectionString`): rows of
+  other tests push the test's own out of the list.
+- **A concurrency test needs a wider window.** Two calls started together rarely overlap where it matters, and the test passes
+  without the lock too. Hold one of them at the critical point with an interceptor (`SaveChangesInterceptor`, `DbCommandInterceptor`),
+  let the other one run, and check once that the test fails without the lock.
+- **Changing a signed-in user during a test** (an unverified e-mail, a lost role): set `SecurityStampValidatorOptions.ValidationInterval`
+  to zero, and the claims are read anew for each request (`PackageVisibilityTests`). It also hides a clash on the request's `DbContext`
+  (`PROJECT_CONTEXT.md` → "Blazor"), because the user is loaded before the page: test signed-in pages with the default interval too.
+- **What only a real socket shows** (a slow or broken upload, an aborted connection): `factory.UseKestrel(0)` and
+  `factory.StartServer()`, then the address from `IServerAddressesFeature` (`SlowUploadTests`).
+- **Headers of MCP answers** need a request of protocol `2026-07-28` (`AgentApiContractTests.Rpc`). For an older client the answer
+  starts before the tool runs, so a header set by the tool never leaves.
+- **Script calls in a page test:** bUnit's `JSInterop.Invocations` groups them by identifier, not by time, and the page may be adding
+  one right now. Read them inside `Page.InvokeAsync`, and count what is new per identifier (`EditorTab`).
+
+## Linux check in a container
+
+CI and production run on Linux. What differs there shows without a push: paths with `\`, the case of file names, line endings, and
+files that exist only on this PC, because the container gets what is committed and nothing else:
+
+```bash
+git archive --format=tar HEAD | MSYS_NO_PATHCONV=1 docker run --rm -i mcr.microsoft.com/dotnet/sdk:10.0-alpine \
+  sh -c 'mkdir /src && cd /src && tar xf - && dotnet build && dotnet test QuestionsHub.UnitTests --no-build'
+```
+
+- **Pull the image first** (`docker pull`): the local `10.0-alpine` stays at the patch of the day it was downloaded, while CI takes
+  the newest one. `Qhub_ForgedLength_IsTruncatedByRuntime` fails on .NET before 10.0.16.
+- The integration tests need Docker inside the container, so they run in CI only.
+
+## Comparing two versions of the site
+
+For a change that must not alter what people see (a refactoring, a migration, a faster query): run both versions and compare every
+page. It finds what no test asks about.
+
+1. **One throwaway container, two databases.** Start `postgres:16-alpine` as in "Query times at production size", fill one database
+   from the dev database (`pg_dump … | docker exec -i … psql`), add the test users to it, one per role, and a token and an API key
+   for the APIs. Then `CREATE DATABASE new TEMPLATE old`: both versions see the same ids and passwords. Remove it with
+   `docker rm -f -v`. Never point a version under test at the dev database: it would migrate it.
+2. **Both versions published,** so that no build disturbs them: `git worktree add --detach <dir> main` for the old one, and
+   `dotnet publish QuestionsHub.Blazor -c Release -o <dir>` for each. Start each from its own folder: in Development it looks
+   for `../uploads/handouts` from there. Give each its own port and database, an empty Telegram token, and higher limits
+   (`RateLimits__IpAuthPerMinute`, `RateLimits__IpManagePerMinute`, `RateLimits__AgentReadPerMinute` and so on).
+3. **Ask for everything, as every kind of visitor:** all packages, their results and editor pages, questions, authors, filters, the
+   search with operators, exports, both APIs. Take the addresses from the database.
+4. **Compare the status, the redirect, the words, and the links, values, `disabled` and `selected` of the elements.** Drop what differs by
+   design: the port, antiforgery tokens, Blazor's comments (the component state), fingerprints in file names, the import map,
+   `b-…` attributes, trace ids; in an exported archive the date and the order of the files.
+5. **Group the differences by their form,** with numbers replaced: a hundred pages with one cause are then one line.
+6. **Prove that the comparison can fail.** Include a page that has to differ. Shuffle the link tables of the copy before cloning it, or a
+   list without an order looks sorted in both. A signed-in check that got the login page twice finds no difference either, so look for
+   something that only this user sees.
+
+**The same is the check of a rollback:** start the old version on the migrated database and compare it with itself on the old one,
+writes included: the old version must be able to save what its pages offer.
+
+**Other things worth comparing:**
+- **CSS after a clean-up:** the computed styles of every element (`getComputedStyle`), not screenshots. Skip the `--*` properties, allow
+  0.1 px, and keep the mouse away. If it must be screenshots, take them one at a time with animations off.
+- **A query's parameters:** when only the text that goes to PostgreSQL changes (the search parser), compare the strings that the old
+  and the new code send. It needs no database.
+- **Times:** Development logs every SQL statement, which slows a page with many of them down: start both versions with
+  `--Logging:LogLevel:Microsoft.EntityFrameworkCore.Database.Command=Warning`. From Windows a round trip to the container takes about
+  0.5 ms, on the containers' own network 0.1 ms, so a page with many small queries looks worse here than it is.
 
 ## Comparing a local page with the live one
 
@@ -365,6 +449,9 @@ EOF
 With only a handful of rows Postgres picks sequential scans whatever the indexes, so tiny tables prove
 nothing about indexes.
 
+One statement at a time is fine here. Many or parallel heavy queries belong on a throwaway copy (next section): the dev container
+has 768 MB, and when that runs out, the system kills a server process and the database restarts under everyone who uses it.
+
 ## Query times at production size
 
 The dev database is too small to show a slow query. The daily `.qhub` export of the site (`BACKUPS.md`)
@@ -383,7 +470,8 @@ holds everything the public pages count, and rebuilds a full-size database in un
 **Read the `JIT:` section at the end of `EXPLAIN ANALYZE`.** PostgreSQL compiles a query when its *estimated* cost passes
 100,000 (`jit_above_cost`) and optimises the compiled code fully above 500,000 (`jit_optimize_above_cost`), on every
 execution. A page can so become several times slower from one import to the next, with the same plan. The authors list
-went from 0.3 s to 2 s this way, 1.8 s of it JIT. The compose files set `jit=off`; a test container has it on.
+went from 0.3 s to 2 s this way, 1.8 s of it JIT. The compose files and the integration tests set `jit=off`; a plain
+`postgres` container has it on.
 
 ## Import job artifacts
 

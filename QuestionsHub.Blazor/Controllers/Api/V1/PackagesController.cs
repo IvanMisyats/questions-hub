@@ -9,6 +9,7 @@ using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure;
 using QuestionsHub.Blazor.Infrastructure.Api;
 using QuestionsHub.Blazor.Infrastructure.RateLimiting;
+using QuestionsHub.Blazor.Utils;
 
 namespace QuestionsHub.Blazor.Controllers.Api.V1;
 
@@ -23,9 +24,6 @@ public class PackagesController : ControllerBase
     private readonly PackageListService _packageListService;
     private readonly IDbContextFactory<QuestionsHubDbContext> _dbContextFactory;
     private readonly IConfiguration _configuration;
-
-    private static readonly PackageAccessContext AnonymousContext = new(
-        IsAdmin: false, IsEditor: false, HasVerifiedEmail: false, UserId: null);
 
     public PackagesController(
         PackageListService packageListService,
@@ -67,7 +65,7 @@ public class PackagesController : ControllerBase
             Page: page,
             PageSize: pageSize);
 
-        var result = await _packageListService.SearchPackages(filter, AnonymousContext);
+        var result = await _packageListService.SearchPackages(filter, PackageAccessContext.Anonymous);
         return Ok(result);
     }
 
@@ -83,22 +81,21 @@ public class PackagesController : ControllerBase
 
         var package = await context.Packages
             .AsNoTracking()
-            .Where(p => p.Id == id
-                        && p.Status == PackageStatus.Published
-                        && p.AccessLevel == PackageAccessLevel.All)
+            .Where(p => p.Id == id)
+            .Where(PackageAccessContext.Anonymous.GetListFilter())
             .Include(p => p.Tags)
             .Include(p => p.PackageEditors)
-            .Include(p => p.Tours.OrderBy(t => t.OrderIndex))
+            .Include(p => p.Tours.OrderBy(t => t.OrderIndex).ThenBy(t => t.Id))
                 .ThenInclude(t => t.Editors)
             .Include(p => p.Tours)
                 .ThenInclude(t => t.Blocks.OrderBy(b => b.OrderIndex))
                     .ThenInclude(b => b.Editors)
             .Include(p => p.Tours)
                 .ThenInclude(t => t.Blocks)
-                    .ThenInclude(b => b.Questions.OrderBy(q => q.OrderIndex))
+                    .ThenInclude(b => b.Questions.OrderBy(q => q.OrderIndex).ThenBy(q => q.Id))
                         .ThenInclude(q => q.Authors)
             .Include(p => p.Tours)
-                .ThenInclude(t => t.Questions.OrderBy(q => q.OrderIndex))
+                .ThenInclude(t => t.Questions.OrderBy(q => q.OrderIndex).ThenBy(q => q.Id))
                     .ThenInclude(q => q.Authors)
             .AsSplitQuery()
             .FirstOrDefaultAsync();
@@ -132,8 +129,7 @@ public class PackagesController : ControllerBase
             _ => "global"
         };
 
-        var tours = package.Tours
-            .OrderBy(t => t.OrderIndex)
+        var tours = TourOrdering.InOrder(package.Tours)
             .Select(t => MapTourToDto(t, siteBaseUrl))
             .ToList();
 
@@ -176,7 +172,7 @@ public class PackagesController : ControllerBase
         // Questions directly on the tour (not in any block)
         var directQuestions = tour.Questions
             .Where(q => q.BlockId == null)
-            .OrderBy(q => q.OrderIndex)
+            .OrderBy(q => q.OrderIndex).ThenBy(q => q.Id)
             .Select(q => MapQuestionToDto(q, siteBaseUrl))
             .ToList();
 
@@ -200,7 +196,7 @@ public class PackagesController : ControllerBase
             .ToList();
 
         var questions = block.Questions
-            .OrderBy(q => q.OrderIndex)
+            .OrderBy(q => q.OrderIndex).ThenBy(q => q.Id)
             .Select(q => MapQuestionToDto(q, siteBaseUrl))
             .ToList();
 

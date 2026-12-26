@@ -36,7 +36,6 @@ uploaded as JSON: see [Uploaded results](#uploaded-results).
 > `InvalidOperationException`. `LoadSource`/`DeleteSource` wrap their transaction in
 > `db.Database.CreateExecutionStrategy().ExecuteAsync(...)` (same as `PackageDbImporter`) and
 > clear the change tracker at the start of each attempt so a retried delegate is re-entrant.
-> InMemory unit tests do **not** exercise the retrying strategy — this path needs a real-Postgres check.
 
 `PackageResultsService.AttachSource` validates the URL (`ResultsUrlParser.Detect(url, packageType)`), rejects
 duplicates and Rating/OpenQuiz links on Своя гра packages. `LoadSource` (synchronous, triggered from the manage
@@ -120,7 +119,8 @@ the agent API or MCP. Reference: [RESULTS_UPLOAD.md](RESULTS_UPLOAD.md); the for
 Positional, in two independent groups:
 
 - **Regular**: i-th platform regular question ↔ i-th question of the package's `Regular` tours
-  (tours in ЩДК display order, questions by `OrderIndex`). Count mismatch ⇒ that source loads
+  (in the order of the package page, from `TourOrdering`: tours by position, questions block after block and by
+  position). Count mismatch ⇒ that source loads
   **standings only** + warning — stats are never misattached (safer than best-effort).
 - **Shoot-out**: mapped the same way onto `Shootout` tours when the platform provides such
   questions; degrades independently of the regular group. `NoAnswer` on a shoot-out question
@@ -133,16 +133,14 @@ Positional, in two independent groups:
 
 - **Agent API** (`/api/v1/manage/packages/{id}/results` and MCP): the same attach, synchronous load/reload, list and delete operations through `PackageResultsService`; see [API.md](API.md#tournament-results).
 
-- **Home page** (`Home.razor` + `home-filters.js`): each package card shows a stats bar-chart icon
+- **Home page** (`PackageList.razor` + `home-filters.js`): each package card shows a stats bar-chart icon
   (`Icon Name="bar-chart"`, tooltip «Є статистика») when the package has at least one loaded source
   (`LoadedAt != null && TeamsCount > 0` — same gate as the detail page's «Результати» button).
   The whole card links to the package page, so the icon can't be a nested `<a>`; instead it is a
   `.package-stats-link` span whose click is intercepted (`setupPackageCardClicks`, same mechanism
   as the tag badges) to navigate to the results page (`/package/{id}/results`).
   Computed as `PackageCardDto.HasResults` via an `EXISTS` on `ResultsSources` in
-  `PackageListService.SearchPackages`; also surfaced in the public list API (`hasResults`). The
-  card is rendered twice — server-side in the Razor and client-side in `renderPackageCard` — so
-  both templates must stay in sync.
+  `PackageListService.SearchPackages`; also surfaced in the public list API (`hasResults`).
 - **Package page** (`PackageDetail.razor`): header gets a primary «Результати» button
   (internal page, preferred) + secondary external icon links — a shared `PlatformIcon`
   component renders each platform's favicon (`wwwroot/images/platform-*`) or a generic
@@ -177,14 +175,15 @@ Positional, in two independent groups:
   (the summary stays). Over a single upload with its own places a line above the table says that the places here are by
   points and where the tournament's are. The page is `no-store` for signed-in users; integration tests check that another user and an
   anonymous visitor get none of it.
-- **Manage page** (`ManagePackageDetail.razor`, «Результати» card): a single URL field — the
+- **Manage page** (`PackageEditor/ResultsSources.razor`, the card «Результати» of the package editor): a single URL field — the
   platform is auto-detected from the link (`ResultsUrlParser.Detect`); different URL forms of
   one tournament (…/13098, …/13098/statistics, …/13098/tours) dedupe by external id.
   Synchronous load/reload with spinner, delete with confirmation, status line and mapping
   warnings per source; failed loads expose a collapsed «Технічні деталі помилки» section
   (`ResultsSource.LoadErrorDetail`, the stored exception text). An upload shows its title and provenance; it is
   reloaded and deleted here, but uploaded only through the agent API. Gated by `CanEditPackage`
-  (owner/admin).
+  (owner/admin). While the package has any source, its structure can't be changed, here or through the agent API: results
+  belong to questions by their place ([PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) → "EF Core and PostgreSQL", "Order").
 
 ## Debugging
 

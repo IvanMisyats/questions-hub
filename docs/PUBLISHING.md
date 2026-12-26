@@ -16,7 +16,7 @@ what they may ask for:
 |---|---|---|
 | Who | An admin, or the editor who owns the package | The same rights, narrowed by the token; `readWrite` scope |
 | From which status | Draft and archive | Draft only; an archived package is refused |
-| Telegram post | Always | `notify`, required |
+| Telegram post | When the package is open to everyone | `notify`, required |
 | Publish warnings | A dialog; «Опублікувати все одно» goes on | An error with the list; `ignoreWarnings` goes on |
 | Checks the version that was reviewed | No | `expectedVersion`, optional |
 | Already published | The page says so and shows the new state | Success, with `changed: false` |
@@ -34,9 +34,12 @@ Returning a package to the drafts, archiving it and changing its access level or
    - ЩДК: a package without questions, or each tour without questions.
    - Своя гра: a package without themes; a theme without a title; a theme that doesn't have 5 questions, unless it is a reserve theme; stages
      that look unintended ([SHVAGER_STAGES.md](SHVAGER_STAGES.md)).
-5. **The caches are cleared** after the commit. The package lists are read from the database, but the editors filter, the popular tags and
-   the 18+ tag are cached for an hour.
+5. **The caches are cleared** after the commit. The package lists are read from the database, but the editors and the tags that the
+   filters offer are cached for an hour ([AUTHENTICATION.md](AUTHENTICATION.md), "In code").
 6. **At most one Telegram post per publication**, and only after the commit.
+7. **The editor doesn't post a restricted package** (registered users or editors only): most of the channel's readers couldn't open the link. The
+   level that counts is the one in the database at that moment, not the one an old tab shows; the page says that nothing was posted. Opening the
+   package later posts nothing either: for a post, return it to the drafts and publish it again. An agent is asked for `notify` and gets what it chose.
 
 ## The Telegram post
 
@@ -45,7 +48,7 @@ throws; the outcome goes back to the caller:
 
 | Outcome | In the API | Meaning |
 |---|---|---|
-| — | `off` | No post was asked for, or nothing changed |
+| — | `off` | No post was asked for, or nothing changed. In the editor also: the package is restricted |
 | `Sent` | `sent` | Telegram accepted the message |
 | `NotConfigured` | `notConfigured` | The server has no bot token; no request was made |
 | `Failed` | `failed` | Telegram refused, or didn't answer within 10 seconds. The package is published, and after a timeout the message may still be there |
@@ -73,19 +76,24 @@ in the source code and fails on a new one.
 
 ## The editor page
 
-The page (`ManagePackageDetail.razor`) keeps the package in memory for as long as the tab is open. Meanwhile an agent, a results load or another tab may
+The page (`ManagePackageDetail.razor`, its bar with the status buttons is `PackageEditor/PackagePublication.razor`) keeps the package in memory for as long as the tab is open. Meanwhile an agent, a results load or another tab may
 change it, so the page writes only what was done in it:
 
 - **The package card** (title, description, preamble, access level, play dates) saves the fields that differ from what this tab loaded or last saved
   (`PackageCard`). It never writes the status or the publication date. An old tab can't turn a published package back into a draft, nor reopen
   one whose access was restricted.
+- **The forms of the tours, blocks and questions** work the same way (`TourForm`, `BlockForm`, `QuestionForm`): each saves the fields, and the list
+  of authors, that were edited in this tab (`LoadedForms`). A number is written only when it was edited in the form, and only if the package is a
+  ЩДК one with manual numbering in the database at that moment; otherwise the rest is saved and the form says why the number wasn't. No form writes a position, a
+  parent tour or block, or a tour's type, so a text saved in an old tab doesn't undo a move or a renumbering.
 - **The status buttons and the publication date** write only their own field, and the page changes only after the database did. A failure or a
   refusal leaves the page as it was, with a message next to the buttons.
-- **Unsaved edits survive**: after a failed save the next one writes them too, and they are carried over when the page reads the package
-  again (after a renumbering, for example).
-- **One save or reload of the card at a time** (`_cardLock`): otherwise an earlier save could end last and put older text back.
+- **Unsaved edits survive**: after a failed save the next one of the same form writes them too. Those of the package card are also carried over when
+  the page reads the package again (after a renumbering, for example); those of the other forms are lost then.
+- **One save of a form or reload at a time** (the lock in `EditorSession`): otherwise an earlier save could end last and put older text back.
 
-An old tab goes on showing the old values until it is reloaded, and of two edits of the same field the last one wins.
+An old tab goes on showing the old values until it is reloaded, and of two edits of the same field the last one wins. The structural actions
+(adding, deleting, moving) are applied to the state the database has: [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) → "The package editor".
 
 ## Where it is
 
@@ -96,23 +104,28 @@ An old tab goes on showing the old values until it is reloaded, and of two edits
 | Telegram | `Infrastructure/Telegram/TelegramNotificationService.cs` |
 | Agent layer: request body, scope, write budget, statuses, log line | `Infrastructure/AgentApi/AgentPackagePublisher.cs` |
 | REST, MCP | `ManagePackagesController.Publish`, `AgentMcpTools.PublishPackage` |
-| The editor's writes | `Infrastructure/PackageManagementService.cs` (`SavePackageCard`, `SetStatus`, `SetPublicationDate`), `Infrastructure/PackageCard.cs` |
+| The editor's status buttons, warnings dialog, publication date | `Components/PackageEditor/PackagePublication.razor` |
+| What a tab of the editor has, and its saves | `Infrastructure/EditorSession.cs` |
+| The editor's writes | `Infrastructure/PackageManagementService.cs` (card, status, date, forms, editors, tags, files), `Infrastructure/PackageStructureService.cs` (the structure), `Infrastructure/PackageCard.cs`, `TourForm.cs`, `BlockForm.cs`, `QuestionForm.cs`, `LoadedForms.cs` |
 
 ## Tests
 
 | Tests | Cover |
 |---|---|
-| `PublishWarningsTests`, `TelegramNotificationServiceTests` | Every warning; every outcome, the timeout |
+| `PublishWarningsTests`, `TelegramNotificationServiceTests`, `TelegramNotificationServicePostgresTests` | Every warning; the text of the post; every outcome, the timeout |
 | `PackagePublisherPostgresTests` | The rules, simultaneous calls, a change or deletion during the call, a lost acknowledgement, the order commit → caches → post |
 | `ManagePublishHttpTests`, `AgentMcpTests` | The contract over REST and MCP, the home page and its filters right after a publication |
-| `PackageManagementServiceTests`, `PackageStatusWritesTests` | What each of the editor's writes touches; who may set a status |
+| `PackageManagementServicePostgresTests`, `PackageCardTests`, `PackageStatusWritesTests` | What each of the editor's writes touches; who may set a status |
+| `EditorFormSavesPostgresTests`, `EditorFormsTests` | The forms of the tours, blocks and questions saved from an old tab: what is written, what is kept, ids of another package |
+| `EditorPage…PostgresTests` | The page itself: what each action does and says, in two tabs, and with results; the status buttons, the warnings dialog and which packages are posted to the channel (`EditorPagePublicationPostgresTests`), the package card (`EditorPageCardPostgresTests`) |
+| `EditorSessionTests`, `EditorSessionPostgresTests` | The state of a tab: reading again after a change, unsaved edits, two saves at a time |
 | `AgentApiReferenceTests` | The documented request and response are the real ones |
 
 No test can post to the channel: `QuestionsHubAppFactory` sets an empty token and a dummy channel, and its Telegram client has no network.
 Tests that need an answer from Telegram register a `TelegramStub`.
 
-The page itself has no automated tests. After a change there check in a browser: a tab opened before the package was published or changed elsewhere,
-edits that overlap a slow save (hold the package's row in another database session), a failed save, and a reload with an unsaved edit.
+The page tests have no browser. After a change of the status buttons or the forms check there that the focus stays where the user put it while a slow
+save runs (hold the package's row in another database session), and what the date inputs show after a refusal.
 
 ## Decisions
 
@@ -142,6 +155,7 @@ edits that overlap a slow save (hold the package's row in another database sessi
 - After a lost response the repeated call can't tell whether the first one posted (`changed: false`, `notification: "off"`): somebody has to look at the
   channel.
 - The editor's message for a busy package names an agent or a results load, although another click can hold the lock too.
-- The question editor writes all fields of a question back when a field loses focus, so an old tab can still overwrite an agent's edit of the same
-  question: keep the package's editor tab closed while an agent works.
-- Not there: a choice of the publication date, publishing without a post from the editor (the service takes the option), one summary post for a batch.
+- An old tab can still overwrite an agent's edit of the same field, and a list of authors, editors or tags is saved as a whole. Keep the package's
+  editor tab closed while an agent works.
+- Not there: a choice of the publication date, publishing an open package without a post from the editor (the service takes the option), one summary
+  post for a batch.

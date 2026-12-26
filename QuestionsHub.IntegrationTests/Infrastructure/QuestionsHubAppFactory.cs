@@ -26,13 +26,15 @@ public sealed class QuestionsHubAppFactory : WebApplicationFactory<Program>
     private readonly Action<IServiceCollection>? _configureServices;
 
     /// <param name="configureServices">Extra service registrations for this host only (e.g. fault-injecting interceptors).</param>
+    /// <param name="connectionString">A database of <see cref="PostgresFixture.CreateEmptyDatabase"/> instead of the shared one.</param>
     public QuestionsHubAppFactory(
         PostgresFixture database,
         IDictionary<string, string?>? settings = null,
-        Action<IServiceCollection>? configureServices = null)
+        Action<IServiceCollection>? configureServices = null,
+        string? connectionString = null)
     {
         _configureServices = configureServices;
-        _connectionString = database.ConnectionString
+        _connectionString = connectionString ?? database.ConnectionString
             ?? throw new InvalidOperationException("The test database is not running.");
 
         // Development resolves media to <current dir>/../uploads; startup requires the folder.

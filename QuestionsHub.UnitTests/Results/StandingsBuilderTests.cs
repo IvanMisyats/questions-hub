@@ -1,3 +1,4 @@
+using System.Globalization;
 using FluentAssertions;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure.Results;
@@ -18,7 +19,7 @@ public class StandingsBuilderTests
             {
                 Id = id,
                 OrderIndex = index,
-                Number = (index + 1).ToString(),
+                Number = (index + 1).ToString(CultureInfo.InvariantCulture),
                 Text = "т",
                 Answer = "в"
             });

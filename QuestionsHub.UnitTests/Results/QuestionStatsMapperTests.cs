@@ -1,3 +1,4 @@
+using System.Globalization;
 using FluentAssertions;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure.Results;
@@ -23,7 +24,7 @@ public class QuestionStatsMapperTests
                 {
                     Id = questionId++,
                     OrderIndex = i,
-                    Number = (i + 1).ToString(),
+                    Number = (i + 1).ToString(CultureInfo.InvariantCulture),
                     Text = "текст",
                     Answer = "відповідь"
                 });
@@ -52,7 +53,7 @@ public class QuestionStatsMapperTests
     private static List<PlatformQuestion> Regular(int count)
     {
         return Enumerable.Range(1, count)
-            .Select(n => new PlatformQuestion(n.ToString(), PlatformQuestionKind.Regular))
+            .Select(n => new PlatformQuestion(n.ToString(CultureInfo.InvariantCulture), PlatformQuestionKind.Regular))
             .ToList();
     }
 
@@ -76,6 +77,30 @@ public class QuestionStatsMapperTests
         mapping.Warnings.Should().BeEmpty();
         mapping.Teams.Should().ContainSingle().Which.ResultsByQuestion.Should().Equal(
             new Dictionary<int, int> { [1] = 1, [2] = 0, [3] = 0 });
+    }
+
+    [Fact]
+    public void Map_GoesByPosition_NotByNumber_AndBlockAfterBlock()
+    {
+        var package = BuildPackage((TourType.Regular, "1", 4), (TourType.Regular, "2", 2)); // Questions 1-4 and 5-6
+        var (first, second) = (package.Tours[0], package.Tours[1]);
+        (first.OrderIndex, second.OrderIndex) = (1, 0);
+        first.Blocks = [new Block { Id = 1, OrderIndex = 1 }, new Block { Id = 2, OrderIndex = 0 }];
+        // Block 1 has questions 1 and 2, block 2 has 3 and 4; the positions restart in each block
+        foreach (var (question, i) in first.Questions.Select((q, i) => (q, i)))
+        {
+            question.BlockId = i < 2 ? 1 : 2;
+            question.OrderIndex = i % 2;
+        }
+        // Six teams, the i-th took only the i-th question
+        var teams = Enumerable.Range(0, 6)
+            .Select(i => Team($"Команда {i}", Enumerable.Range(0, 6)
+                .Select(j => i == j ? PlatformAnswerState.Correct : PlatformAnswerState.Wrong).ToArray()))
+            .ToList();
+
+        var mapping = QuestionStatsMapper.Map(package, BuildResults(Regular(6), teams));
+
+        mapping.Teams.Select(t => t.ResultsByQuestion!.Single(r => r.Value == 1).Key).Should().Equal(5, 6, 3, 4, 1, 2);
     }
 
     [Fact]

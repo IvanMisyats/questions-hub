@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
@@ -191,7 +192,7 @@ public class UploadedResultsParserTests
     {
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
 
-        Parse(Minimal, root => root["played"] = new JsonObject { ["from"] = today.ToString("yyyy-MM-dd") }).Dates!.From.Should().Be(today);
+        Parse(Minimal, root => root["played"] = new JsonObject { ["from"] = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) }).Dates!.From.Should().Be(today);
     }
 
     [Fact]
@@ -473,7 +474,7 @@ public class UploadedResultsParserTests
         });
 
         results.Teams.Select(t => t.Name).Should().Equal("Команда А", "Команда В", "Команда Б");
-        results.Warnings.Any(w => w.StartsWith("Місця з джерела суперечать")).Should().Be(warned);
+        results.Warnings.Any(w => w.StartsWith("Місця з джерела суперечать", StringComparison.Ordinal)).Should().Be(warned);
     }
 
     [Fact]

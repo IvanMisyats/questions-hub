@@ -78,8 +78,6 @@ public sealed class FieldSet
         _values = new Dictionary<string, JsonElement>(values, StringComparer.OrdinalIgnoreCase);
     }
 
-    public IEnumerable<string> Keys => _values.Keys;
-
     /// <summary>Rejects keys outside <paramref name="allowed"/> (catches typos instead of silently ignoring them).</summary>
     public void EnsureOnly(params string[] allowed)
     {

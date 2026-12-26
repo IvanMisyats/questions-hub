@@ -43,5 +43,5 @@ public static class TrainingTimerLabels
         count.ToString(CultureInfo.InvariantCulture) + (count % 10 == 1 && count % 100 != 11 ? " спільним запитанням" : " спільними запитаннями");
 
     /// <summary>Points with their sign, as a Своя гра mark reads: «+30», «−30», «0».</summary>
-    public static string Signed(int points) => points > 0 ? "+" + Points(points) : Points(points);
+    public static string WithSign(int points) => points > 0 ? "+" + Points(points) : Points(points);
 }

@@ -1,0 +1,376 @@
+@inherits EditorPart
+@using QuestionsHub.Blazor.Utils
+@using MediaTarget = QuestionsHub.Blazor.Infrastructure.PackageManagementService.MediaTarget
+
+@inject PackageManagementService PackageManagement
+@inject PackageStructureService Structure
+@inject MediaService Media
+@inject AuthorService Authors
+@inject ILogger<QuestionDialog> Logger
+
+@*
+    The editor of the open question over the whole page. It is always on the page, also while no question is open: a file may
+    still be on its way when the user closes the dialog or goes to another question.
+*@
+
+@if (Session.OpenedQuestion is var (tour, question))
+{
+    var (previous, next) = (Neighbour(-1), Neighbour(1));
+    <div class="modal fade show d-block" tabindex="-1" style="background-color: rgba(0,0,0,0.5);">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">
+                        @if (Session.IsShvager)
+                        {
+                            <text>Запитання за @question.Number</text>
+                            <span class="text-muted">(@tour.ThemeDisplayName)</span>
+                        }
+                        else
+                        {
+                            <text>Запитання @question.Number</text>
+                            <span class="text-muted">(Тур @tour.Number)</span>
+                        }
+                    </h5>
+                    <div class="ms-auto me-3">
+                        <button class="btn btn-outline-secondary btn-sm me-1"
+                                @onclick="() => GoTo(-1)"
+                                disabled="@(previous == null)">
+                            <Icon Name="chevron-left" /> Попереднє
+                        </button>
+                        <button class="btn btn-outline-secondary btn-sm"
+                                @onclick="() => GoTo(1)"
+                                disabled="@(next == null)">
+                            Наступне <Icon Name="chevron-right" />
+                        </button>
+                        @if (next == null)
+                        {
+                            <button class="btn btn-outline-success btn-sm ms-1"
+                                    @onclick="CreateNext" disabled="@Session.HasResults"
+                                    title="@(Session.HasResults ? "До пакета додано результати: спершу видаліть їх" : Session.IsShvager ? "Створити нове запитання в цій темі" : "Створити нове запитання в цьому турі")">
+                                <Icon Name="plus" /> Створити наступне
+                            </button>
+                        }
+                    </div>
+                    <button type="button" class="btn-close" @onclick="Session.CloseQuestion"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-2">
+                        <div class="col-md-2">
+                            <label class="col-form-label">@(Session.IsShvager ? "Вартість" : "Номер")</label>
+                        </div>
+                        <div class="col-md-10">
+                            <input type="text" class="form-control" style="max-width: 100px;"
+                                   @bind="question.Number" @onblur="Save"
+                                   disabled="@(Session.IsShvager || Session.Package.NumberingMode != QuestionNumberingMode.Manual)" />
+                            @if (Session.IsShvager)
+                            {
+                                <small class="text-muted">Вартість призначається автоматично за позицією</small>
+                            }
+                            else if (Session.Package.NumberingMode != QuestionNumberingMode.Manual)
+                            {
+                                <small class="text-muted">Автоматична нумерація</small>
+                            }
+                        </div>
+                        <div class="col-md-2">
+                            <label class="col-form-label">Вказівка ведучому</label>
+                        </div>
+                        <div class="col-md-10">
+                            <textarea class="form-control auto-expand" placeholder="Інструкції для ведучого/організатора"
+                                      @bind="question.HostInstructions" @onblur="Save"></textarea>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="col-form-label">Роздатковий матеріал</label>
+                        </div>
+                        <div class="col-md-10">
+                            <div class="row g-2">
+                                <div class="col-md-6">
+                                    <textarea class="form-control auto-expand" placeholder="Текст роздаткового матеріалу"
+                                              @bind="question.HandoutText" @onblur="Save"></textarea>
+                                </div>
+                                <div class="col-md-6">
+                                    <QuestionFile Url="@question.HandoutUrl" Description="Роздатковий матеріал"
+                                                  IsUploading="_handout.IsUploading" Error="@_handout.Error" InputKey="_inputKey"
+                                                  OnSelected="e => Upload(e.File, MediaTarget.Handout)" OnDelete="() => DeleteFile(MediaTarget.Handout)" />
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="col-form-label">Текст запитання <span class="text-danger">*</span></label>
+                        </div>
+                        <div class="col-md-10">
+                            <textarea class="form-control auto-expand @(_noText ? "field-required-empty" : "")"
+                                      @bind="question.Text" @onblur="CheckAndSave"></textarea>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="col-form-label">Відповідь <span class="text-danger">*</span></label>
+                        </div>
+                        <div class="col-md-10">
+                            <textarea class="form-control auto-expand @(_noAnswer ? "field-required-empty" : "")"
+                                      @bind="question.Answer" @onblur="CheckAndSave"></textarea>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="col-form-label">Залік</label>
+                        </div>
+                        <div class="col-md-5">
+                            <textarea class="form-control auto-expand" placeholder="альтернативні відповіді"
+                                      @bind="question.AcceptedAnswers" @onblur="Save"></textarea>
+                        </div>
+                        <div class="col-md-2 text-end">
+                            <label class="col-form-label">Незалік</label>
+                        </div>
+                        <div class="col-md-3">
+                            <textarea class="form-control auto-expand"
+                                      @bind="question.RejectedAnswers" @onblur="Save"></textarea>
+                        </div>
+                        @if (Session.IsShvager)
+                        {
+                            <div class="col-md-2">
+                                <label class="col-form-label">Форма</label>
+                            </div>
+                            <div class="col-md-10">
+                                <textarea class="form-control auto-expand" placeholder="Форма відповіді, напр. «таку назву»"
+                                          @bind="question.AnswerForm" @onblur="Save"></textarea>
+                            </div>
+                        }
+                        <div class="col-md-2">
+                            <label class="col-form-label">Коментар</label>
+                        </div>
+                        <div class="col-md-10">
+                            <textarea class="form-control auto-expand"
+                                      @bind="question.Comment" @onblur="Save"></textarea>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="col-form-label">Ілюстрація</label>
+                        </div>
+                        <div class="col-md-10">
+                            <QuestionFile Url="@question.CommentAttachmentUrl" Description="Ілюстрація до коментаря"
+                                          IsUploading="_comment.IsUploading" Error="@_comment.Error" InputKey="_inputKey"
+                                          OnSelected="e => Upload(e.File, MediaTarget.Comment)" OnDelete="() => DeleteFile(MediaTarget.Comment)" />
+                        </div>
+                        <div class="col-md-2">
+                            <label class="col-form-label @(_noSource ? "text-danger" : "")">Джерело <span class="text-danger">*</span></label>
+                        </div>
+                        <div class="col-md-10">
+                            <textarea class="form-control auto-expand @(_noSource ? "field-required-empty" : "")" placeholder="Джерела інформації (кожне з нового рядка)"
+                                      @bind="question.Source" @onblur="CheckAndSave"></textarea>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="col-form-label @(_noAuthors ? "text-danger" : "")">Автори <span class="text-danger">*</span></label>
+                        </div>
+                        <div class="col-md-10">
+                            <div class="@(_noAuthors ? "author-selector-required-empty" : "")">
+                                <AuthorSelector SelectedAuthors="question.Authors"
+                                                OnSelectionChanged="CheckAndSave"
+                                                OnAuthorRemoved="author => Authors.TryDeleteAuthorIfOrphaned(author.Id)"
+                                                Placeholder="Введіть прізвище автора..." />
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    @if (_status != null)
+                    {
+                        <span class="text-muted me-auto">
+                            <Icon Name="check-circle" Class="me-1" />@_status
+                        </span>
+                    }
+                    <button type="button" class="btn btn-secondary" @onclick="Session.CloseQuestion">Закрити</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private const long MaxUploadSize = 100 * 1024 * 1024;
+
+    /// <summary>The question that the rest of this state is about; null while the dialog is closed.</summary>
+    private int? _questionId;
+
+    /// <summary>What became of the last save, in the footer.</summary>
+    private string? _status;
+
+    // Required fields that were empty when one of them last lost the focus
+    private bool _noText;
+    private bool _noAnswer;
+    private bool _noSource;
+    private bool _noAuthors;
+
+    private readonly FileState _handout = new();
+    private readonly FileState _comment = new();
+    private Guid _inputKey = Guid.NewGuid();
+
+    private sealed class FileState
+    {
+        public bool IsUploading { get; set; }
+        public string? Error { get; set; }
+    }
+
+    /// <summary>Another question was opened, by whatever part of the page, or the dialog was closed.</summary>
+    protected override void OnParametersSet()
+    {
+        var id = Session.OpenedQuestion?.Question.Id;
+        if (id == _questionId) return;
+
+        _questionId = id;
+        _status = null;
+        _handout.Error = null;
+        _comment.Error = null;
+        _inputKey = Guid.NewGuid();
+        CheckRequiredFields();
+    }
+
+    private void CheckRequiredFields()
+    {
+        if (Session.OpenedQuestion is not var (_, question)) return;
+
+        _noText = string.IsNullOrWhiteSpace(question.Text);
+        _noAnswer = string.IsNullOrWhiteSpace(question.Answer);
+        _noSource = string.IsNullOrWhiteSpace(question.Source);
+        _noAuthors = question.Authors.Count == 0;
+    }
+
+    /// <returns>Whether nothing is left to save.</returns>
+    private async Task<bool> Save()
+    {
+        if (Session.OpenedQuestion is not var (_, question)) return true;
+
+        (var success, _status) = await Session.SaveQuestion(question);
+        return success;
+    }
+
+    private Task CheckAndSave()
+    {
+        CheckRequiredFields();
+        return Save();
+    }
+
+    private async Task GoTo(int step)
+    {
+        await Save();
+
+        if (Neighbour(step) is { } question)
+            Session.OpenQuestion(question.Id);
+    }
+
+    /// <summary>
+    /// The question before (-1) or after (1) the open one: in its tour, or else the nearest one of the neighbouring tour.
+    /// Null when there is none.
+    /// </summary>
+    private Question? Neighbour(int step)
+    {
+        if (Session.OpenedQuestion is not var (tour, question)) return null;
+
+        var questions = TourOrdering.QuestionsInOrder(tour);
+        var index = questions.IndexOf(question) + step;
+        if (index >= 0 && index < questions.Count) return questions[index];
+
+        var tours = TourOrdering.InOrder(Session.Package.Tours);
+        if (tours.ElementAtOrDefault(tours.IndexOf(tour) + step) is not { } neighbour) return null;
+
+        var itsQuestions = TourOrdering.QuestionsInOrder(neighbour);
+        return step < 0 ? itsQuestions.LastOrDefault() : itsQuestions.FirstOrDefault();
+    }
+
+    /// <summary>Adds a question to the same block, or outside the blocks like the open one.</summary>
+    private async Task CreateNext()
+    {
+        if (Session.OpenedQuestion is not var (tour, question)) return;
+
+        // What can't be saved stays in the dialog: the new question makes the page read the package again
+        if (!await Save()) return;
+
+        await Session.AddQuestion(packageId => Structure.AddQuestion(packageId, tour.Id, question.BlockId));
+    }
+
+    #region Files
+
+    /// <summary>
+    /// Uploads a file for the question that is open now, and sets it there: the user may open another question, or change the
+    /// structure, while the file is being sent.
+    /// </summary>
+    private Task Upload(IBrowserFile file, MediaTarget target) => ChangeFile(target, "Медіа завантажено", async questionId =>
+    {
+        var (isValid, validationError) = Media.ValidateFile(file.Name, file.Size);
+        if (!isValid)
+            return validationError;
+
+        await using var stream = file.OpenReadStream(MaxUploadSize);
+        var upload = await Media.UploadAsync(stream, file.Name);
+        if (!upload.Success)
+            return upload.ErrorMessage ?? "Помилка завантаження";
+
+        var error = await SetFile(questionId, target, upload.RelativeUrl);
+        if (error != null)
+        {
+            await DeleteUnusedFile(upload.RelativeUrl);
+        }
+        return error;
+    });
+
+    private Task DeleteFile(MediaTarget target) => ChangeFile(target, "Медіа видалено", questionId => SetFile(questionId, target, null));
+
+    /// <summary>Runs a change of the open question's file and shows its outcome, in the dialog while the question is still open there.</summary>
+    /// <param name="change">Gets the id of the question; returns the error to show, or null.</param>
+    private async Task ChangeFile(MediaTarget target, string done, Func<int, Task<string?>> change)
+    {
+        if (Session.OpenedQuestion is not var (_, question)) return;
+
+        var state = target == MediaTarget.Handout ? _handout : _comment;
+        (state.IsUploading, state.Error) = (true, null);
+
+        string? error;
+        try
+        {
+            error = await change(question.Id);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Changing a file of question {QuestionId} in the editor failed", question.Id);
+            error = "Помилка збереження";
+        }
+
+        var isOpen = Session.OpenedQuestion?.Question.Id == question.Id;
+        (state.IsUploading, state.Error) = (false, isOpen ? error : null);
+        if (isOpen && error == null)
+            _status = done;
+        else if (!isOpen && error != null)
+            Session.Refusal = $"Файл запитання {question.Number} не змінено. {error}";
+    }
+
+    /// <summary>Saves the file of a question, shows it, and deletes the one it replaces unless another question uses it.</summary>
+    /// <returns>The error to show, or null.</returns>
+    private async Task<string?> SetFile(int questionId, MediaTarget target, string? url)
+    {
+        var result = await PackageManagement.SetMedia(Session.Package.Id, questionId, target, url);
+        if (!result.Success)
+            return result.ErrorMessage ?? "Помилка збереження";
+
+        if (Session.FindQuestion(questionId) is var (_, question))
+        {
+            if (target == MediaTarget.Handout)
+                question.HandoutUrl = url;
+            else
+                question.CommentAttachmentUrl = url;
+        }
+
+        await DeleteUnusedFile(result.PreviousUrl);
+        return null;
+    }
+
+    /// <summary>Deletes a file unless a question uses it. A failure only leaves it behind: whether the question was saved doesn't depend on it.</summary>
+    private async Task DeleteUnusedFile(string? url)
+    {
+        try
+        {
+            await Media.DeleteIfUnreferenced(url);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Deleting the unused file {Url} failed", url);
+        }
+    }
+
+    #endregion
+}

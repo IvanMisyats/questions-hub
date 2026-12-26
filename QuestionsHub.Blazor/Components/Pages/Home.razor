@@ -1,39 +1,31 @@
 @page "/"
-@using Microsoft.AspNetCore.WebUtilities
-@using QuestionsHub.Blazor.Domain
-@using QuestionsHub.Blazor.Infrastructure
-@using QuestionsHub.Blazor.Utils
+@using QuestionsHub.Blazor.Controllers
 @inject PackageListService PackageListService
 @inject TagService TagService
-@inject AccessControlService AccessControl
-@inject NavigationManager NavigationManager
 
 <PageTitle>База українських запитань</PageTitle>
 
 @* Hidden state for JavaScript *@
 <div id="page-state"
-     data-search="@_searchTerm"
-     data-editor-id="@_editorId"
+     data-search="@_filter.TitleSearch"
+     data-editor-id="@_filter.EditorId"
      data-editor-name="@_selectedEditorName"
-     data-tag-id="@_tagId"
+     data-tag-id="@_filter.TagId"
      data-tag-name="@_selectedTagName"
-     data-type="@_type"
-     data-sort="@_sortField"
-     data-dir="@_sortDir"
-     data-page="@CurrentPage"
-     data-total-pages="@_totalPages"
-     data-total-count="@_totalCount"
-     data-has-filters="@((!string.IsNullOrEmpty(_searchTerm) || _editorId.HasValue || _tagId.HasValue).ToString().ToLowerInvariant())"
+     data-type="@_filter.Type"
+     data-sort="@_filter.SortField"
+     data-dir="@_filter.SortDir"
+     data-page="@_filter.Page"
      style="display:none;"></div>
 
 <div class="container-fluid">
     @* Game-type tabs *@
     <ul class="nav nav-tabs mb-3" id="type-tabs">
         <li class="nav-item">
-            <a class="nav-link @(_type == PackageType.Www ? "active" : "")" href="/">@PackageType.Www.DisplayName()</a>
+            <a class="nav-link @(_filter.Type == PackageType.Www ? "active" : "")" href="/">@PackageType.Www.DisplayName()</a>
         </li>
         <li class="nav-item">
-            <a class="nav-link @(_type == PackageType.Shvager ? "active" : "")" href="/?type=shvager">@PackageType.Shvager.DisplayName()</a>
+            <a class="nav-link @(_filter.Type == PackageType.Shvager ? "active" : "")" href="/?type=shvager">@PackageType.Shvager.DisplayName()</a>
         </li>
     </ul>
 
@@ -47,7 +39,7 @@
                 {
                     var tag = _popularTags[i];
                     <button type="button"
-                            class="btn btn-sm rounded-pill tag-filter-btn @(_tagId == tag.Id ? "tag-active" : "tag-default") @(i >= 10 ? "tag-hidden" : "")"
+                            class="btn btn-sm rounded-pill tag-filter-btn @(_filter.TagId == tag.Id ? "tag-active" : "tag-default") @(i >= 10 ? "tag-hidden" : "")"
                             data-tag-id="@tag.Id"
                             data-tag-name="@tag.Name"
                             data-tag-index="@i">
@@ -60,7 +52,7 @@
                         +@(_popularTags.Count - 10) ще
                     </button>
                 }
-                @if (_tagId.HasValue)
+                @if (_filter.TagId.HasValue)
                 {
                     <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill" id="clear-tag-btn">
                         <Icon Name="close" Class="me-1" /> Скинути
@@ -92,7 +84,7 @@
                            id="package-search"
                            name="package-search"
                            placeholder="Назва пакету..."
-                           value="@_searchTerm"
+                           value="@_filter.TitleSearch"
                            autocomplete="off">
                 </div>
             </div>
@@ -104,7 +96,7 @@
                     <button type="button"
                             id="editor-dropdown-btn"
                             class="form-select text-start dropdown-toggle"
-                            data-editor-id="@_editorId"
+                            data-editor-id="@_filter.EditorId"
                             data-editor-name="@_selectedEditorName">
                         <span class="text-truncate">@_selectedEditorName</span>
                     </button>
@@ -129,11 +121,11 @@
                 <label for="sort-select" class="form-label small text-muted mb-1">Сортування</label>
                 <div class="input-group">
                     <select class="form-select" id="sort-select">
-                        <option value="PublicationDate" selected="@(_sortField == PackageSortField.PublicationDate)">За датою публікації</option>
-                        <option value="PlayedFrom" selected="@(_sortField == PackageSortField.PlayedFrom)">За датою гри</option>
+                        <option value="PublicationDate" selected="@(_filter.SortField == PackageSortField.PublicationDate)">За датою публікації</option>
+                        <option value="PlayedFrom" selected="@(_filter.SortField == PackageSortField.PlayedFrom)">За датою гри</option>
                     </select>
-                    <button type="button" class="btn btn-outline-secondary" id="sort-dir-btn" title="@(_sortDir == SortDirection.Desc ? "Спадання" : "Зростання")">
-                        @if (_sortDir == SortDirection.Desc)
+                    <button type="button" class="btn btn-outline-secondary" id="sort-dir-btn" title="@(_filter.SortDir == SortDirection.Desc ? "Спадання" : "Зростання")">
+                        @if (_filter.SortDir == SortDirection.Desc)
                         {
                             <Icon Name="sort-down" />
                         }
@@ -149,258 +141,53 @@
 
     </div>
 
-    @* Results header *@
-    <div id="results-header" class="d-flex justify-content-between align-items-center mb-4">
-        <h4 class="mb-0">
-            @if (!string.IsNullOrEmpty(_searchTerm) || _editorId.HasValue)
-            {
-                <span>Знайдено <strong id="packages-count">@_totalCount</strong> пакетів</span>
-            }
-            else
-            {
-                <span>Пакетів на сайті <strong id="packages-count">@_totalCount</strong></span>
-            }
-        </h4>
-    </div>
-
-    @* Package list *@
-    <div id="packages-section">
-        @if (_packages.Count == 0)
-        {
-            <div id="no-results">
-                @if (!string.IsNullOrEmpty(_searchTerm) || _editorId.HasValue)
-                {
-                    <div class="alert alert-info">
-                        <p class="mb-2">За вашим запитом нічого не знайдено.</p>
-                        <a href="/" class="btn btn-sm btn-outline-primary" id="reset-filters-btn">Скинути фільтри</a>
-                    </div>
-                }
-                else
-                {
-                    <p>Поки немає пакетів. Слідкуйте за оновленнями.</p>
-                }
-            </div>
-        }
-        else
-        {
-            <div id="packages-container" class="row row-cols-1 row-cols-md-2 row-cols-lg-3 g-4">
-                @foreach (var package in _packages)
-                {
-                    <div class="col">
-                        <a href="/package/@package.Id" class="text-decoration-none text-reset">
-                            <div class="card h-100 package-card">
-                                <div class="card-body">
-                                    <h5 class="card-title">@package.Title</h5>
-                                    <p class="card-text text-muted mb-2">
-                                        <small>
-                                            <PackageTypeBadge Type="package.Type" Class="me-1" />
-                                            @if (package.Type == PackageType.Shvager)
-                                            {
-                                                <strong>@package.ToursCount</strong><span> тем · </span>
-                                            }
-                                            <strong>@package.QuestionsCount</strong> запитань
-                                            @{ var playedPeriod = PlayedPeriodFormatter.Format(package.PlayedFrom, package.PlayedTo); }
-                                            @if (!string.IsNullOrEmpty(playedPeriod))
-                                            {
-                                                <span> · @playedPeriod</span>
-                                            }
-                                            @if (package.HasResults)
-                                            {
-                                                <span class="package-stats-link ms-1" data-package-id="@package.Id" role="link" title="Є статистика" aria-label="Є статистика">
-                                                    <Icon Name="bar-chart" Class="text-warning" />
-                                                </span>
-                                            }
-                                        </small>
-                                    </p>
-                                    @if (package.PublicationDate.HasValue)
-                                    {
-                                        <p class="card-text text-muted mb-2">
-                                            <small>
-                                                <strong>Опубліковано:</strong> <span data-utc="@package.PublicationDate.Value.ToString("o")"></span>
-                                            </small>
-                                        </p>
-                                    }
-                                    @if (!string.IsNullOrEmpty(package.Description))
-                                    {
-                                        <p class="card-text small">@package.Description</p>
-                                    }
-                                    @if (package.Editors.Any())
-                                    {
-                                        <p class="card-text">
-                                            <small class="text-muted">
-                                                <strong>Редактори:</strong>
-                                                @for (var i = 0; i < package.Editors.Count; i++)
-                                                {
-                                                    var editor = package.Editors[i];
-                                                    @(" ")<a href="/editor/@editor.Id" class="text-muted">@editor.FullName</a>@(i < package.Editors.Count - 1 ? " ·" : "")
-                                                }
-                                            </small>
-                                        </p>
-                                    }                                    @if (package.Tags.Any())
-                                    {
-                                        <div class="d-flex flex-wrap gap-1 mt-2">
-                                            @foreach (var tag in package.Tags)
-                                            {
-                                                <span class="badge rounded-pill bg-primary package-tag" data-tag-id="@tag.Id">@tag.Name</span>
-                                            }
-                                        </div>
-                                    }                                </div>
-                            </div>
-                        </a>
-                    </div>
-                }
-            </div>
-
-            <div id="pagination-container">
-                <Pagination CurrentPage="CurrentPage" TotalPages="_totalPages" BaseUrl="@("/" + _paginationBaseUrl)" PageQueryName="page" JsIntercepted="true" />
-            </div>
-        }
+    @* The number of packages, the cards and the pager; home-filters.js replaces the content *@
+    <div id="package-list">
+        <PackageList Filter="_filter" />
     </div>
 </div>
 
 <script src="@Assets["home-filters.js"]"></script>
 
 @code {
-    private const int PageSize = 24;
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = null!;
 
-    // Query parameters - page is handled by JS now, not route parameter
-    [SupplyParameterFromQuery(Name = "search")]
-    public string? SearchParam { get; set; }
-
-    [SupplyParameterFromQuery(Name = "editor")]
-    public int? EditorParam { get; set; }
-
-    [SupplyParameterFromQuery(Name = "tag")]
-    public int? TagParam { get; set; }
-
-    [SupplyParameterFromQuery(Name = "type")]
-    public string? TypeParam { get; set; }
-
-    [SupplyParameterFromQuery(Name = "sort")]
-    public string? SortParam { get; set; }
-
-    [SupplyParameterFromQuery(Name = "dir")]
-    public string? DirParam { get; set; }
-
-    [SupplyParameterFromQuery(Name = "page")]
-    public int? PageParam { get; set; }
-
-    // State
-    private List<PackageCardDto> _packages = [];
-    private int _totalCount;
-    private int _totalPages;
-    private string? _searchTerm;
-    private int? _editorId;
+    private PackageListFilter _filter = new();
+    private PackageAccessContext _accessContext = PackageAccessContext.Anonymous;
     private string _selectedEditorName = "Всі редактори";
-    private int? _tagId;
     private string _selectedTagName = "";
     private List<TagBriefDto>? _popularTags;
-    private PackageType _type = PackageType.Www;
-    private PackageSortField _sortField = PackageSortField.PublicationDate;
-    private SortDirection _sortDir = SortDirection.Desc;
-    private string _paginationBaseUrl = "";
-
-    private int CurrentPage => PageParam.HasValue && PageParam.Value >= 1 ? PageParam.Value : 1;
 
     protected override async Task OnInitializedAsync()
     {
-        ParseQueryParameters();
+        // Before the first await: PackageList is created there and loads once, with the filter it gets then
+        _filter = PackageListQuery.Parse(HttpContext.Request.Query);
+
+        // From the claims: AccessControlService reads the user with the request's DbContext, and PackageList does that at the
+        // same time as this page loads its filters
+        _accessContext = HttpContext.User.ToAccessContext();
         await LoadSelectedEditorName();
         await LoadPopularTags();
-        BuildPaginationBaseUrl();
-        await LoadPackages();
-    }
-
-    private void ParseQueryParameters()
-    {
-        _searchTerm = SearchParam;
-        _editorId = EditorParam;
-        _tagId = TagParam;
-
-        // Active game-type tab (default: Що?Де?Коли?)
-        _type = Enum.TryParse<PackageType>(TypeParam, ignoreCase: true, out var type) && Enum.IsDefined(type)
-            ? type
-            : PackageType.Www;
-
-        // Parse sort field
-        if (!string.IsNullOrEmpty(SortParam) &&
-            Enum.TryParse<PackageSortField>(SortParam, ignoreCase: true, out var sortField))
-        {
-            _sortField = sortField;
-        }
-
-        // Parse sort direction
-        if (!string.IsNullOrEmpty(DirParam) &&
-            Enum.TryParse<SortDirection>(DirParam, ignoreCase: true, out var sortDir))
-        {
-            _sortDir = sortDir;
-        }
     }
 
     private async Task LoadSelectedEditorName()
     {
-        if (_editorId.HasValue)
+        if (_filter.EditorId.HasValue)
         {
-            var editor = await PackageListService.GetEditorById(_editorId.Value);
+            var editor = await PackageListService.GetEditorById(_filter.EditorId.Value, _accessContext);
             _selectedEditorName = editor?.FullName ?? "Всі редактори";
         }
     }
 
-    private void BuildPaginationBaseUrl()
-    {
-        var queryParams = new List<string>();
-
-        if (_type != PackageType.Www)
-            queryParams.Add("type=shvager");
-
-        if (!string.IsNullOrEmpty(_searchTerm))
-            queryParams.Add($"search={Uri.EscapeDataString(_searchTerm)}");
-
-        if (_editorId.HasValue)
-            queryParams.Add($"editor={_editorId.Value}");
-
-        if (_tagId.HasValue)
-            queryParams.Add($"tag={_tagId.Value}");
-
-        if (_sortField != PackageSortField.PublicationDate)
-            queryParams.Add($"sort={_sortField}");
-
-        if (_sortDir != SortDirection.Desc)
-            queryParams.Add($"dir={_sortDir}");
-
-        _paginationBaseUrl = queryParams.Count > 0 ? $"?{string.Join("&", queryParams)}" : "";
-    }
-
-    private async Task LoadPackages()
-    {
-        var accessContext = await AccessControl.GetPackageAccessContext();
-
-        var filter = new PackageListFilter(
-            TitleSearch: _searchTerm,
-            EditorId: _editorId,
-            TagId: _tagId,
-            Type: _type,
-            SortField: _sortField,
-            SortDir: _sortDir,
-            Page: CurrentPage,
-            PageSize: PageSize
-        );
-
-        var result = await PackageListService.SearchPackages(filter, accessContext);
-
-        _packages = result.Packages;
-        _totalCount = result.TotalCount;
-        _totalPages = result.TotalPages;
-    }
-
     private async Task LoadPopularTags()
     {
-        _popularTags = await TagService.GetPopularPublished(type: _type);
+        _popularTags = await TagService.GetPopularPublished(_accessContext, type: _filter.Type);
 
-        // Resolve selected tag name from popular tags or DB
-        if (_tagId.HasValue && _popularTags != null)
+        // Only a tag that the visitor is offered has a name here
+        if (_filter.TagId.HasValue && _popularTags != null)
         {
-            var selectedTag = _popularTags.FirstOrDefault(t => t.Id == _tagId.Value);
+            var selectedTag = _popularTags.FirstOrDefault(t => t.Id == _filter.TagId.Value);
             _selectedTagName = selectedTag?.Name ?? "";
         }
     }

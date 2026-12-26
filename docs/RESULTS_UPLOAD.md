@@ -25,8 +25,8 @@ There are no parsers for concrete formats, on the site or in this repo.
 
 ## Uploading a table
 
-1. **Finish the package's structure first.** Any attached source blocks structural changesets of the agent API, and tour sums
-   and answers are matched to the package by position.
+1. **Finish the package's structure first.** Any attached source blocks structural changes, by the agent API and in the
+   editor, and tour sums and answers are matched to the package by position.
 2. **Convert** each standings table to its own JSON. The title names the tournament **and** the standings («…, перша ліга»,
    «…, загальний залік»): visitors choose a table by it. Leave captains and players out.
 3. **Show the mapping to the user** (package, which column became what, the first rows) and wait for an OK. Standings alone
@@ -64,7 +64,7 @@ What must hold:
 - **A reload reads the stored JSON under the lock.** Read earlier, it could overwrite a replacement committed meanwhile.
 - After the source row is inserted, an upload can't be cancelled: a client that disconnects must not leave a source without rows.
 - The write creates each `TeamResult` field by field inside a retried delegate (`EnableRetryOnFailure`): a new field has to be added
-  there too, or it is lost silently. In-memory tests don't run the retry strategy, the Postgres tests do.
+  there too, or it is lost silently.
 - Without `questions` the mapper isn't called: it would warn that 0 questions don't match the package.
 - `playDatesFilled` in the response tells the agent that the package itself changed (its `version` too). It is true for any
   platform's load that filled the empty dates, and always false in a list.
@@ -174,8 +174,8 @@ delete dialog names the table by its title and says that the site can't fetch it
 - **A wrong table on the page**: compare `ResultsSource.RawPayload` with the source first. The page shows the JSON's numbers as
   they are.
 - **Fixtures** use made-up teams and tournaments. Never commit a real table.
-- **Tests**: `UploadedResultsParserTests` (one per refusal and per warning), `PackageResultsServiceTests`, `StandingsBuilderTests`,
-  `AgentResultsTests`; in the running app `UploadedResultsPostgresTests` (retries, races, failed saves), `UploadedResultsPageTests`,
+- **Tests**: `UploadedResultsParserTests` (one per refusal and per warning), `PackageResultsServicePostgresTests`, `StandingsBuilderTests`,
+  `AgentResultsPostgresTests`; in the running app `UploadedResultsPostgresTests` (retries, races, failed saves), `UploadedResultsPageTests`,
   `ManageResultsHttpTests` and `AgentMcpTests`.
 
 ## Known limitations

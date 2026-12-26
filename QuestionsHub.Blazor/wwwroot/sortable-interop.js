@@ -1,39 +1,17 @@
-﻿// Sortable.js interop for Blazor
+// Sortable.js interop for Blazor: the package editor's lists of tours, blocks and questions.
+// A drag tells the page what was moved and after which item it was put, never the order of a list: the page may be older than
+// the database, and the server puts the item there in the order the database has.
 window.sortableInterop = {
     instances: {},
 
-    // Helper: Collect full question order for a container (tour or block)
-    collectQuestionOrder: function (container) {
-        const items = container.querySelectorAll('.list-group-item[data-question-id]');
-        const result = [];
-        items.forEach(item => {
-            result.push({
-                questionId: parseInt(item.dataset.questionId),
-                blockId: container.dataset.blockId ? parseInt(container.dataset.blockId) : null
-            });
-        });
-        return result;
-    },
-
-    // Helper: Collect all question orders for a tour (across all blocks if any)
-    collectTourQuestionOrder: function (tourId) {
-        // Find all question containers for this tour
-        const containers = document.querySelectorAll(`[data-tour-id="${tourId}"]`);
-        const result = [];
-
-        containers.forEach(container => {
-            const items = container.querySelectorAll('.list-group-item[data-question-id]');
-            const blockId = container.dataset.blockId ? parseInt(container.dataset.blockId) : null;
-
-            items.forEach(item => {
-                result.push({
-                    questionId: parseInt(item.dataset.questionId),
-                    blockId: blockId
-                });
-            });
-        });
-
-        return result;
+    // Helper: The id (a data attribute) of the item before this one; null when it is the first. The hint that an empty list
+    // shows has no id.
+    previousId: function (item, name) {
+        let previous = item.previousElementSibling;
+        while (previous && !previous.dataset[name]) {
+            previous = previous.previousElementSibling;
+        }
+        return previous ? parseInt(previous.dataset[name]) : null;
     },
 
     // Helper: Put the dragged item back where Blazor rendered it. Blazor moves its own elements when it renders the saved
@@ -46,14 +24,45 @@ window.sortableInterop = {
 
     // Helper: Make the element sortable, unless it already is. The page asks for all its lists after every save, and
     // destroying any instance breaks a drag in progress in any list: Sortable.js keeps the drag in shared variables.
-    create: function (key, element, options) {
-        const existing = this.instances[key];
+    // onMove gets the event of a drag that moved something, and returns the page's method and its arguments.
+    create: function (elementId, dotNetRef, options, onMove) {
+        const element = document.getElementById(elementId);
+        if (!element) {
+            console.warn('List not found:', elementId);
+            return;
+        }
+
+        // Check if Sortable is available
+        if (typeof Sortable === 'undefined') {
+            console.error('SortableJS library not loaded');
+            return;
+        }
+
+        const existing = this.instances[elementId];
         if (existing?.el === element) {
             return;
         }
 
         existing?.destroy();
-        this.instances[key] = new Sortable(element, options);
+        this.instances[elementId] = new Sortable(element, {
+            animation: 150,
+            ghostClass: 'sortable-ghost',
+            chosenClass: 'sortable-chosen',
+            dragClass: 'sortable-drag',
+            forceFallback: true,  // Use JS-based drag instead of native HTML5
+            ...options,
+            onEnd: evt => {
+                // Skip if the item is where it was. Not by evt.newIndex: when the only item of a list is dragged out and back, it
+                // counts the image under the cursor too
+                if (evt.from === evt.to && evt.from.children[evt.oldIndex] === evt.item) {
+                    return;
+                }
+
+                const [method, ...args] = onMove(evt);
+                this.undoDrag(evt);
+                this.save(dotNetRef, method, ...args);
+            }
+        });
     },
 
     // Helper: Save a move. No other drag starts until the page shows it: rendering would move the items under the drag.
@@ -67,213 +76,32 @@ window.sortableInterop = {
 
     // Initialize sortable for tours
     initToursSortable: function (elementId, dotNetRef) {
-        const element = document.getElementById(elementId);
-        if (!element) {
-            console.warn('Tours container not found:', elementId);
-            return;
-        }
-
-        // Check if Sortable is available
-        if (typeof Sortable === 'undefined') {
-            console.error('SortableJS library not loaded');
-            return;
-        }
-
-        this.create(elementId, element, {
-            animation: 150,
+        this.create(elementId, dotNetRef, {
             handle: '.tour-drag-handle',
-            ghostClass: 'sortable-ghost',
-            chosenClass: 'sortable-chosen',
-            dragClass: 'sortable-drag',
-            draggable: '.accordion-item',
-            forceFallback: true,  // Use JS-based drag instead of native HTML5
-            onEnd: function (evt) {
-                // Skip if no actual movement happened
-                if (evt.oldIndex === evt.newIndex) {
-                    return;
-                }
-
-                const tourId = parseInt(evt.item.dataset.tourId);
-                const previous = evt.item.previousElementSibling;
-                const afterTourId = previous ? parseInt(previous.dataset.tourId) : null;
-
-                window.sortableInterop.undoDrag(evt);
-
-                window.sortableInterop.save(dotNetRef, 'OnTourMoved', tourId, afterTourId);
-            }
-        });
+            draggable: '.accordion-item'
+        }, evt => ['OnTourMoved', parseInt(evt.item.dataset.tourId), this.previousId(evt.item, 'tourId')]);
     },
 
     // Initialize sortable for blocks in a tour (supports dragging between tours)
-    initBlocksSortable: function (elementId, tourId, dotNetRef) {
-        const element = document.getElementById(elementId);
-        if (!element) {
-            console.warn('Blocks container not found:', elementId);
-            return;
-        }
-
-        // Check if Sortable is available
-        if (typeof Sortable === 'undefined') {
-            console.error('SortableJS library not loaded');
-            return;
-        }
-
-        const instanceKey = `blocks_${elementId}`;
-
-        this.create(instanceKey, element, {
+    initBlocksSortable: function (elementId, dotNetRef) {
+        this.create(elementId, dotNetRef, {
             group: 'blocks', // Allow dragging between tours
-            animation: 150,
             handle: '.block-drag-handle',
-            ghostClass: 'sortable-ghost',
-            chosenClass: 'sortable-chosen',
-            dragClass: 'sortable-drag',
             draggable: '.block-item',
-            emptyInsertThreshold: 20,
-            forceFallback: true,
-            onEnd: function (evt) {
-                // Skip if no actual movement happened
-                if (evt.from === evt.to && evt.oldIndex === evt.newIndex) {
-                    return;
-                }
-
-                const blockId = parseInt(evt.item.dataset.blockId);
-                const fromTourId = parseInt(evt.from.dataset.tourId);
-                const toTourId = parseInt(evt.to.dataset.tourId);
-                const newIndex = evt.newIndex;
-
-                // Collect block order for target tour - only direct children with .block-item class
-                const toTourBlockIds = Array.from(evt.to.querySelectorAll(':scope > .block-item[data-block-id]'))
-                    .map(el => parseInt(el.dataset.blockId));
-
-                window.sortableInterop.undoDrag(evt);
-
-                if (fromTourId !== toTourId) {
-                    // Block moved between tours
-                    window.sortableInterop.save(dotNetRef, 'OnBlockMovedBetweenTours', blockId, fromTourId, toTourId, newIndex);
-                } else {
-                    // Reordering within same tour
-                    window.sortableInterop.save(dotNetRef, 'OnBlocksReordered', tourId, toTourBlockIds);
-                }
-            }
-        });
+            emptyInsertThreshold: 20
+        }, evt => ['OnBlockMoved', parseInt(evt.item.dataset.blockId), parseInt(evt.to.dataset.tourId), this.previousId(evt.item, 'blockId')]);
     },
 
-    // Initialize sortable for questions in a tour (without blocks)
-    initQuestionsSortable: function (elementId, tourId, dotNetRef) {
-        const element = document.getElementById(elementId);
-        if (!element) {
-            console.warn('Questions container not found:', elementId);
-            return;
-        }
-
-        // Check if Sortable is available
-        if (typeof Sortable === 'undefined') {
-            console.error('SortableJS library not loaded');
-            return;
-        }
-
-        const instanceKey = `questions_${elementId}`;
-
-        this.create(instanceKey, element, {
+    // Initialize sortable for questions: of a tour without blocks, of a block, or those outside the blocks of a tour
+    initQuestionsSortable: function (elementId, dotNetRef) {
+        this.create(elementId, dotNetRef, {
             group: 'questions', // Allow dragging between tours/blocks
-            animation: 150,
             handle: '.question-drag-handle',
-            ghostClass: 'sortable-ghost',
-            chosenClass: 'sortable-chosen',
-            dragClass: 'sortable-drag',
             draggable: '.list-group-item[data-question-id]',
             filter: '.text-muted', // Exclude placeholder items
-            emptyInsertThreshold: 20,
-            forceFallback: true,
-            onAdd: function (evt) {
-                // Remove placeholder if it exists when an item is added
-                const placeholder = element.querySelector('.list-group-item.text-muted');
-                if (placeholder) {
-                    placeholder.style.display = 'none';
-                }
-            },
-            onEnd: function (evt) {
-                // Only process if dragging an actual question (has data-question-id)
-                if (!evt.item.dataset.questionId) return;
-
-                // Get source and target tour IDs
-                const fromTourId = parseInt(evt.from.dataset.tourId);
-                const toTourId = parseInt(evt.to.dataset.tourId);
-
-                // Collect full question order for affected tour(s)
-                const toTourOrder = window.sortableInterop.collectTourQuestionOrder(toTourId);
-
-                // If moving between tours, also collect source tour order
-                let fromTourOrder = null;
-                if (fromTourId !== toTourId) {
-                    fromTourOrder = window.sortableInterop.collectTourQuestionOrder(fromTourId);
-                }
-
-                window.sortableInterop.undoDrag(evt);
-
-                // Send full order to .NET
-                window.sortableInterop.save(dotNetRef, 'OnTourQuestionsReordered', toTourId, toTourOrder, fromTourId, fromTourOrder);
-            }
-        });
-    },
-
-    // Initialize sortable for questions in a block
-    initBlockQuestionsSortable: function (elementId, tourId, blockId, dotNetRef) {
-        const element = document.getElementById(elementId);
-        if (!element) {
-            console.warn('Block questions container not found:', elementId);
-            return;
-        }
-
-        // Check if Sortable is available
-        if (typeof Sortable === 'undefined') {
-            console.error('SortableJS library not loaded');
-            return;
-        }
-
-        const instanceKey = `blockquestions_${elementId}`;
-
-        this.create(instanceKey, element, {
-            group: 'questions', // Same group allows dragging between blocks and tours
-            animation: 150,
-            handle: '.question-drag-handle',
-            ghostClass: 'sortable-ghost',
-            chosenClass: 'sortable-chosen',
-            dragClass: 'sortable-drag',
-            draggable: '.list-group-item[data-question-id]',
-            filter: '.text-muted', // Exclude placeholder items
-            emptyInsertThreshold: 20, // Larger threshold for dropping into empty containers
-            forceFallback: true,
-            onAdd: function (evt) {
-                // Remove placeholder if it exists when an item is added
-                const placeholder = element.querySelector('.list-group-item.text-muted');
-                if (placeholder) {
-                    placeholder.style.display = 'none';
-                }
-            },
-            onEnd: function (evt) {
-                // Only process if dragging an actual question (has data-question-id)
-                if (!evt.item.dataset.questionId) return;
-
-                // Get source and target tour IDs
-                const fromTourId = parseInt(evt.from.dataset.tourId);
-                const toTourId = parseInt(evt.to.dataset.tourId);
-
-                // Collect full question order for affected tour(s)
-                const toTourOrder = window.sortableInterop.collectTourQuestionOrder(toTourId);
-
-                // If moving between tours, also collect source tour order
-                let fromTourOrder = null;
-                if (fromTourId !== toTourId) {
-                    fromTourOrder = window.sortableInterop.collectTourQuestionOrder(fromTourId);
-                }
-
-                window.sortableInterop.undoDrag(evt);
-
-                // Send full order to .NET
-                window.sortableInterop.save(dotNetRef, 'OnTourQuestionsReordered', toTourId, toTourOrder, fromTourId, fromTourOrder);
-            }
-        });
+            emptyInsertThreshold: 20 // Larger threshold for dropping into empty containers
+        }, evt => ['OnQuestionMoved', parseInt(evt.item.dataset.questionId), parseInt(evt.to.dataset.tourId),
+            evt.to.dataset.blockId ? parseInt(evt.to.dataset.blockId) : null, this.previousId(evt.item, 'questionId')]);
     },
 
     // Destroy all sortable instances
@@ -284,13 +112,5 @@ window.sortableInterop = {
             }
         }
         this.instances = {};
-    },
-
-    // Destroy specific instance
-    destroy: function (elementId) {
-        if (this.instances[elementId]) {
-            this.instances[elementId].destroy();
-            delete this.instances[elementId];
-        }
     }
 };

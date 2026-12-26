@@ -323,7 +323,10 @@ public class PackageResultsService(
         var package = await db.Packages
             .AsNoTracking()
             .Include(p => p.Tours)
+                .ThenInclude(t => t.Blocks)
+            .Include(p => p.Tours)
                 .ThenInclude(t => t.Questions)
+            .AsSplitQuery()
             .FirstAsync(p => p.Id == source.PackageId, cancellationToken);
 
         LoadedResults loaded;
@@ -359,12 +362,7 @@ public class PackageResultsService(
                 db.ChangeTracker.Clear();
                 await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
-                // Delete by id only — old rows carry heavy jsonb that RemoveRange doesn't need loaded
-                var oldTeamIds = await db.TeamResults
-                    .Where(t => t.ResultsSourceId == sourceId)
-                    .Select(t => t.Id)
-                    .ToListAsync(cancellationToken);
-                db.TeamResults.RemoveRange(oldTeamIds.Select(id => new TeamResult { Id = id, Name = "" }));
+                await db.TeamResults.Where(t => t.ResultsSourceId == sourceId).ExecuteDeleteAsync(cancellationToken);
 
                 // Fresh entities each attempt: a retried delegate must not re-add rows the cleared tracker forgot
                 foreach (var row in loaded.Rows)
@@ -471,18 +469,8 @@ public class PackageResultsService(
             db.ChangeTracker.Clear();
             await using var transaction = await db.Database.BeginTransactionAsync();
 
-            // Delete the team rows first and commit that, then the source. Doing both in one
-            // SaveChanges lets the source's FK cascade race the explicit team deletes (0-rows
-            // concurrency error on Postgres); ordering them also means we don't rely on the DB
-            // cascade, which the InMemory test provider doesn't emulate for stub deletes.
-            var teamIds = await db.TeamResults
-                .Where(t => t.ResultsSourceId == sourceId)
-                .Select(t => t.Id)
-                .ToListAsync();
-            db.TeamResults.RemoveRange(teamIds.Select(id => new TeamResult { Id = id, Name = "" }));
-            await db.SaveChangesAsync();
-
-            db.ResultsSources.Remove(new ResultsSource { Id = sourceId, Url = "" });
+            // The team rows go with the source (cascade), so the statistics count what the other sources have
+            await db.ResultsSources.Where(s => s.Id == sourceId).ExecuteDeleteAsync();
             await RecomputeQuestionStats(db, packageId.Value);
             await db.SaveChangesAsync();
             await transaction.CommitAsync();

@@ -16,8 +16,8 @@ using Xunit;
 namespace QuestionsHub.IntegrationTests;
 
 /// <summary>
-/// The lifecycle of an uploaded results table on real Postgres: the jsonb columns, the retrying execution strategy and
-/// the package lock, which InMemory tests can't exercise.
+/// The lifecycle of an uploaded results table: concurrent calls, a client that goes away, and faults of the database.
+/// What is stored of a table: <see cref="PackageResultsServicePostgresTests"/>.
 /// </summary>
 [Collection(IntegrationCollection.Name)]
 public sealed class UploadedResultsPostgresTests(PostgresFixture database)
@@ -168,6 +168,35 @@ public sealed class UploadedResultsPostgresTests(PostgresFixture database)
 
         (await With(factory, s => s.LoadSource(source.Id))).LoadError.Should().BeNull();
         (await Teams(factory, source.Id)).Should().BeEquivalentTo(teams, o => o.Excluding(t => t.Id), "the old JSON is still the stored one");
+    }
+
+    [SkippableFact]
+    public async Task FailedDelete_KeepsTheSource_ItsTeams_AndTheStatistics()
+    {
+        database.SkipIfUnavailable();
+        var commits = new FailingCommits();
+        await using var factory = Factory(commits);
+        var package = await TestData.CreatePackage(factory, null);
+        var source = await With(factory, s => s.UploadSource(package.Id, Table("Кубок")));
+        var teams = await Teams(factory, source.Id);
+        async Task<bool> Delete()
+        {
+            await With(factory, async s =>
+            {
+                await s.DeleteSource(source.Id);
+                return true;
+            });
+            return true;
+        }
+
+        commits.Next = new InvalidOperationException("The commit failed.");
+        await FluentActions.Awaiting(Delete).Should().ThrowAsync<InvalidOperationException>();
+
+        (await With(factory, s => s.GetSourcesForPackage(package.Id))).Should().ContainSingle(s => s.TeamsCount == 2);
+        (await Teams(factory, source.Id)).Should().BeEquivalentTo(teams);
+        (await Stats(factory, package.Id)).Should().HaveCount(3);
+        await Delete();
+        (await Stats(factory, package.Id)).Should().BeEmpty();
     }
 
     [SkippableFact]

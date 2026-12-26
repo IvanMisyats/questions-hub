@@ -199,8 +199,8 @@ Indexes: unique (QuestionId, UserId) (the lock rule, the question cascade); (Use
   Залік/Незалік applies to its part, an unnumbered Незалік to every part); otherwise no auto-approval.
 - `TrainingScore`: ЩДК counts taken questions of `Regular` tours only (warm-up and shoot-out are played, not scored).
   Своя гра sums +value and −value by the question's numeric value.
-- `TrainingOrder` (the order of play): ЩДК tours by `TourOrdering.ForDisplay` (warm-up first, shoot-out last),
-  questions by `OrderIndex`; Своя гра themes by `OrderIndex`, only `IsPlayableTheme` ones.
+- `TrainingOrder` (the order of play): the order of the package page (`TourOrdering`: by position, block after block); of a
+  Своя гра package only the `IsPlayableTheme` themes.
 
 ### `TrainingService`
 

@@ -85,8 +85,8 @@ public sealed class FavoritesPostgresTests(PostgresFixture database)
 
         using (var scope = factory.Services.CreateScope())
         {
-            var result = await scope.ServiceProvider.GetRequiredService<PackageManagementService>().DeleteTour(seeded.Tour2.Id);
-            result.Success.Should().BeTrue();
+            var result = await scope.ServiceProvider.GetRequiredService<PackageStructureService>().DeleteTour(seeded.Package.Id, seeded.Tour2.Id, [seeded.BlockQuestion.Id]);
+            result.Refusal.Should().BeNull();
         }
 
         var left = await FavoritesOf(factory, seeded.Package.Id);
@@ -107,8 +107,8 @@ public sealed class FavoritesPostgresTests(PostgresFixture database)
 
         using (var scope = factory.Services.CreateScope())
         {
-            var result = await scope.ServiceProvider.GetRequiredService<PackageManagementService>().DeleteQuestion(seeded.Question1.Id);
-            result.Success.Should().BeTrue();
+            var result = await scope.ServiceProvider.GetRequiredService<PackageStructureService>().DeleteQuestion(seeded.Package.Id, seeded.Question1.Id);
+            result.Refusal.Should().BeNull();
         }
 
         var left = await FavoritesOf(factory, seeded.Package.Id);

@@ -2,10 +2,10 @@ using System.Data;
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using QuestionsHub.Blazor.Controllers;
-using QuestionsHub.Blazor.Controllers.Api.Manage;
 using QuestionsHub.Blazor.Controllers.Api.V1;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
+using QuestionsHub.Blazor.Utils;
 
 namespace QuestionsHub.Blazor.Infrastructure.AgentApi;
 
@@ -14,9 +14,6 @@ namespace QuestionsHub.Blazor.Infrastructure.AgentApi;
 /// included), their editable tree with its version, and author/tag lookups. Anything outside the
 /// agent's rights reads as absent.
 /// </summary>
-/// <summary>Too many full-package reads are running; retry shortly (REST 503, MCP tool error).</summary>
-public sealed class AgentApiBusyException() : Exception("The server is busy reading other packages. Retry shortly.");
-
 public class AgentPackageReader(
     IDbContextFactory<QuestionsHubDbContext> dbContextFactory,
     AuthorService authorService,
@@ -32,12 +29,18 @@ public class AgentPackageReader(
     private static readonly TimeSpan GraphReadWait = TimeSpan.FromSeconds(10);
 
     /// <summary>Takes a slot of the full-graph read gate; release it with <see cref="ExitGraphRead"/>.</summary>
-    /// <exception cref="AgentApiBusyException">No slot became free within a few seconds.</exception>
+    /// <exception cref="AgentApiException">503: no slot became free within a few seconds.</exception>
     internal static async Task EnterGraphRead(CancellationToken ct)
     {
-        if (!await GraphReads.WaitAsync(GraphReadWait, ct))
-            throw new AgentApiBusyException();
+        if (!await TryEnterGraphRead(ct))
+            throw Busy();
     }
+
+    /// <summary><see cref="EnterGraphRead"/> for a caller that reports the refusal itself.</summary>
+    internal static Task<bool> TryEnterGraphRead(CancellationToken ct) => GraphReads.WaitAsync(GraphReadWait, ct);
+
+    /// <summary>Too many full-package reads or exports are running.</summary>
+    internal static AgentApiException Busy() => new(503, "The server is busy reading other packages. Retry shortly.", 5);
 
     internal static void ExitGraphRead() => GraphReads.Release();
 
@@ -68,7 +71,7 @@ public class AgentPackageReader(
         if (statusFilter != null)
             query = query.Where(p => p.Status == statusFilter);
         if (!string.IsNullOrWhiteSpace(search))
-            query = PackageListService.ApplyTitleFilter(query, search.Trim(), context);
+            query = PackageListService.ApplyTitleFilter(query, search.Trim());
 
         var totalCount = await query.CountAsync(ct);
 
@@ -119,7 +122,7 @@ public class AgentPackageReader(
     }
 
     /// <summary>The full editable tree of a package with its content version, or null outside the agent's rights.</summary>
-    /// <exception cref="AgentApiBusyException">Too many package graphs are being read right now.</exception>
+    /// <exception cref="AgentApiException">503: too many package graphs are being read right now.</exception>
     public async Task<ManagePackageDto?> GetPackage(ClaimsPrincipal agent, int id, CancellationToken ct = default)
     {
         await EnterGraphRead(ct);
@@ -155,8 +158,7 @@ public class AgentPackageReader(
             return (loaded, results);
         });
 
-        // EditablePackages already applied the rights; CanEditAsAgent is the in-memory twin, kept as
-        // a guard against the two drifting apart.
+        // EditablePackages already applied the rights; asked once more for the loaded package, as a guard.
         if (package == null || !agent.CanEditAsAgent(package))
             return null;
 
@@ -179,18 +181,12 @@ public class AgentPackageReader(
     }
 
     /// <summary>
-    /// Packages the principal may edit as an agent — the SQL form of <c>CanEditAsAgent</c>:
-    /// admin → all, editor → own; narrowed by the token's allowlist.
+    /// Packages the principal may edit as an agent — <c>CanEditAsAgent</c> for a query: what the user may edit
+    /// (<see cref="PackageAccessContext.GetEditFilter"/>), narrowed by the token's allowlist.
     /// </summary>
     internal static IQueryable<Package> EditablePackages(QuestionsHubDbContext context, ClaimsPrincipal agent)
     {
-        var query = context.Packages.AsNoTracking();
-
-        if (!agent.IsInRole("Admin"))
-        {
-            var userId = agent.GetUserId();
-            query = query.Where(p => p.OwnerId == userId);
-        }
+        var query = context.Packages.AsNoTracking().Where(agent.ToAccessContext().GetEditFilter());
 
         var allowlist = agent.GetPackageAllowlist();
         if (allowlist != null)
@@ -225,8 +221,7 @@ public class AgentPackageReader(
             q.Source,
             Authors(q.Authors));
 
-        var tours = package.Tours
-            .OrderBy(t => t.OrderIndex)
+        var tours = TourOrdering.InOrder(package.Tours)
             .Select(t => new ManageTourDto(
                 t.Id,
                 t.OrderIndex,

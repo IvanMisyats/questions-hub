@@ -17,12 +17,12 @@ public static class PackageLabels
 
     /// <summary>
     /// 1-based block numbers across the whole package (unnamed blocks show «Блок N»), keyed by block id.
-    /// <paramref name="toursInDisplayOrder"/> must be ordered like the page (<see cref="TourOrdering.ForDisplay"/>).
+    /// <paramref name="toursInOrder"/> must be ordered like the page (<see cref="TourOrdering.InOrder"/>).
     /// </summary>
-    public static Dictionary<int, int> BlockNumbers(IEnumerable<Tour> toursInDisplayOrder)
+    public static Dictionary<int, int> BlockNumbers(IEnumerable<Tour> toursInOrder)
     {
         var numbers = new Dictionary<int, int>();
-        foreach (var block in toursInDisplayOrder.SelectMany(t => t.Blocks.OrderBy(b => b.OrderIndex)))
+        foreach (var block in toursInOrder.SelectMany(t => t.Blocks.OrderBy(b => b.OrderIndex)))
             numbers[block.Id] = numbers.Count + 1;
 
         return numbers;

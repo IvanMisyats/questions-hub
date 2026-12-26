@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using Microsoft.EntityFrameworkCore;
 using QuestionsHub.Blazor.Domain;
 
 namespace QuestionsHub.Blazor.Infrastructure.AgentApi.Changesets;
@@ -51,7 +50,7 @@ public sealed class ChangeRecord
     /// Full content of a deleted entity (for recovery), frozen at deletion time but rendered at
     /// formatting time, so authors created by the same changeset get their real ids once saved.
     /// </summary>
-    public Func<Func<object, int, int?>, JsonNode>? Snapshot { get; init; }
+    public Func<JsonNode>? Snapshot { get; init; }
 }
 
 /// <summary>
@@ -78,25 +77,56 @@ public record ChangeDto(
 public static class ChangeFormatter
 {
     /// <summary>
-    /// Builds the diff. Entities still in the <see cref="EntityState.Added"/> state (dry run: never
-    /// saved) are reported without an id — providers differ in whether they pre-assign one.
+    /// Builds the diff. An entity of a dry run, never saved, is reported without an id
+    /// (<see cref="EntitySnapshots.SavedId"/>).
     /// </summary>
-    public static List<ChangeDto> ToDtos(IEnumerable<ChangeRecord> records, Package package, DbContext context)
-    {
-        int? Id(object entity, int id) => id > 0 && context.Entry(entity).State != EntityState.Added ? id : null;
-
-        return records.Select(r => new ChangeDto(
+    public static List<ChangeDto> ToDtos(IEnumerable<ChangeRecord> records, Package package) =>
+        FoldQuestionPositions(records.ToList()).Select(r => new ChangeDto(
                 r.OperationIndex,
                 r.Entity,
-                IdOf(r.Target, Id),
+                IdOf(r.Target),
                 r.FixedLabel ?? Label(r.Target, package),
                 r.Field,
-                ToNode(r.Before, Id),
-                ToNode(r.After, Id),
+                ToNode(r.Before),
+                ToNode(r.After),
                 r.Kind,
                 // Added entities: their final state (with ids once saved); deleted: as they were.
-                r.Kind == "added" ? EntitySnapshots.Of(r.Target, package, Id) : r.Snapshot?.Invoke(Id)))
+                r.Kind == "added" ? EntitySnapshots.Of(r.Target, package) : r.Snapshot?.Invoke()))
             .ToList();
+
+    /// <summary>
+    /// One entry per question for its position: from the one before the changeset to the one after it, or none
+    /// when they are equal. The engine records a step for every operation that renumbers the question in its container
+    /// (a block, or the tour outside blocks) and one for the final renumbering of the tour; the values in between were
+    /// never saved. The entry belongs to the last operation with a step, and is a side effect (no operation) when only
+    /// the final renumbering has one. That operation need not be the reason of the shift: the first one in a later block
+    /// takes all its questions from positions in the tour to positions in the block. A question deleted by the changeset
+    /// has no position after it: its entry ends with the position it was deleted with, the one in its snapshot.
+    /// </summary>
+    private static IEnumerable<ChangeRecord> FoldQuestionPositions(List<ChangeRecord> records)
+    {
+        var folded = new Dictionary<ChangeRecord, ChangeRecord?>(); // step → the entry in its place, null = none
+        var positions = records
+            .Where(r => r is { Entity: ChangeEntities.Question, Field: "orderIndex" })
+            .GroupBy(r => r.Target, ReferenceEqualityComparer.Instance);
+
+        foreach (var steps in positions.Select(g => g.ToList()))
+        {
+            foreach (var step in steps)
+                folded[step] = null;
+
+            var last = steps.FindLast(r => r.OperationIndex != null) ?? steps[^1];
+            if (!Equals(steps[0].Before, steps[^1].After))
+            {
+                folded[last] = new ChangeRecord
+                {
+                    OperationIndex = last.OperationIndex, Entity = last.Entity, Target = last.Target, Field = last.Field,
+                    Before = steps[0].Before, After = steps[^1].After, FixedLabel = last.FixedLabel
+                };
+            }
+        }
+
+        return records.Select(r => folded.GetValueOrDefault(r, r)).OfType<ChangeRecord>();
     }
 
     /// <summary>"Тур 2, запитання 14" / "Тема 3 «Річки», 40" / "Тур 1, блок «Назва»" / "Пакет".</summary>
@@ -132,16 +162,16 @@ public static class ChangeFormatter
     private static Tour? TourOf(Question question, Package package) =>
         package.Tours.FirstOrDefault(t => t.Questions.Contains(question));
 
-    private static int? IdOf(object target, Func<object, int, int?> id) => target switch
+    private static int? IdOf(object target) => target switch
     {
-        Package p => id(p, p.Id),
-        Tour t => id(t, t.Id),
-        Block b => id(b, b.Id),
-        Question q => id(q, q.Id),
+        Package p => EntitySnapshots.SavedId(p.Id),
+        Tour t => EntitySnapshots.SavedId(t.Id),
+        Block b => EntitySnapshots.SavedId(b.Id),
+        Question q => EntitySnapshots.SavedId(q.Id),
         _ => null
     };
 
-    private static JsonNode? ToNode(object? value, Func<object, int, int?> id) => value switch
+    private static JsonNode? ToNode(object? value) => value switch
     {
         null => null,
         JsonNode node => node.DeepClone(),
@@ -151,21 +181,21 @@ public static class ChangeFormatter
         DateOnly d => JsonValue.Create(d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)),
         QuestionLocation location => new JsonObject
         {
-            ["tourId"] = id(location.Tour, location.Tour.Id),
-            ["blockId"] = location.Block is { } block ? id(block, block.Id) : null,
+            ["tourId"] = EntitySnapshots.SavedId(location.Tour.Id),
+            ["blockId"] = location.Block is { } block ? EntitySnapshots.SavedId(block.Id) : null,
             ["position"] = location.Position
         },
         IEnumerable<Author> authors => new JsonArray(authors
             .Select(a => (JsonNode)new JsonObject
             {
-                ["id"] = id(a, a.Id),
+                ["id"] = EntitySnapshots.SavedId(a.Id),
                 ["name"] = a.FullName
             })
             .ToArray()),
         IEnumerable<Tag> tags => new JsonArray(tags
             .Select(t => (JsonNode)new JsonObject
             {
-                ["id"] = id(t, t.Id),
+                ["id"] = EntitySnapshots.SavedId(t.Id),
                 ["name"] = t.Name
             })
             .ToArray()),
@@ -179,15 +209,15 @@ public static class ChangeFormatter
 /// </summary>
 public static class EntitySnapshots
 {
-    /// <summary>Id resolver for entities that already exist in the database.</summary>
-    public static int? ExistingId(object entity, int id) => id > 0 ? id : null;
+    /// <summary>The id of an entity, or null while it has none: it stays 0 until the entity is saved.</summary>
+    public static int? SavedId(int id) => id > 0 ? id : null;
 
     /// <summary>
     /// Freezes a block that is about to be deleted: its fields and editors, and the questions it holds
     /// (<paramref name="questions"/>, in order). Those questions outlive the block (they return to the tour),
-    /// so their ids — like the editors' — are resolved when rendered: one created by this changeset has none yet.
+    /// so their ids — like the editors' — are read when rendered: one created by this changeset has none yet.
     /// </summary>
-    public static Func<Func<object, int, int?>, JsonNode> FreezeBlock(Block block, Tour tour, IEnumerable<Question> questions)
+    public static Func<JsonNode> FreezeBlock(Block block, Tour tour, IEnumerable<Question> questions)
     {
         var copy = new Block
         {
@@ -195,22 +225,22 @@ public static class EntitySnapshots
         };
         var tourId = tour.Id;
         var held = questions.ToList();
-        return id => Block(copy, ExistingId(tour, tourId), held.Select(q => id(q, q.Id)), Frozen(id));
+        return () => Block(copy, SavedId(tourId), held.Select(q => SavedId(q.Id)));
     }
 
     /// <summary>
     /// Freezes a question that is about to be deleted. Its content is copied now; author ids are
-    /// resolved when rendered (an author created by this changeset has no id until it is saved).
+    /// read when rendered (an author created by this changeset has no id until it is saved).
     /// </summary>
-    public static Func<Func<object, int, int?>, JsonNode> FreezeQuestion(Question question, Tour tour)
+    public static Func<JsonNode> FreezeQuestion(Question question, Tour tour)
     {
         var copy = CopyQuestion(question);
         var tourCopy = new Tour { Id = tour.Id, Number = tour.Number };
-        return id => Question(copy, tourCopy, Frozen(id));
+        return () => Question(copy, tourCopy);
     }
 
     /// <summary>Freezes a tour that is about to be deleted, with its blocks and the given questions.</summary>
-    public static Func<Func<object, int, int?>, JsonNode> FreezeTour(Tour tour, IEnumerable<Question> questions)
+    public static Func<JsonNode> FreezeTour(Tour tour, IEnumerable<Question> questions)
     {
         var copy = new Tour
         {
@@ -229,15 +259,8 @@ public static class EntitySnapshots
             }).ToList(),
             Questions = questions.Select(CopyQuestion).ToList()
         };
-        return id => Tour(copy, Frozen(id));
+        return () => Tour(copy);
     }
-
-    /// <summary>
-    /// The frozen copies are detached; only their authors and blocks are live entities whose ids may be pending
-    /// (a question can sit in a block created by this changeset). A block copy is detached and keeps its id.
-    /// </summary>
-    private static Func<object, int, int?> Frozen(Func<object, int, int?> id) =>
-        (entity, value) => entity is Author or Domain.Block ? id(entity, value) : ExistingId(entity, value);
 
     /// <summary>A copy that keeps the live <see cref="Question.Block"/>: the block's id is read when rendered.</summary>
     private static Question CopyQuestion(Question q) => new()
@@ -262,14 +285,14 @@ public static class EntitySnapshots
         Authors = q.Authors.ToList()
     };
 
-    public static JsonObject? Of(object target, Package package, Func<object, int, int?> id) => target switch
+    public static JsonObject? Of(object target, Package package) => target switch
     {
-        Question question => Question(question, package.Tours.FirstOrDefault(t => t.Questions.Contains(question)), id),
-        Tour tour => Tour(tour, id),
+        Question question => Question(question, package.Tours.FirstOrDefault(t => t.Questions.Contains(question))),
+        Tour tour => Tour(tour),
         Block block => package.Tours.FirstOrDefault(t => t.Blocks.Contains(block)) is { } tour
-            ? Block(block, id(tour, tour.Id),
-                tour.Questions.Where(q => q.Block == block).OrderBy(q => q.OrderIndex).Select(q => id(q, q.Id)), id)
-            : Block(block, block.TourId, [], id),
+            ? Block(block, SavedId(tour.Id),
+                tour.Questions.Where(q => q.Block == block).OrderBy(q => q.OrderIndex).ThenBy(q => q.Id).Select(q => SavedId(q.Id)))
+            : Block(block, block.TourId, []),
         _ => null
     };
 
@@ -277,23 +300,23 @@ public static class EntitySnapshots
     /// A block: its fields, editors and the ids of its questions in order (<c>questionIds</c>, not <c>questions</c>:
     /// the history UI reads a <c>questions</c> array as a tour's content).
     /// </summary>
-    public static JsonObject Block(Block block, int? tourId, IEnumerable<int?> questionIds, Func<object, int, int?> id) => new()
+    public static JsonObject Block(Block block, int? tourId, IEnumerable<int?> questionIds) => new()
     {
-        ["id"] = id(block, block.Id),
+        ["id"] = SavedId(block.Id),
         ["tourId"] = tourId,
         ["orderIndex"] = block.OrderIndex,
         ["name"] = block.Name,
         ["preamble"] = block.Preamble,
-        ["editors"] = Authors(block.Editors, id),
+        ["editors"] = Authors(block.Editors),
         ["questionIds"] = new JsonArray(questionIds.Select(questionId => (JsonNode?)JsonValue.Create(questionId)).ToArray())
     };
 
-    public static JsonObject Question(Question question, Tour? tour, Func<object, int, int?> id) => new()
+    public static JsonObject Question(Question question, Tour? tour) => new()
     {
-        ["id"] = id(question, question.Id),
-        ["tourId"] = tour != null ? id(tour, tour.Id) : question.TourId,
+        ["id"] = SavedId(question.Id),
+        ["tourId"] = tour != null ? SavedId(tour.Id) : question.TourId,
         // By reference: a block created by this changeset has no id until it is saved (BlockId is stale until then).
-        ["blockId"] = question.Block is { } block ? id(block, block.Id) : question.BlockId,
+        ["blockId"] = question.Block is { } block ? SavedId(block.Id) : question.BlockId,
         ["orderIndex"] = question.OrderIndex,
         ["number"] = question.Number,
         ["hostInstructions"] = question.HostInstructions,
@@ -307,12 +330,12 @@ public static class EntitySnapshots
         ["comment"] = question.Comment,
         ["commentAttachmentUrl"] = question.CommentAttachmentUrl,
         ["source"] = question.Source,
-        ["authors"] = Authors(question.Authors, id)
+        ["authors"] = Authors(question.Authors)
     };
 
-    public static JsonObject Tour(Tour tour, Func<object, int, int?> id) => new()
+    public static JsonObject Tour(Tour tour) => new()
     {
-        ["id"] = id(tour, tour.Id),
+        ["id"] = SavedId(tour.Id),
         ["orderIndex"] = tour.OrderIndex,
         ["number"] = tour.Number,
         ["type"] = AgentApi.AgentApiNames.Of(tour.Type),
@@ -320,20 +343,20 @@ public static class EntitySnapshots
         ["stage"] = tour.Stage,
         ["preamble"] = tour.Preamble,
         ["comment"] = tour.Comment,
-        ["editors"] = Authors(tour.Editors, id),
+        ["editors"] = Authors(tour.Editors),
         ["blocks"] = new JsonArray(tour.Blocks.OrderBy(b => b.OrderIndex).Select(b => (JsonNode)new JsonObject
         {
-            ["id"] = id(b, b.Id),
+            ["id"] = SavedId(b.Id),
             ["orderIndex"] = b.OrderIndex,
             ["name"] = b.Name,
             ["preamble"] = b.Preamble,
-            ["editors"] = Authors(b.Editors, id)
+            ["editors"] = Authors(b.Editors)
         }).ToArray()),
-        ["questions"] = new JsonArray(tour.Questions.OrderBy(q => q.OrderIndex)
-            .Select(q => (JsonNode)Question(q, tour, id)).ToArray())
+        ["questions"] = new JsonArray(tour.Questions.OrderBy(q => q.OrderIndex).ThenBy(q => q.Id)
+            .Select(q => (JsonNode)Question(q, tour)).ToArray())
     };
 
-    private static JsonArray Authors(IEnumerable<Author> authors, Func<object, int, int?> id) =>
+    private static JsonArray Authors(IEnumerable<Author> authors) =>
         new(authors.OrderBy(a => a.LastName).ThenBy(a => a.FirstName)
-            .Select(a => (JsonNode)new JsonObject { ["id"] = id(a, a.Id), ["name"] = a.FullName }).ToArray());
+            .Select(a => (JsonNode)new JsonObject { ["id"] = SavedId(a.Id), ["name"] = a.FullName }).ToArray());
 }

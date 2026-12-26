@@ -34,7 +34,7 @@ public enum SortDirection
 /// <param name="SortField">Field to sort by.</param>
 /// <param name="SortDir">Sort direction.</param>
 /// <param name="Page">1-based page number.</param>
-/// <param name="PageSize">Number of items per page.</param>
+/// <param name="PageSize">Number of items per page. The default is the page size of the home list.</param>
 public record PackageListFilter(
     string? TitleSearch = null,
     int? EditorId = null,
@@ -44,7 +44,11 @@ public record PackageListFilter(
     SortDirection SortDir = SortDirection.Desc,
     int Page = 1,
     int PageSize = 24
-);
+)
+{
+    /// <summary>True when the visitor narrowed the list down (the game type is a tab, not a filter).</summary>
+    public bool IsFiltered => !string.IsNullOrWhiteSpace(TitleSearch) || EditorId.HasValue || TagId.HasValue;
+}
 
 /// <summary>
 /// DTO for package card display on home page.

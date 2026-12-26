@@ -18,17 +18,6 @@ public partial class PackageParser
             .Select(line => line.Trim());
     }
 
-    /// <summary>
-    /// Splits text into non-empty, trimmed lines.
-    /// Use this when blank lines should be ignored (e.g., for structural parsing).
-    /// </summary>
-    private static IEnumerable<string> SplitIntoNonEmptyLines(string text)
-    {
-        return text.Split('\n')
-            .Select(line => line.Trim())
-            .Where(line => !string.IsNullOrWhiteSpace(line));
-    }
-
     private static string NormalizeText(string text)
     {
         return TextNormalizer.NormalizeWhitespaceAndDashes(text) ?? "";

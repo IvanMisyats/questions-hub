@@ -118,7 +118,7 @@ New enum `ResultsPlatform { Other = 0, Rating = 1, OpenQuiz = 2 }`.
 
 ### 2. Mapping (`Infrastructure/Results/QuestionStatsMapper.cs`)
 
-Package side: stat-eligible questions = questions of `TourType.Regular` tours in display order (tours by ЩДК sort, questions by `OrderIndex`), plus `TourType.Shootout` questions separately. Warm-up always excluded.
+Package side: stat-eligible questions = questions of `TourType.Regular` tours in the order of the package page (`TourOrdering`), plus `TourType.Shootout` questions separately. Warm-up always excluded.
 
 - **Rating**: mask index *i* → *i*-th regular question. Require `mask.Length == regularCount`, else standings-only + warning. Per char: `1`→1, `0`→0, `?`/`X`→omit from denominator (+warning for `?` — «нерозглянуті спірні»).
 - **OpenQuiz**: platform questions in play order; `Name == "0"` → skip (warm-up); int-parsed `Name > 100` → shoot-out group; rest → regular group. Each group maps positionally when counts match and degrades independently (regular mismatch ⇒ standings-only; shoot-out mismatch ⇒ regular-only + warning). Teams with zero answers overall are standings-only.

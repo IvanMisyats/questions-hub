@@ -1,0 +1,73 @@
+@inherits EditorPart
+@using QuestionsHub.Blazor.Utils
+
+@* The questions of a tour, of a block, or of a tour outside its blocks: one row for each, which opens the question. *@
+
+<div class="list-group @(IsSmall ? "mb-2" : "mb-3")" id="@Id" data-tour-id="@Tour.Id" data-block-id="@BlockId">
+    @if (Questions.Count == 0)
+    {
+        @ChildContent
+    }
+    @foreach (var question in Questions)
+    {
+        <div @key="question.Id" class="list-group-item list-group-item-action d-flex align-items-center gap-2@(IsSmall ? " py-1" : "")"
+             data-question-id="@question.Id">
+            @if (!Session.HasResults)
+            {
+                <span class="question-drag-handle flex-shrink-0" title="Перетягніть для зміни порядку">
+                    <Icon Name="drag" Size="@(IsSmall ? 14 : 16)" />
+                </span>
+            }
+            <span class="badge bg-primary flex-shrink-0">@question.Number</span>
+            <div class="flex-grow-1@(IsSmall ? " small" : "")" style="cursor: pointer; min-height: 1.5em;"
+                 @onclick="() => Session.OpenQuestion(question.Id)">
+                @if (string.IsNullOrWhiteSpace(question.Text))
+                {
+                    <span class="text-muted fst-italic">(порожнє запитання)</span>
+                }
+                else
+                {
+                    @question.Text
+                }
+            </div>
+            <button class="btn btn-danger flex-shrink-0 d-flex align-items-center justify-content-center"
+                    style="@(IsSmall ? "width: 20px; height: 20px; padding: 0; font-size: 1rem; line-height: 1;" : "width: 24px; height: 24px; padding: 0; font-size: 1.25rem; line-height: 1;")"
+                    @onclick="() => List.Delete(question)" disabled="@Session.HasResults"
+                    @onclick:stopPropagation="true"
+                    title="Видалити">×</button>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public required TourList List { get; set; }
+
+    [Parameter, EditorRequired]
+    public required Tour Tour { get; set; }
+
+    /// <summary>Null = the questions outside the blocks; in a tour without blocks these are all of them.</summary>
+    [Parameter]
+    public Block? Block { get; set; }
+
+    /// <summary>What the list says when it is empty.</summary>
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    private List<Question> Questions
+    {
+        get
+        {
+            var questions = TourOrdering.QuestionsInOrder(Tour);
+            return Tour.HasBlocks ? questions.Where(q => q.BlockId == Block?.Id).ToList() : questions;
+        }
+    }
+
+    /// <summary>In a tour with blocks the rows are smaller.</summary>
+    private bool IsSmall => Tour.HasBlocks;
+
+    private string Id => Block != null ? $"questions-block-{Block.Id}" : Tour.HasBlocks ? $"questions-orphan-{Tour.Id}" : $"questions-tour-{Tour.Id}";
+
+    /// <summary>For the drag script: empty outside the blocks, no attribute at all in a tour without blocks.</summary>
+    private string? BlockId => Block != null ? $"{Block.Id}" : Tour.HasBlocks ? "" : null;
+}

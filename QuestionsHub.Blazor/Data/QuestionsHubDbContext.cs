@@ -27,6 +27,15 @@ public class QuestionsHubDbContext(DbContextOptions<QuestionsHubDbContext> optio
     /// <summary>Unique index that makes changeset requests idempotent (violations mean "already applied").</summary>
     public const string PackageChangesetRequestIndex = "IX_PackageChangesets_TokenId_RequestId";
 
+    /// <summary>
+    /// What keeps two tours of a package, and two blocks or questions of a tour, from having the same position. Of the three
+    /// this model has the one of blocks only; the code is ready for a database that has them all.
+    /// </summary>
+    public static readonly IReadOnlySet<string> PositionConstraints = new HashSet<string>
+    {
+        "IX_Tours_PackageId_OrderIndex", "IX_Blocks_TourId_OrderIndex", "IX_Questions_TourId_OrderIndex"
+    };
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -256,7 +265,6 @@ public class QuestionsHubDbContext(DbContextOptions<QuestionsHubDbContext> optio
             entity.Property(j => j.Type).HasDefaultValue(PackageType.Www);
             entity.Property(j => j.InputFileName).IsRequired().HasMaxLength(500);
             entity.Property(j => j.InputFilePath).IsRequired().HasMaxLength(1000);
-            entity.Property(j => j.ConvertedFilePath).HasMaxLength(1000);
             entity.Property(j => j.CurrentStep).HasMaxLength(100);
             entity.Property(j => j.ErrorMessage).HasMaxLength(1000);
 

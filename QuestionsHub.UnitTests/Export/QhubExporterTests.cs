@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -98,6 +99,22 @@ public sealed class QhubExporterTests : IDisposable
         json.GetProperty("tags").EnumerateArray().Select(t => t.GetString()).Should().Equal("архів", "весна");
         json.GetProperty("tours")[0].GetProperty("editors").EnumerateArray().Select(e => e.GetString())
             .Should().Equal("Петро Шевченко", "Олена Коваленко");
+    }
+
+    [Fact]
+    public void Manifest_CarriesAStageOnlyWhereOneStarts()
+    {
+        var package = new Package
+        {
+            Title = "Своя гра", Type = PackageType.Shvager,
+            Tours = [new Tour { OrderIndex = 0, Number = "1", Stage = "Етап 1" }, new Tour { OrderIndex = 1, Number = "2" }]
+        };
+
+        var manifest = JsonNode.Parse(_exporter.BuildManifest(package).Json)!;
+
+        manifest["formatVersion"]!.GetValue<string>().Should().Be("1.3");
+        manifest["tours"]![0]!["stage"]!.GetValue<string>().Should().Be("Етап 1");
+        manifest["tours"]![1]!.AsObject().Should().NotContainKey("stage");
     }
 
     [Fact]

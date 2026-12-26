@@ -20,6 +20,7 @@ public static class AgentApiServiceExtensions
     {
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<PersonalAccessTokenService>();
+        services.AddSingleton<AgentWriteGuard>();
         services.AddScoped<Changesets.PackageChangesetService>();
         services.AddScoped<AgentPackageReader>();
         services.AddScoped<AgentResultsService>();
@@ -72,8 +73,8 @@ public static class AgentApiServiceExtensions
     /// <summary>
     /// Maps the MCP endpoint at <c>/mcp</c> with the same protection as the REST agent API: token
     /// scheme only (<see cref="AgentPolicies.Read"/>; changes also need the readWrite scope, checked by
-    /// the tool), per-IP admission and the per-token read budget (the write budget is enforced by the
-    /// changeset service).
+    /// the tool), per-IP admission and the per-token read budget (the services charge the write
+    /// budget).
     /// </summary>
     public static IEndpointRouteBuilder MapAgentMcp(this IEndpointRouteBuilder endpoints)
     {

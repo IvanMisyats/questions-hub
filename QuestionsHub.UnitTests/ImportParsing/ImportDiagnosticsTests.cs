@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Text.Json;
 using DocumentFormat.OpenXml;
@@ -37,7 +38,7 @@ public sealed class ImportDiagnosticsTests : IDisposable
         var result = await Extract(new
         {
             number,
-            questions = Enumerable.Range(0, 1000).Select(i => new { number = i.ToString() }).ToArray()
+            questions = Enumerable.Range(0, 1000).Select(i => new { number = i.ToString(CultureInfo.InvariantCulture) }).ToArray()
         });
         result.Tours[0].Number.Should().Be(number);
         result.TotalQuestions.Should().Be(1000);
@@ -120,7 +121,7 @@ public sealed class ImportDiagnosticsTests : IDisposable
     public void WarningLimit_PrependingAndAdding_KeepCountAndOrder()
     {
         var warnings = new ImportWarnings();
-        for (var i = 0; i < 510; i++) warnings.Add(i.ToString());
+        for (var i = 0; i < 510; i++) warnings.Add(i.ToString(CultureInfo.InvariantCulture));
         warnings.InsertRange(0, ["extract 1", "extract 2"]);
         warnings.Add("last");
         warnings.Should().HaveCount(501);

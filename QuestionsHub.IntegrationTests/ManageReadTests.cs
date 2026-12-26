@@ -4,10 +4,10 @@ using System.Net.Http.Json;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using QuestionsHub.Blazor.Controllers.Api.Manage;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure.AgentApi;
+using QuestionsHub.Blazor.Infrastructure;
 using QuestionsHub.IntegrationTests.Infrastructure;
 using Xunit;
 

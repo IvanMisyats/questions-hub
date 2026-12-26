@@ -80,9 +80,9 @@ Unit tests for the new branch (reorder within theme, reorder themes, 6+ question
 
 The page needs `Package.Type` (already loaded — the whole aggregate is fetched) and passes it down via component parameters.
 
-### 3. Home / browse (`Home.razor`, `home-filters.js`, `PackageListController`, `PackageListService`, `PackageListFilter`)
+### 3. Home / browse (`Home.razor`, `PackageList.razor`, `home-filters.js`, `PackageListQuery`, `PackageListController`, `PackageListService`, `PackageListFilter`)
 
-- `PackageListFilter` gets `PackageType? Type` (nullable — the internal API accepts `type` and returns both types when omitted; the home page always passes its active tab, and home-filters.js always sends `type`). Undefined enum values are coerced to null in the controller to keep the per-type caches bounded.
+- `PackageListFilter` gets `PackageType? Type` (nullable: null means both types, as in the public API; the home list always has one, the active tab). The editor filter's endpoint coerces undefined enum values to null to keep the per-type caches bounded.
 - `PackageCardDto` gets `PackageType Type` and `int TourCount` (for «N тем · M запитань» on Shvager cards).
 - `Home.razor`: tab strip above filters; active tab from `?type=`; counts, tag pills, and editor dropdown all scoped to the active type (editor dropdown and popular tags should be filtered by type to avoid dead filters).
 - `home-filters.js`: carry `type` through its query-string state.
@@ -195,5 +195,4 @@ Each phase is independently shippable (Shvager packages simply don’t exist unt
 
 - **`ManagePackageDetail.razor` is a 3175-line monolith** — the Shvager mode touches it throughout. Budget extra review/testing time in Phase 3; resist a full refactor mid-feature (extract small per-type helpers only).
 - **Bare-title theme detection** (2021 format) is heuristic. The «Теми:» anchor list makes it reliable for the provided samples; keep the fallback (title line + «10.» lookahead) conservative and prefer a warning + manual fix over misparsing. The import artifacts (`working/extracted.json`, replay via unit test) are the debugging loop.
-- **Doc drift**: `PACKAGE_IMPORT.md` describes an unimplemented LLM-normalization step, and `SEARCH.md` documents an outdated `SearchResult`; both get corrected in their phases.
 - **Deferred**: FTS-indexed theme titles/Форма (needs denormalization), play mode (int values would then earn a real column), remembering the home-tab choice client-side.

@@ -1,3 +1,4 @@
+using System.Globalization;
 using FluentAssertions;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure.Results;
@@ -10,44 +11,10 @@ public class ShvagerStatsMapperTests
 {
     private static readonly ShvagerSheet Sheet = ShvagerSheetParser.Parse(ResultsFixtures.Read("shvager_osin2026_kolo1.csv"));
 
-    /// <summary>
-    /// A Своя гра package built from the sheet itself: tour per theme, question per row (ids = 100·tour + value/10),
-    /// with the question part of the text only — as the site stores it.
-    /// </summary>
-    internal static Package PackageFor(ShvagerSheet sheet, Action<List<Tour>>? mutate = null)
-    {
-        var tours = sheet.Themes
-            .Select((theme, t) => new Tour
-            {
-                OrderIndex = t,
-                Number = (t + 1).ToString(),
-                Title = theme.Title,
-                Questions = theme.Questions
-                    .Select((q, i) => new Question
-                    {
-                        Id = (t + 1) * 100 + q.Value / 10,
-                        OrderIndex = i,
-                        Number = q.Value.ToString(),
-                        Text = QuestionPart(q.Text),
-                        Answer = "a"
-                    })
-                    .ToList()
-            })
-            .ToList();
-        mutate?.Invoke(tours);
-        return new Package { Title = "Пакет", Type = PackageType.Shvager, Tours = tours };
-    }
-
-    private static string QuestionPart(string sheetText)
-    {
-        var text = sheetText.Split("\nВідповідь")[0];
-        return text.Length > 4 && char.IsAsciiDigit(text[0]) ? text[4..] : text;
-    }
-
     [Fact]
     public void Map_ThePackageOfTheTab_MapsEveryQuestion_WithoutWarnings()
     {
-        var mapping = ShvagerStatsMapper.Map(PackageFor(Sheet), Sheet);
+        var mapping = ShvagerStatsMapper.Map(ShvagerPackages.For(Sheet), Sheet);
 
         mapping.MappedCount.Should().Be(40);
         mapping.Warnings.Should().BeEmpty();
@@ -58,7 +25,7 @@ public class ShvagerStatsMapperTests
     [Fact]
     public void Map_ReserveToursAfterTheThemes_AreIgnored()
     {
-        var package = PackageFor(Sheet, tours => tours.Add(new Tour
+        var package = ShvagerPackages.For(Sheet, tours => tours.Add(new Tour
         {
             OrderIndex = 8, Number = "9", Title = "ЗАПАС",
             Questions = [new Question { Id = 901, OrderIndex = 0, Number = "10-20", Text = "Резервне запитання", Answer = "a" }]
@@ -73,7 +40,7 @@ public class ShvagerStatsMapperTests
     [Fact]
     public void Map_Template_ARewrittenQuestionInAMatchingTheme_IsMappedByValue_WithAWarning()
     {
-        var package = PackageFor(Sheet, tours => tours[2].Questions[3].Text = "Зовсім інше формулювання запитання про серіал і пароль");
+        var package = ShvagerPackages.For(Sheet, tours => tours[2].Questions[3].Text = "Зовсім інше формулювання запитання про серіал і пароль");
 
         var mapping = ShvagerStatsMapper.Map(package, Sheet);
 
@@ -85,7 +52,7 @@ public class ShvagerStatsMapperTests
     public void Map_Template_AMostlyRewrittenTheme_IsNotMappedByValue()
     {
         // Two of five questions match: enough to pair the theme, not enough to trust its values
-        var package = PackageFor(Sheet, tours =>
+        var package = ShvagerPackages.For(Sheet, tours =>
         {
             foreach (var question in tours[2].Questions.Skip(2))
                 question.Text = "Зовсім інше формулювання запитання про серіал і пароль";
@@ -109,7 +76,7 @@ public class ShvagerStatsMapperTests
         {
             // The theme's other questions agree in text, one of them at another value, so nothing is attached by value alone
             var sheet = With(Sheet, template, [theme with { Questions = [theme.Questions[0] with { Text = sheetText }, .. theme.Questions.Skip(1)] }]);
-            var package = PackageFor(Sheet, tours =>
+            var package = ShvagerPackages.For(Sheet, tours =>
             {
                 tours.RemoveRange(1, 7);
                 tours[0].Questions[0].Text = weak;
@@ -127,7 +94,7 @@ public class ShvagerStatsMapperTests
     [Fact]
     public void Map_ThemesInAnotherOrder_ArePairedByText()
     {
-        var package = PackageFor(Sheet, tours => (tours[1].Questions, tours[2].Questions) = (tours[2].Questions, tours[1].Questions));
+        var package = ShvagerPackages.For(Sheet, tours => (tours[1].Questions, tours[2].Questions) = (tours[2].Questions, tours[1].Questions));
 
         var mapping = ShvagerStatsMapper.Map(package, Sheet);
 
@@ -138,7 +105,7 @@ public class ShvagerStatsMapperTests
     [Fact]
     public void Map_QuestionsAtOtherValues_ArePairedByText_AndCounted()
     {
-        var package = PackageFor(Sheet, tours =>
+        var package = ShvagerPackages.For(Sheet, tours =>
         {
             var q = tours[0].Questions;
             (q[0].Text, q[1].Text) = (q[1].Text, q[0].Text);
@@ -153,7 +120,7 @@ public class ShvagerStatsMapperTests
     [Fact]
     public void Map_AQuestionWithAMergedNumber_IsPairedByItsText()
     {
-        var package = PackageFor(Sheet, tours => tours[0].Questions[0].Number = "10-20");
+        var package = ShvagerPackages.For(Sheet, tours => tours[0].Questions[0].Number = "10-20");
 
         var mapping = ShvagerStatsMapper.Map(package, Sheet);
 
@@ -177,7 +144,7 @@ public class ShvagerStatsMapperTests
         var sheet = With(Sheet, template: true,
             [Sheet.Themes[0] with { Questions = Sheet.Themes[0].Questions.Select((q, i) => i < 3 ? q with { Text = "" } : q).ToList() }]);
 
-        var mapping = ShvagerStatsMapper.Map(PackageFor(Sheet), sheet);
+        var mapping = ShvagerStatsMapper.Map(ShvagerPackages.For(Sheet), sheet);
 
         mapping.QuestionIds.Should().Equal(101, 102, 103, 104, 105);
         mapping.Warnings.Should().BeEmpty();
@@ -188,14 +155,14 @@ public class ShvagerStatsMapperTests
     {
         var other = ShvagerSheetParser.Parse(ResultsFixtures.Read("shvager_osin2026_kolo3.csv"));
 
-        FluentActions.Invoking(() => ShvagerStatsMapper.Map(PackageFor(other), Sheet))
+        FluentActions.Invoking(() => ShvagerStatsMapper.Map(ShvagerPackages.For(other), Sheet))
             .Should().Throw<ResultsLoadException>().WithMessage("*не відповідає пакету*0 з 8 тем*");
     }
 
     [Fact]
     public void Map_ThemesThatThePackageDoesNotHave_AreReportedByNumber_NeverByTitle()
     {
-        var package = PackageFor(Sheet, tours => tours.RemoveRange(6, 2));
+        var package = ShvagerPackages.For(Sheet, tours => tours.RemoveRange(6, 2));
 
         var mapping = ShvagerStatsMapper.Map(package, Sheet);
 
@@ -207,7 +174,7 @@ public class ShvagerStatsMapperTests
     [Fact]
     public void Map_FewerThanHalfOfTheThemesInThePackage_IsRefused()
     {
-        ShvagerMapping MapTo(int tours) => ShvagerStatsMapper.Map(PackageFor(Sheet, all => all.RemoveRange(tours, 8 - tours)), Sheet);
+        ShvagerMapping MapTo(int tours) => ShvagerStatsMapper.Map(ShvagerPackages.For(Sheet, all => all.RemoveRange(tours, 8 - tours)), Sheet);
 
         MapTo(4).MappedCount.Should().Be(20);
         FluentActions.Invoking(() => MapTo(3)).Should().Throw<ResultsLoadException>().WithMessage("*лише 3 з 8 тем*");
@@ -219,8 +186,8 @@ public class ShvagerStatsMapperTests
     public void Map_OneTabOfAPackageMadeOfSeveral_MapsItsThemesOnly()
     {
         // The whole tournament in one package: this tab's themes come after another tab's
-        var other = PackageFor(ShvagerSheetParser.Parse(ResultsFixtures.Read("shvager_grid_text_in_a.csv"))).Tours;
-        var package = PackageFor(Grid);
+        var other = ShvagerPackages.For(ShvagerSheetParser.Parse(ResultsFixtures.Read("shvager_grid_text_in_a.csv"))).Tours;
+        var package = ShvagerPackages.For(Grid);
         foreach (var tour in other)
         {
             tour.OrderIndex -= 8;
@@ -239,7 +206,7 @@ public class ShvagerStatsMapperTests
     public void Map_AnotherEditionOfTheRound_MapsTheSharedQuestions_AndNeverByValue()
     {
         // In every theme two questions are replaced and the rest move two values down; the themes go in reverse order
-        var package = PackageFor(Grid, tours =>
+        var package = ShvagerPackages.For(Grid, tours =>
         {
             foreach (var tour in tours)
             {
@@ -267,7 +234,7 @@ public class ShvagerStatsMapperTests
     public void Map_AReplacedQuestionAtTheSameValue_IsLeftWithoutStats_OutsideTheTemplate()
     {
         // The theme's other four questions agree in text and value, and still it is another question
-        var package = PackageFor(Grid, tours => tours[2].Questions[3].Text = "Зовсім інше запитання про серіал і пароль");
+        var package = ShvagerPackages.For(Grid, tours => tours[2].Questions[3].Text = "Зовсім інше запитання про серіал і пароль");
 
         var mapping = ShvagerStatsMapper.Map(package, Grid);
 
@@ -283,7 +250,7 @@ public class ShvagerStatsMapperTests
         var sheet = With(Grid, template: false,
             [theme with { Questions = [.. theme.Questions.Take(4), theme.Questions[4] with { Text = theme.Questions[0].Text }] }, .. Grid.Themes.Skip(1)]);
 
-        var mapping = ShvagerStatsMapper.Map(PackageFor(Grid), sheet);
+        var mapping = ShvagerStatsMapper.Map(ShvagerPackages.For(Grid), sheet);
 
         mapping.QuestionIds.Take(5).Should().Equal(101, 102, 103, 104, null);
         mapping.QuestionIds.Where(id => id != null).Should().OnlyHaveUniqueItems();
@@ -292,7 +259,7 @@ public class ShvagerStatsMapperTests
     [Fact]
     public void Map_AThemeThatSharesOneQuestion_IsNotPaired()
     {
-        var package = PackageFor(Grid, tours =>
+        var package = ShvagerPackages.For(Grid, tours =>
         {
             for (var i = 1; i < 5; i++)
                 tours[4].Questions[i].Text = $"Нове запитання номер {i} про щось зовсім інше";
@@ -309,7 +276,7 @@ public class ShvagerStatsMapperTests
     {
         var copy = With(Grid, template: false, [Grid.Themes[0], .. Grid.Themes]);
 
-        var mapping = ShvagerStatsMapper.Map(PackageFor(Grid), copy);
+        var mapping = ShvagerStatsMapper.Map(ShvagerPackages.For(Grid), copy);
 
         // The first copy stands where the package has the theme
         mapping.QuestionIds.Take(10).Should().Equal(101, 102, 103, 104, 105, null, null, null, null, null);
@@ -321,7 +288,7 @@ public class ShvagerStatsMapperTests
     public void Map_ATourTwiceInThePackage_TheOneAtTheThemesPositionWins()
     {
         // The package's third tour repeats the texts of the second one
-        var package = PackageFor(Grid, tours => tours[2].Questions.Zip(tours[1].Questions).ToList().ForEach(q => q.First.Text = q.Second.Text));
+        var package = ShvagerPackages.For(Grid, tours => tours[2].Questions.Zip(tours[1].Questions).ToList().ForEach(q => q.First.Text = q.Second.Text));
 
         var mapping = ShvagerStatsMapper.Map(package, With(Grid, template: false, [Grid.Themes[0], Grid.Themes[3], Grid.Themes[1]]));
 
@@ -332,7 +299,7 @@ public class ShvagerStatsMapperTests
     public void Map_TwoToursShareQuestionsWithATheme_TheOneWithMoreWins()
     {
         // Tour 1 took two questions of theme 2; tour 2 still has the other three and those two
-        var package = PackageFor(Grid, tours =>
+        var package = ShvagerPackages.For(Grid, tours =>
         {
             tours[0].Questions[0].Text = tours[1].Questions[0].Text;
             tours[0].Questions[1].Text = tours[1].Questions[1].Text;
@@ -346,7 +313,7 @@ public class ShvagerStatsMapperTests
     [Fact]
     public void Map_AQuestionTwiceInATour_TheOneAtTheSameValueWins()
     {
-        var package = PackageFor(Grid, tours => tours[0].Questions[1].Text = tours[0].Questions[3].Text);
+        var package = ShvagerPackages.For(Grid, tours => tours[0].Questions[1].Text = tours[0].Questions[3].Text);
 
         ShvagerStatsMapper.Map(package, Grid).QuestionIds.Take(5).Should().Equal(101, null, 103, 104, 105);
     }
@@ -357,7 +324,7 @@ public class ShvagerStatsMapperTests
         var theme = Grid.Themes[1];
         var sheet = With(Grid, template: false, [Grid.Themes[0], theme with { Questions = [theme.Questions[2]] }]);
 
-        var mapping = ShvagerStatsMapper.Map(PackageFor(Grid), sheet);
+        var mapping = ShvagerStatsMapper.Map(ShvagerPackages.For(Grid), sheet);
 
         mapping.QuestionIds.Should().Equal(101, 102, 103, 104, 105, 203);
         mapping.Warnings.Should().BeEmpty();
@@ -371,7 +338,7 @@ public class ShvagerStatsMapperTests
         var rewritten = theme.Questions[0] with { Text = "Зовсім інше формулювання запитання про серіал і пароль" };
         var sheet = With(Sheet, template: true, [theme with { Questions = [.. theme.Questions, rewritten] }]);
 
-        var mapping = ShvagerStatsMapper.Map(PackageFor(Sheet), sheet);
+        var mapping = ShvagerStatsMapper.Map(ShvagerPackages.For(Sheet), sheet);
 
         mapping.QuestionIds.Should().Equal(101, 102, 103, 104, 105, null);
         mapping.Warnings.Should().ContainSingle().Which.Should().Contain("немає в пакеті: 1 (тема 1: 10)");
@@ -381,7 +348,7 @@ public class ShvagerStatsMapperTests
     public void Map_Template_ByValue_OnlyWhenTheThemesOtherValuesAgree()
     {
         // 10 and 20 are swapped in the package, so the value says nothing about the rewritten question for 50
-        var package = PackageFor(Sheet, tours =>
+        var package = ShvagerPackages.For(Sheet, tours =>
         {
             var q = tours[0].Questions;
             (q[0].Text, q[1].Text) = (q[1].Text, q[0].Text);
@@ -402,7 +369,7 @@ public class ShvagerStatsMapperTests
         var sheet = With(Sheet, template: true,
             [theme with { Questions = [.. theme.Questions.Take(4), theme.Questions[4] with { Text = theme.Questions[0].Text }] }]);
 
-        var mapping = ShvagerStatsMapper.Map(PackageFor(Sheet), sheet);
+        var mapping = ShvagerStatsMapper.Map(ShvagerPackages.For(Sheet), sheet);
 
         mapping.QuestionIds.Should().Equal(101, 102, 103, 104, null);
     }
@@ -413,7 +380,7 @@ public class ShvagerStatsMapperTests
         var question = Grid.Themes[0].Questions[0];
         var sheet = With(Grid, template: false,
             [.. Grid.Themes.Skip(1), Grid.Themes[0] with { Questions = [.. Grid.Themes[0].Questions, .. Enumerable.Repeat(question, 1500)] }]);
-        var package = PackageFor(Grid, tours => tours[0].Questions.AddRange(
+        var package = ShvagerPackages.For(Grid, tours => tours[0].Questions.AddRange(
             Enumerable.Range(0, 300).Select(i => new Question { Id = 5000 + i, OrderIndex = 5 + i, Number = "60", Text = question.Text, Answer = "а" })));
 
         var watch = System.Diagnostics.Stopwatch.StartNew();

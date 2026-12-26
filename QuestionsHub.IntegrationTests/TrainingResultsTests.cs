@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
@@ -214,7 +215,7 @@ public sealed class TrainingResultsTests(PostgresFixture database)
                 {
                     OrderIndex = 0, Number = "1", Title = "Річки",
                     Questions = Enumerable.Range(1, 5)
-                        .Select(i => new Question { OrderIndex = i - 1, Number = (i * 10).ToString(), Text = $"Питання за {i * 10}", Answer = "Дніпро" })
+                        .Select(i => new Question { OrderIndex = i - 1, Number = (i * 10).ToString(CultureInfo.InvariantCulture), Text = $"Питання за {i * 10}", Answer = "Дніпро" })
                         .ToList()
                 }
             ]

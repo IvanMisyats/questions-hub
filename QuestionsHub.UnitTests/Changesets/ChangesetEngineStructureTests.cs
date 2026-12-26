@@ -101,6 +101,38 @@ public class ChangesetEngineStructureTests : ChangesetTestBase
         added.Authors.Select(a => a.Id).Should().Equal(ids.PetroId);
     }
 
+    /// <summary>Without 'authors' a question in a block gets the editors of the nearest level that has any, as in the package editor.</summary>
+    [Theory]
+    [InlineData(true, true, true, "block")]
+    [InlineData(false, true, true, "tour")]
+    [InlineData(false, false, true, "package")]
+    [InlineData(false, false, false, null)]
+    public async Task AddQuestion_InABlock_PrefillsTheNearestEditors(bool block, bool tour, bool shared, string? expected)
+    {
+        int packageId, tourId, blockId;
+        using (var context = DbFactory.CreateDbContext())
+        {
+            static List<Author> Editor(string level) => [new Author { FirstName = "Ім'я", LastName = level }];
+            var package = new Package
+            {
+                Title = "Пакет", SharedEditors = shared, PackageEditors = Editor("package"),
+                Tours = [new Tour { OrderIndex = 0, Number = "1", Editors = tour ? Editor("tour") : [], Blocks = [new Block { OrderIndex = 0, Editors = block ? Editor("block") : [] }] }]
+            };
+            context.Packages.Add(package);
+            await context.SaveChangesAsync();
+            (packageId, tourId, blockId) = (package.Id, package.Tours[0].Id, package.Tours[0].Blocks[0].Id);
+        }
+
+        await ApplyAndSave(packageId, $$"""
+            [ { "op": "addQuestion", "tourId": {{tourId}}, "blockId": {{blockId}} },
+              { "op": "addQuestion", "tourId": {{tourId}}, "blockId": {{blockId}}, "authors": [] } ]
+            """);
+
+        var questions = (await LoadPackage(packageId)).Tours.Single().Questions.OrderBy(q => q.OrderIndex).ToList();
+        questions[0].Authors.Select(a => a.LastName).Should().Equal(expected == null ? [] : [expected]);
+        questions[1].Authors.Should().BeEmpty("an empty list was asked for");
+    }
+
     [Fact]
     public async Task AddQuestion_Shvager_ValuesFollowPositions()
     {
@@ -281,6 +313,106 @@ public class ChangesetEngineStructureTests : ChangesetTestBase
 
     #endregion
 
+    #region Positions in the diff
+
+    /// <summary>The position entries of a question as (operation, before, after).</summary>
+    private static List<(int? Operation, int Before, int After)> Positions(List<ChangeDto> changes, int questionId) =>
+        changes.Where(c => c.Entity == "question" && c.Id == questionId && c.Field == "orderIndex")
+            .Select(c => (c.OperationIndex, c.Before!.GetValue<int>(), c.After!.GetValue<int>()))
+            .ToList();
+
+    [Fact]
+    public async Task QuestionShiftedByTwoOperations_HasOnePositionEntry_OfTheLastOne()
+    {
+        var ids = await SeedWww();
+
+        var changes = await ApplyAndSave(ids.PackageId, $$"""
+            [ { "op": "addQuestion", "tourId": {{ids.Tour1}}, "position": 0, "set": { "text": "А", "answer": "А" } },
+              { "op": "addQuestion", "tourId": {{ids.Tour1}}, "position": 1, "set": { "text": "Б", "answer": "Б" } },
+              { "op": "updateQuestion", "questionId": {{ids.Q1}}, "set": { "comment": "Після зсувів" } } ]
+            """);
+
+        Positions(changes, ids.Q1).Should().Equal((1, 0, 2));
+        Positions(changes, ids.Q2).Should().Equal((1, 1, 3));
+        (await LoadQuestion(ids.Q1)).OrderIndex.Should().Be(2);
+        changes.Select(c => c.OperationIndex).Where(i => i != null).Should().BeInAscendingOrder("the entry stands with its operation");
+    }
+
+    [Fact]
+    public async Task QuestionShiftedThereAndBack_HasNoPositionEntry()
+    {
+        var ids = await SeedWww();
+
+        var changes = await ApplyAndSave(ids.PackageId, $$"""
+            [ { "op": "moveQuestion", "questionId": {{ids.Q2}}, "tourId": {{ids.Tour1}}, "position": 0 },
+              { "op": "moveQuestion", "questionId": {{ids.Q2}}, "tourId": {{ids.Tour1}}, "position": 1 } ]
+            """);
+
+        Positions(changes, ids.Q1).Should().BeEmpty();
+        Positions(changes, ids.Q2).Should().BeEmpty();
+        changes.Select(c => (c.Id, c.Field, c.OperationIndex)).Should().Equal(
+            [(ids.Q2, "location", 0), (ids.Q2, "location", 1)], "every move is still listed");
+    }
+
+    [Fact]
+    public async Task QuestionsOfALaterBlock_ShiftedByAnOperationAndTheRenumbering_HaveOnePositionEntry()
+    {
+        var ids = await SeedWww();
+        int[] block;
+        using (var context = DbFactory.CreateDbContext())
+        {
+            // Positions run through the tour: Q3 = 0 in the first block, these three = 1..3 in the second.
+            var questions = Enumerable.Range(1, 3)
+                .Select(i => new Question { TourId = ids.Tour2, OrderIndex = i, Number = $"{i + 3}", Text = $"Б{i}", Answer = "А" })
+                .ToList();
+            context.Blocks.Add(new Block { TourId = ids.Tour2, OrderIndex = 1, Name = "Другий", Questions = questions });
+            await context.SaveChangesAsync();
+            block = questions.Select(q => q.Id).ToArray();
+        }
+
+        var changes = await ApplyAndSave(ids.PackageId, $$"""[ { "op": "deleteQuestion", "questionId": {{block[1]}} } ]""");
+
+        Positions(changes, block[0]).Should().BeEmpty("1 → 0 in the block and 0 → 1 in the tour is no change");
+        Positions(changes, block[2]).Should().Equal((0, 3, 2));
+        (await LoadQuestion(block[2])).OrderIndex.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task QuestionsAfterAChangedBlock_MoveAlongWithTheTour_AsASideEffect()
+    {
+        var ids = await SeedWww();
+        var changes = await ApplyAndSave(ids.PackageId, $$"""
+            [ { "op": "addBlock", "tourId": {{ids.Tour2}}, "set": { "name": "Перед" }, "position": 0 } ]
+            """);
+        var before = changes.Single(c => c.Kind == "added").Id;
+
+        changes = await ApplyAndSave(ids.PackageId, $$"""
+            [ { "op": "addQuestion", "tourId": {{ids.Tour2}}, "blockId": {{before}}, "set": { "text": "А", "answer": "А" } } ]
+            """);
+
+        Positions(changes, ids.Q3).Should().Equal((null, 0, 1));
+    }
+
+    [Fact]
+    public async Task QuestionShiftedTwice_ThenDeleted_HasOnePositionEntry_WithTheLabelItHad()
+    {
+        var ids = await SeedWww();
+
+        var changes = await ApplyAndSave(ids.PackageId, $$"""
+            [ { "op": "addQuestion", "tourId": {{ids.Tour1}}, "position": 0, "set": { "text": "А", "answer": "А" } },
+              { "op": "addQuestion", "tourId": {{ids.Tour1}}, "position": 0, "set": { "text": "Б", "answer": "Б" } },
+              { "op": "deleteQuestion", "questionId": {{ids.Q1}} } ]
+            """);
+
+        Positions(changes, ids.Q1).Should().Equal((1, 0, 2));
+        changes.Single(c => c.Id == ids.Q1 && c.Field == "orderIndex").Label.Should().Be("Тур 1, запитання 1");
+        var deleted = changes.Single(c => c.Id == ids.Q1 && c.Kind == "deleted");
+        deleted.OperationIndex.Should().Be(2);
+        deleted.Snapshot!["orderIndex"]!.GetValue<int>().Should().Be(2, "the entry ends where the question was deleted");
+    }
+
+    #endregion
+
     #region Regressions from review
 
     [Fact]
@@ -294,7 +426,7 @@ public class ChangesetEngineStructureTests : ChangesetTestBase
                 [ { "op": "addQuestion", "tourId": {{ids.Tour1}}, "set": { "text": "Тимчасове", "answer": "А" } },
                   { "op": "deleteTour", "tourId": {{ids.Tour1}} } ]
                 """);
-            var preview = ChangeFormatter.ToDtos(session.Engine.Changes, session.Package, session.Context);
+            var preview = ChangeFormatter.ToDtos(session.Engine.Changes, session.Package);
             preview.Should().NotContain(c => c.Kind == "added");
             preview.Single(c => c.Kind == "deleted").Snapshot!["questions"]!.AsArray()
                 .Select(q => q!["text"]!.GetValue<string>()).Should().Equal("Перше", "Друге");
@@ -438,20 +570,6 @@ public class ChangesetEngineStructureTests : ChangesetTestBase
             [ { "op": "addQuestion", "tourId": {{ids.Tour1}} },
               { "op": "updateQuestion", "questionId": {{nextQuestionId}}, "set": { "text": "x" } } ]
             """)).OperationIndex.Should().Be(1);
-    }
-
-    [Fact]
-    public async Task DryRun_ReportsCreatedEntitiesWithoutIds()
-    {
-        var ids = await SeedWww();
-        using var session = await Open(ids.PackageId);
-
-        await Apply(session, $$"""[ { "op": "addQuestion", "tourId": {{ids.Tour1}}, "set": { "text": "Т", "answer": "В" } } ]""");
-
-        var added = ChangeFormatter.ToDtos(session.Engine.Changes, session.Package, session.Context).Single(c => c.Kind == "added");
-        added.Id.Should().BeNull();
-        added.Snapshot!["id"].Should().BeNull();
-        added.Label.Should().Be("Тур 1, запитання 3");
     }
 
     #endregion

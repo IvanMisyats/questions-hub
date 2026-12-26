@@ -1,53 +1,72 @@
-﻿using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
-using QuestionsHub.Blazor.Infrastructure.AgentApi;
 using QuestionsHub.Blazor.Utils;
 
 namespace QuestionsHub.Blazor.Infrastructure;
 
 /// <summary>
-/// Service for managing package structure: tours, blocks, and questions.
-/// Handles reordering, adding, and deleting entities with proper renumbering.
+/// The writes of the package editor that don't change the structure of a package (those are <see cref="PackageStructureService"/>):
+/// the package card and status, the forms of tours, blocks and questions, editors, tags and files. Each takes the package the user
+/// may edit, refuses an id that isn't in it, and writes only what the user edited: the page may be older than the database.
 /// </summary>
 public class PackageManagementService(
     IDbContextFactory<QuestionsHubDbContext> dbContextFactory,
-    PackageRenumberingService renumberingService)
+    PackageListService packageLists,
+    ILogger<PackageManagementService> logger)
 {
     #region Result Types
 
     /// <summary>
     /// Result of a package management operation.
     /// </summary>
+    /// <param name="ErrorMessage">
+    /// Why nothing was saved, in Ukrainian for the user. Null after an unexpected failure, which is in the log.
+    /// </param>
     public record OperationResult(bool Success, string? ErrorMessage = null)
     {
         public static OperationResult Ok() => new(true);
         public static OperationResult Fail(string error) => new(false, error);
     }
 
-    /// <summary>
-    /// Result of creating a new entity.
-    /// </summary>
-    public record CreateResult<T>(bool Success, T? Entity, string? ErrorMessage = null);
+    /// <summary>Result of <see cref="SaveTour"/> and <see cref="SetPackageEditors"/>.</summary>
+    /// <param name="FilledQuestionIds">The questions that had no author and got the editors as theirs.</param>
+    public record EditorsSaveResult(bool Success, IReadOnlyList<int> FilledQuestionIds, string? ErrorMessage = null);
 
-    /// <summary>
-    /// Factory methods for CreateResult.
-    /// </summary>
-    public static class CreateResult
+    /// <summary>Result of <see cref="SetSharedEditors"/>.</summary>
+    /// <param name="PackageEditors">The package editors the database has now; empty after a failure.</param>
+    public record SharedEditorsResult(bool Success, IReadOnlyList<Author> PackageEditors, string? ErrorMessage = null);
+
+    /// <summary>Result of <see cref="SetMedia"/>.</summary>
+    /// <param name="PreviousUrl">The file the question had until now, for <see cref="Media.MediaService.DeleteIfUnreferenced"/>.</param>
+    public record MediaSaveResult(bool Success, string? PreviousUrl, string? ErrorMessage = null);
+
+    /// <summary>The two files a question can have.</summary>
+    public enum MediaTarget
     {
-        public static CreateResult<T> Ok<T>(T entity) => new(true, entity);
-        public static CreateResult<T> Fail<T>(string error) => new(false, default, error);
+        Handout,
+        Comment
     }
 
-    /// <summary>
-    /// DTO for question order information.
-    /// </summary>
-    public record QuestionOrderItem(int QuestionId, int? BlockId);
+    /// <summary>Result of <see cref="SaveQuestion"/>.</summary>
+    /// <param name="NumberRefused">The number was edited, but the numbering is automatic: everything except it was saved.</param>
+    public record QuestionSaveResult(bool Success, bool NumberRefused = false, string? ErrorMessage = null);
 
     #endregion
 
     #region Package Operations
+
+    /// <summary>Creates an empty draft and returns its id.</summary>
+    public async Task<int> CreatePackage(PackageType type, string? ownerId)
+    {
+        await using var context = await dbContextFactory.CreateDbContextAsync();
+
+        var package = new Package { Title = "Новий пакет", Type = type, Status = PackageStatus.Draft, OwnerId = ownerId };
+        context.Packages.Add(package);
+        await context.SaveChangesAsync();
+
+        return package.Id;
+    }
 
     /// <summary>
     /// Saves what was edited in the editor's package card. Never the status or the publication date: the page may have been
@@ -73,728 +92,275 @@ public class PackageManagementService(
         UpdatePackage(packageId, package => package.PublicationDate = date);
 
     /// <summary>Changes the package's own row; only the fields that <paramref name="change"/> sets are written.</summary>
-    private async Task<OperationResult> UpdatePackage(int packageId, Action<Package> change)
+    private Task<OperationResult> UpdatePackage(int packageId, Action<Package> change) => Write(packageId, async context =>
     {
-        try
+        var package = await context.Packages.FindAsync(packageId);
+        if (package == null)
+            return OperationResult.Fail(EditRefusals.PackageGone);
+
+        change(package);
+        await context.SaveChangesAsync();
+
+        return OperationResult.Ok();
+    }, new OperationResult(false));
+
+    /// <summary>
+    /// Sets whether all tours have the same editors, the package's. A package that starts to share them and has none takes the
+    /// ones in use (<see cref="QuestionAuthors.InUse"/>).
+    /// </summary>
+    public Task<SharedEditorsResult> SetSharedEditors(int packageId, bool shared) => Write(packageId, async context =>
+    {
+        var package = await context.Packages.WithEditableGraph().FirstOrDefaultAsync(p => p.Id == packageId);
+        if (package == null)
+            return new SharedEditorsResult(false, [], EditRefusals.PackageGone);
+
+        package.SharedEditors = shared;
+        if (shared && package.PackageEditors.Count == 0)
         {
-            await using var context = await dbContextFactory.CreateDbContextAsync();
-
-            var package = await context.Packages.FindAsync(packageId);
-            if (package == null)
-                return OperationResult.Fail("Package not found");
-
-            change(package);
-            await context.SaveChangesAsync();
-
-            return OperationResult.Ok();
+            package.PackageEditors.AddRange(QuestionAuthors.InUse(package));
         }
-        catch (Exception ex)
+        await context.SaveChangesAsync();
+
+        return new SharedEditorsResult(true, package.PackageEditors);
+    }, new SharedEditorsResult(false, []));
+
+    /// <summary>
+    /// Sets the package's editors, the list as a whole; one that no longer exists is left out. In a Своя гра package they also
+    /// become the authors of questions that have none (<see cref="QuestionAuthors.FilledByPackageEditors"/>).
+    /// </summary>
+    public Task<EditorsSaveResult> SetPackageEditors(int packageId, IReadOnlyList<int> authorIds) => Write(packageId, async context =>
+    {
+        var package = await context.Packages.WithEditableGraph().FirstOrDefaultAsync(p => p.Id == packageId);
+        if (package == null)
+            return new EditorsSaveResult(false, [], EditRefusals.PackageGone);
+
+        await ReplaceAuthors(context, package.PackageEditors, authorIds);
+        var filled = QuestionAuthors.FilledByPackageEditors(package);
+        foreach (var question in filled)
         {
-            return OperationResult.Fail(ex.Message);
+            question.Authors.AddRange(package.PackageEditors);
         }
-    }
+        await context.SaveChangesAsync();
+
+        return new EditorsSaveResult(true, [.. filled.Select(q => q.Id)]);
+    }, new EditorsSaveResult(false, []));
+
+    /// <summary>Sets the package's tags, the list as a whole; one that no longer exists is left out.</summary>
+    public Task<OperationResult> SetTags(int packageId, IReadOnlyList<int> tagIds) => Write(packageId, async context =>
+    {
+        var package = await context.Packages.Include(p => p.Tags).FirstOrDefaultAsync(p => p.Id == packageId);
+        if (package == null)
+            return OperationResult.Fail(EditRefusals.PackageGone);
+
+        var selected = await context.Tags.Where(t => tagIds.Contains(t.Id)).ToListAsync();
+        package.Tags.Clear();
+        package.Tags.AddRange(selected);
+        await context.SaveChangesAsync();
+
+        return OperationResult.Ok();
+    }, new OperationResult(false));
 
     #endregion
 
     #region Tour Operations
 
     /// <summary>
-    /// Moves a tour of the package right after another one; null = to the front. Only this move is applied, to the order
-    /// the database has now: a page opened before someone else's change doesn't undo it. In a Своя гра package the names of
-    /// the stages stay in their places (<see cref="ShvagerStages.AfterMove"/>).
-    /// </summary>
-    /// <param name="packageId">The package the user may edit. The tour ids come from the browser: both must be in it.</param>
-    public async Task<OperationResult> MoveTour(int packageId, int tourId, int? afterTourId)
-    {
-        try
-        {
-            await using var context = await dbContextFactory.CreateDbContextAsync();
-
-            var tours = await ToursInOrder(context, packageId);
-            var tour = tours.FirstOrDefault(t => t.Id == tourId);
-            if (tour == null)
-                return OperationResult.Fail("Tour not found");
-
-            var reordered = tours.Where(t => t != tour).ToList();
-            var previous = reordered.FindIndex(t => t.Id == afterTourId);
-            if (afterTourId != null && previous < 0)
-                return OperationResult.Fail("The tour to put it after is not in the package");
-
-            reordered.Insert(previous + 1, tour);
-            for (var i = 0; i < reordered.Count; i++)
-            {
-                reordered[i].OrderIndex = i;
-            }
-
-            foreach (var (theme, stage) in ShvagerStages.AfterMove(tours, reordered, tour))
-            {
-                theme.Stage = stage;
-            }
-
-            await context.SaveChangesAsync();
-            await renumberingService.RenumberPackage(packageId);
-
-            return OperationResult.Ok();
-        }
-        catch (Exception ex)
-        {
-            return OperationResult.Fail(ex.Message);
-        }
-    }
-
-    /// <summary>
     /// Sets the name of the stage that starts at a Своя гра theme (empty = none starts there). Writes only this field.
     /// </summary>
-    public async Task<OperationResult> SetTourStage(int tourId, string? stage)
+    /// <param name="packageId">The package the user may edit; the theme must be in it.</param>
+    public async Task<OperationResult> SetTourStage(int packageId, int tourId, string? stage)
     {
-        try
+        stage = ShvagerStages.Normalize(stage);
+        if (stage?.Length > ShvagerStages.MaxLength)
+            return OperationResult.Fail($"Назва етапу довша за {ShvagerStages.MaxLength} символів.");
+
+        return await Write(packageId, async context =>
         {
-            stage = ShvagerStages.Normalize(stage);
-            if (stage?.Length > ShvagerStages.MaxLength)
-                return OperationResult.Fail($"The stage name is longer than {ShvagerStages.MaxLength} characters");
-
-            await using var context = await dbContextFactory.CreateDbContextAsync();
-
             var tour = await context.Tours
                 .Include(t => t.Package)
-                .FirstOrDefaultAsync(t => t.Id == tourId);
+                .FirstOrDefaultAsync(t => t.Id == tourId && t.PackageId == packageId);
             if (tour == null)
-                return OperationResult.Fail("Tour not found");
+                return OperationResult.Fail(await TourGone(context, packageId));
 
             if (stage != null && tour.Package.Type != PackageType.Shvager)
-                return OperationResult.Fail("Only Svoya Gra packages have stages");
+                return OperationResult.Fail("Етапи є лише у «Своїй грі».");
 
             tour.Stage = stage;
             await context.SaveChangesAsync();
 
             return OperationResult.Ok();
-        }
-        catch (Exception ex)
-        {
-            return OperationResult.Fail(ex.Message);
-        }
+        }, new OperationResult(false));
     }
 
     /// <summary>
-    /// Creates a new tour in a package.
+    /// Saves what was edited in the form of a tour (theme). Never its number, position or type: the tour may have been moved
+    /// since the page loaded it. The first author of a Своя гра theme also becomes the author of its questions that have none.
     /// </summary>
-    public async Task<CreateResult<Tour>> CreateTour(int packageId)
+    /// <param name="packageId">The package the user may edit; the tour must be in it.</param>
+    /// <param name="loaded">The form as the page loaded or last saved it.</param>
+    /// <param name="form">The form as it is now; only the fields that differ are written.</param>
+    public Task<EditorsSaveResult> SaveTour(int packageId, int tourId, TourForm loaded, TourForm form) => Write(packageId, async context =>
     {
-        try
+        var tour = await context.Tours
+            .Include(t => t.Package)
+            .Include(t => t.Editors)
+            .FirstOrDefaultAsync(t => t.Id == tourId && t.PackageId == packageId);
+        if (tour == null)
+            return new EditorsSaveResult(false, [], await TourGone(context, packageId));
+
+        form.CopyEdits(loaded, tour);
+
+        List<Question> filled = [];
+        if (!form.EditorIds.SequenceEqual(loaded.EditorIds))
         {
-            await using var context = await dbContextFactory.CreateDbContextAsync();
+            var hadNoEditor = tour.Editors.Count == 0;
+            await ReplaceAuthors(context, tour.Editors, form.EditorIds);
 
-            var existingTours = await context.Tours
-                .Where(t => t.PackageId == packageId)
-                .ToListAsync();
-
-            var maxOrderIndex = existingTours.Count > 0
-                ? existingTours.Max(t => t.OrderIndex)
-                : -1;
-            var newOrderIndex = maxOrderIndex + 1;
-
-            var mainTourCount = existingTours.Count(t => t.Type == TourType.Regular);
-            var newNumber = (mainTourCount + 1).ToString(CultureInfo.InvariantCulture);
-
-            var tour = new Tour
+            if (hadNoEditor && tour.Editors.Count > 0 && tour.Package.Type == PackageType.Shvager)
             {
-                PackageId = packageId,
-                Number = newNumber,
-                OrderIndex = newOrderIndex,
-                Type = TourType.Regular,
-                Editors = [],
-                Questions = [],
-                Blocks = []
-            };
-
-            context.Tours.Add(tour);
-            await context.SaveChangesAsync();
-
-            return CreateResult.Ok(tour);
-        }
-        catch (Exception ex)
-        {
-            return CreateResult.Fail<Tour>(ex.Message);
-        }
-    }
-
-    /// <summary>
-    /// Deletes a tour and all its questions. In a Своя гра package a stage that started at the theme starts at its next
-    /// theme (<see cref="ShvagerStages.Heir"/>).
-    /// </summary>
-    public async Task<OperationResult> DeleteTour(int tourId)
-    {
-        try
-        {
-            await using var context = await dbContextFactory.CreateDbContextAsync();
-
-            var tour = await context.Tours
-                .Include(t => t.Questions)
-                .FirstOrDefaultAsync(t => t.Id == tourId);
-
-            if (tour == null)
-                return OperationResult.Fail("Tour not found");
-
-            if (ShvagerStages.Heir(await ToursInOrder(context, tour.PackageId), tour) is { } heir)
-            {
-                heir.Stage = tour.Stage;
-            }
-
-            var questionCount = tour.Questions.Count;
-            var packageId = tour.PackageId;
-
-            var package = await context.Packages.FindAsync(packageId);
-            if (package != null)
-            {
-                package.TotalQuestions -= questionCount;
-            }
-
-            context.Tours.Remove(tour);
-            await context.SaveChangesAsync();
-
-            await renumberingService.RenumberPackage(packageId);
-
-            return OperationResult.Ok();
-        }
-        catch (Exception ex)
-        {
-            return OperationResult.Fail(ex.Message);
-        }
-    }
-
-    /// <summary>
-    /// Sets the tour type (Regular, Warmup, or Shootout).
-    /// Ensures at most one warmup and one shootout per package.
-    /// Warmup is moved to first position, shootout to last.
-    /// </summary>
-    public async Task<OperationResult> SetTourType(int tourId, TourType newType)
-    {
-        try
-        {
-            await using var context = await dbContextFactory.CreateDbContextAsync();
-
-            var tour = await context.Tours.FindAsync(tourId);
-            if (tour == null)
-                return OperationResult.Fail("Tour not found");
-
-            var packageId = tour.PackageId;
-
-            // Special tour types are a Що?Де?Коли? concept; Своя гра themes are always Regular
-            if (newType != TourType.Regular)
-            {
-                var packageType = await context.Packages
-                    .Where(p => p.Id == packageId)
-                    .Select(p => p.Type)
-                    .FirstAsync();
-
-                if (packageType == PackageType.Shvager)
-                    return OperationResult.Fail("Special tour types are not supported in Svoya Gra packages");
-            }
-
-            var allTours = await context.Tours
-                .Where(t => t.PackageId == packageId)
-                .ToListAsync();
-
-            // Clear the same type from other tours (at most one warmup, one shootout)
-            if (newType != TourType.Regular)
-            {
-                foreach (var t in allTours.Where(t => t.Type == newType && t.Id != tourId))
+                filled = await context.Questions
+                    .Include(q => q.Authors)
+                    .Where(q => q.TourId == tourId && q.Authors.Count == 0)
+                    .ToListAsync();
+                foreach (var question in filled)
                 {
-                    t.Type = TourType.Regular;
+                    question.Authors.AddRange(tour.Editors);
                 }
             }
-
-            tour.Type = newType;
-
-            // Reorder: warmup first, regular in middle, shootout last
-            var warmup = allTours.FirstOrDefault(t => t.Type == TourType.Warmup);
-            var shootout = allTours.FirstOrDefault(t => t.Type == TourType.Shootout);
-            var regularTours = allTours
-                .Where(t => t.Type == TourType.Regular)
-                .OrderBy(t => t.OrderIndex)
-                .ToList();
-
-            var orderedTours = new List<Tour>();
-            if (warmup != null) orderedTours.Add(warmup);
-            orderedTours.AddRange(regularTours);
-            if (shootout != null) orderedTours.Add(shootout);
-
-            for (int i = 0; i < orderedTours.Count; i++)
-            {
-                orderedTours[i].OrderIndex = i;
-            }
-
-            await context.SaveChangesAsync();
-            await renumberingService.RenumberPackage(packageId);
-
-            return OperationResult.Ok();
         }
-        catch (Exception ex)
-        {
-            return OperationResult.Fail(ex.Message);
-        }
-    }
+
+        await context.SaveChangesAsync();
+
+        return new EditorsSaveResult(true, [.. filled.Select(q => q.Id)]);
+    }, new EditorsSaveResult(false, []));
 
     #endregion
 
     #region Question Operations
 
     /// <summary>
-    /// Creates a new question in a tour.
+    /// Saves what was edited in the question editor. Never the position, the tour or the block: the question may have been
+    /// moved since the page loaded it. Its number is written only when it was edited, and only while the package is a
+    /// Що?Де?Коли? one with manual numbering: otherwise numbers follow from the positions, and the other edits are saved
+    /// without it (<see cref="QuestionSaveResult.NumberRefused"/>).
     /// </summary>
-    public async Task<CreateResult<Question>> CreateQuestion(int tourId, int? blockId = null, List<Author>? authors = null)
+    /// <param name="packageId">The package the user may edit; the question must be in it.</param>
+    /// <param name="loaded">The form as the page loaded or last saved it.</param>
+    /// <param name="form">The form as it is now; only the fields that differ are written.</param>
+    public Task<QuestionSaveResult> SaveQuestion(int packageId, int questionId, QuestionForm loaded, QuestionForm form) => Write(packageId, async context =>
     {
-        try
+        var question = await context.Questions
+            .Include(q => q.Authors)
+            .Include(q => q.Tour)
+                .ThenInclude(t => t.Package)
+            .FirstOrDefaultAsync(q => q.Id == questionId && q.Tour.PackageId == packageId);
+        if (question == null)
+            return new QuestionSaveResult(false, ErrorMessage: EditRefusals.QuestionGone);
+
+        // What the database has now, not what the page believes: another tab may have changed the numbering
+        var numberRefused = form.Number != loaded.Number
+            && question.Tour.Package is not { Type: PackageType.Www, NumberingMode: QuestionNumberingMode.Manual };
+        if (numberRefused)
         {
-            await using var context = await dbContextFactory.CreateDbContextAsync();
-
-            var tour = await context.Tours
-                .Include(t => t.Questions)
-                .FirstOrDefaultAsync(t => t.Id == tourId);
-
-            if (tour == null)
-                return CreateResult.Fail<Question>("Tour not found");
-
-            var newOrderIndex = tour.Questions.Count;
-
-            var question = new Question
-            {
-                TourId = tourId,
-                BlockId = blockId,
-                OrderIndex = newOrderIndex,
-                Number = "0", // Temporary, will be set by renumbering
-                Text = "",
-                Answer = ""
-            };
-
-            context.Questions.Add(question);
-
-            // Handle authors
-            if (authors != null && authors.Count > 0)
-            {
-                foreach (var author in authors)
-                {
-                    var dbAuthor = await context.Authors.FindAsync(author.Id);
-                    if (dbAuthor != null)
-                    {
-                        question.Authors.Add(dbAuthor);
-                    }
-                }
-            }
-
-            var package = await context.Packages.FindAsync(tour.PackageId);
-            if (package != null)
-            {
-                package.TotalQuestions++;
-            }
-
-            await context.SaveChangesAsync();
-            await renumberingService.RenumberPackage(tour.PackageId);
-
-            // Reload from a fresh context to get the updated number after renumbering
-            await using var reloadContext = await dbContextFactory.CreateDbContextAsync();
-            var reloadedQuestion = await reloadContext.Questions
-                .Include(q => q.Authors)
-                .FirstOrDefaultAsync(q => q.Id == question.Id);
-
-            return CreateResult.Ok(reloadedQuestion!);
+            form = form with { Number = loaded.Number };
         }
-        catch (Exception ex)
+
+        form.CopyEdits(loaded, question);
+
+        if (!form.AuthorIds.SequenceEqual(loaded.AuthorIds))
         {
-            return CreateResult.Fail<Question>(ex.Message);
+            await ReplaceAuthors(context, question.Authors, form.AuthorIds);
         }
-    }
+
+        await context.SaveChangesAsync();
+
+        return new QuestionSaveResult(true, numberRefused);
+    }, new QuestionSaveResult(false));
 
     /// <summary>
-    /// Deletes a question.
+    /// Sets a file of a question, or removes it (null). The last one wins, whatever file the page knew about.
     /// </summary>
-    public async Task<OperationResult> DeleteQuestion(int questionId)
+    /// <param name="packageId">The package the user may edit; the question must be in it.</param>
+    public Task<MediaSaveResult> SetMedia(int packageId, int questionId, MediaTarget target, string? url) => Write(packageId, async context =>
     {
-        try
-        {
-            await using var context = await dbContextFactory.CreateDbContextAsync();
+        var question = await context.Questions.FirstOrDefaultAsync(q => q.Id == questionId && q.Tour.PackageId == packageId);
+        if (question == null)
+            return new MediaSaveResult(false, null, EditRefusals.QuestionGone);
 
-            var question = await context.Questions
-                .Include(q => q.Tour)
-                .FirstOrDefaultAsync(q => q.Id == questionId);
+        var previous = target == MediaTarget.Handout ? question.HandoutUrl : question.CommentAttachmentUrl;
+        if (target == MediaTarget.Handout)
+            question.HandoutUrl = url;
+        else
+            question.CommentAttachmentUrl = url;
+        await context.SaveChangesAsync();
 
-            if (question == null)
-                return OperationResult.Fail("Question not found");
-
-            var packageId = question.Tour.PackageId;
-
-            var package = await context.Packages.FindAsync(packageId);
-            if (package != null)
-            {
-                package.TotalQuestions--;
-            }
-
-            context.Questions.Remove(question);
-            await context.SaveChangesAsync();
-
-            await renumberingService.RenumberPackage(packageId);
-
-            return OperationResult.Ok();
-        }
-        catch (Exception ex)
-        {
-            return OperationResult.Fail(ex.Message);
-        }
-    }
-
-    /// <summary>
-    /// Moves a question to a new position, potentially across tours or blocks.
-    /// </summary>
-    public async Task<OperationResult> MoveQuestion(
-        int questionId,
-        int fromTourId,
-        int toTourId,
-        int newIndex,
-        int? fromBlockId = null,
-        int? toBlockId = null)
-    {
-        try
-        {
-            await using var context = await dbContextFactory.CreateDbContextAsync();
-
-            var question = await context.Questions.FindAsync(questionId);
-            if (question == null)
-                return OperationResult.Fail("Question not found");
-
-            var fromTour = await context.Tours
-                .Include(t => t.Questions)
-                .FirstOrDefaultAsync(t => t.Id == fromTourId);
-
-            if (fromTour == null)
-                return OperationResult.Fail("Source tour not found");
-
-            var toTour = fromTourId == toTourId
-                ? fromTour
-                : await context.Tours
-                    .Include(t => t.Questions)
-                    .FirstOrDefaultAsync(t => t.Id == toTourId);
-
-            if (toTour == null)
-                return OperationResult.Fail("Target tour not found");
-
-            var isSameTour = fromTourId == toTourId;
-            var isSameBlock = fromBlockId == toBlockId;
-
-            if (isSameTour && isSameBlock)
-            {
-                ReorderWithinSameContainer(fromTour.Questions, question, newIndex, fromBlockId);
-            }
-            else
-            {
-                MoveToNewContainer(fromTour, toTour, question, newIndex, fromBlockId, toBlockId);
-            }
-
-            await context.SaveChangesAsync();
-            await renumberingService.RenumberPackage(fromTour.PackageId);
-
-            return OperationResult.Ok();
-        }
-        catch (Exception ex)
-        {
-            return OperationResult.Fail(ex.Message);
-        }
-    }
-
-    /// <summary>
-    /// Reorders questions within tours based on the provided order.
-    /// Supports moving questions between tours.
-    /// </summary>
-    public async Task<OperationResult> ReorderQuestions(
-        int packageId,
-        int toTourId,
-        List<QuestionOrderItem> toTourOrder,
-        int? fromTourId = null,
-        List<QuestionOrderItem>? fromTourOrder = null)
-    {
-        try
-        {
-            await using var context = await dbContextFactory.CreateDbContextAsync();
-
-            // Get all questions for the package
-            var packageTours = await context.Tours
-                .Where(t => t.PackageId == packageId)
-                .Include(t => t.Questions)
-                .ToListAsync();
-
-            var toTour = packageTours.FirstOrDefault(t => t.Id == toTourId);
-            if (toTour == null)
-                return OperationResult.Fail("Target tour not found");
-
-            // Process target tour order
-            ApplyQuestionOrder(packageTours, toTour, toTourOrder);
-
-            // Process source tour if different
-            if (fromTourId.HasValue && fromTourId.Value != toTourId && fromTourOrder != null)
-            {
-                var fromTour = packageTours.FirstOrDefault(t => t.Id == fromTourId.Value);
-                if (fromTour != null)
-                {
-                    ApplyQuestionOrder(packageTours, fromTour, fromTourOrder);
-                }
-            }
-
-            await context.SaveChangesAsync();
-            await renumberingService.RenumberPackage(packageId);
-
-            return OperationResult.Ok();
-        }
-        catch (Exception ex)
-        {
-            return OperationResult.Fail(ex.Message);
-        }
-    }
+        return new MediaSaveResult(true, previous);
+    }, new MediaSaveResult(false, null));
 
     #endregion
 
     #region Block Operations
 
     /// <summary>
-    /// Splits a tour's questions evenly into the specified number of blocks.
-    /// First block gets ceiling(n/blockCount), remaining blocks get floor shares.
+    /// Saves what was edited in the form of a block. Never its position or tour: the block may have been moved since the page
+    /// loaded it, and blocks are unique by (tour, position), so an old position would even make the save fail.
     /// </summary>
-    public async Task<CreateResult<List<Block>>> SplitTourIntoBlocks(int tourId, int blockCount = 2)
+    /// <param name="packageId">The package the user may edit; the block must be in it.</param>
+    /// <param name="loaded">The form as the page loaded or last saved it.</param>
+    /// <param name="form">The form as it is now; only the fields that differ are written.</param>
+    public Task<OperationResult> SaveBlock(int packageId, int blockId, BlockForm loaded, BlockForm form) => Write(packageId, async context =>
     {
-        if (blockCount < 2)
-            return CreateResult.Fail<List<Block>>("Block count must be at least 2");
+        var block = await context.Blocks
+            .Include(b => b.Editors)
+            .FirstOrDefaultAsync(b => b.Id == blockId && b.Tour.PackageId == packageId);
+        if (block == null)
+            return OperationResult.Fail(EditRefusals.BlockGone);
 
-        try
+        form.CopyEdits(loaded, block);
+
+        if (!form.EditorIds.SequenceEqual(loaded.EditorIds))
         {
-            await using var context = await dbContextFactory.CreateDbContextAsync();
-
-            var tour = await context.Tours
-                .Include(t => t.Questions)
-                .Include(t => t.Blocks)
-                .Include(t => t.Package)
-                .FirstOrDefaultAsync(t => t.Id == tourId);
-
-            if (tour == null)
-                return CreateResult.Fail<List<Block>>("Tour not found");
-
-            if (tour.Package.Type == PackageType.Shvager)
-                return CreateResult.Fail<List<Block>>("Blocks are not supported in Svoya Gra packages");
-
-            if (tour.Blocks.Count > 0)
-                return CreateResult.Fail<List<Block>>("Tour already has blocks");
-
-            // Create blocks
-            var blocks = new List<Block>();
-            for (int i = 0; i < blockCount; i++)
-            {
-                var block = new Block
-                {
-                    TourId = tourId,
-                    OrderIndex = i,
-                    Editors = [],
-                    Questions = []
-                };
-                context.Blocks.Add(block);
-                blocks.Add(block);
-            }
-
-            await context.SaveChangesAsync();
-
-            // Distribute questions evenly
-            var questions = tour.Questions
-                .OrderBy(q => q.OrderIndex)
-                .ToList();
-
-            if (questions.Count > 0)
-            {
-                var baseSize = questions.Count / blockCount;
-                var remainder = questions.Count % blockCount;
-                var offset = 0;
-
-                for (int b = 0; b < blockCount; b++)
-                {
-                    var size = baseSize + (b < remainder ? 1 : 0);
-                    for (int i = 0; i < size; i++)
-                    {
-                        questions[offset + i].BlockId = blocks[b].Id;
-                        questions[offset + i].OrderIndex = i;
-                    }
-                    offset += size;
-                }
-
-                await context.SaveChangesAsync();
-            }
-
-            return CreateResult.Ok(blocks);
+            await ReplaceAuthors(context, block.Editors, form.EditorIds);
         }
-        catch (Exception ex)
-        {
-            return CreateResult.Fail<List<Block>>(ex.Message);
-        }
-    }
 
-    /// <summary>
-    /// Reorders blocks within a tour: the listed blocks first, in the given order, then any the list leaves
-    /// out, in their current order (unknown ids are ignored). Blocks are unique by (tour, position), so a
-    /// reorder saved in one step is a cycle EF refuses; <see cref="PackageGraph.Save"/> saves it in two steps,
-    /// inside one transaction here.
-    /// </summary>
-    public async Task<OperationResult> ReorderBlocks(int tourId, int[] blockIds)
-    {
-        try
-        {
-            await using var context = await dbContextFactory.CreateDbContextAsync();
+        await context.SaveChangesAsync();
 
-            // EnableRetryOnFailure forbids a bare user-initiated transaction; Clear() keeps a retry clean.
-            var strategy = context.Database.CreateExecutionStrategy();
-            await strategy.ExecuteAsync(async () =>
-            {
-                context.ChangeTracker.Clear();
-                await using var transaction = await context.Database.BeginTransactionAsync();
-
-                var blocks = await context.Blocks
-                    .Where(b => b.TourId == tourId)
-                    .ToListAsync();
-
-                int Rank(Block block)
-                {
-                    var index = Array.IndexOf(blockIds, block.Id);
-                    return index >= 0 ? index : int.MaxValue;
-                }
-
-                var ordered = blocks.OrderBy(Rank).ThenBy(b => b.OrderIndex).ToList();
-                for (var i = 0; i < ordered.Count; i++)
-                {
-                    ordered[i].OrderIndex = i;
-                }
-
-                await PackageGraph.Save(context, CancellationToken.None);
-                await transaction.CommitAsync();
-            });
-
-            return OperationResult.Ok();
-        }
-        catch (Exception ex)
-        {
-            return OperationResult.Fail(ex.Message);
-        }
-    }
+        return OperationResult.Ok();
+    }, new OperationResult(false));
 
     #endregion
 
     #region Private Helpers
 
-    private static Task<List<Tour>> ToursInOrder(QuestionsHubDbContext context, int packageId) =>
-        context.Tours
-            .Where(t => t.PackageId == packageId)
-            .OrderBy(t => t.OrderIndex)
-            .ThenBy(t => t.Id)
-            .ToListAsync();
-
-    private static void ReorderWithinSameContainer(
-        ICollection<Question> tourQuestions,
-        Question question,
-        int newIndex,
-        int? blockId)
+    /// <summary>
+    /// Runs one write on a context of its own; an unexpected failure is logged and answered with <paramref name="failed"/>.
+    /// The lists of the public filters are dropped after each one, whatever it wrote: reading them anew takes a millisecond.
+    /// </summary>
+    private async Task<T> Write<T>(int packageId, Func<QuestionsHubDbContext, Task<T>> write, T failed)
     {
-        var questions = tourQuestions
-            .Where(q => q.BlockId == blockId)
-            .OrderBy(q => q.OrderIndex)
-            .ToList();
-
-        var oldIndex = questions.IndexOf(question);
-        if (oldIndex < 0 || oldIndex == newIndex)
-            return;
-
-        questions.RemoveAt(oldIndex);
-
-        if (newIndex > questions.Count)
-            newIndex = questions.Count;
-
-        questions.Insert(newIndex, question);
-
-        for (int i = 0; i < questions.Count; i++)
+        try
         {
-            questions[i].OrderIndex = i;
+            await using var context = await dbContextFactory.CreateDbContextAsync();
+            var result = await write(context);
+            packageLists.InvalidateCache();
+            return result;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Saving an edit of package {PackageId} failed", packageId);
+            return failed;
         }
     }
 
-    private static void MoveToNewContainer(
-        Tour fromTour,
-        Tour toTour,
-        Question question,
-        int newIndex,
-        int? fromBlockId,
-        int? toBlockId)
+    private static async Task<string> TourGone(QuestionsHubDbContext context, int packageId) =>
+        EditRefusals.TourGone(await context.Packages.Where(p => p.Id == packageId).Select(p => (PackageType?)p.Type).FirstOrDefaultAsync());
+
+    /// <summary>Makes the list of a tracked entity hold these authors; an id that no longer exists is left out.</summary>
+    private static async Task ReplaceAuthors(QuestionsHubDbContext context, List<Author> authors, IReadOnlyList<int> ids)
     {
-        var isSameTour = fromTour.Id == toTour.Id;
-
-        if (!isSameTour)
-        {
-            question.TourId = toTour.Id;
-        }
-
-        question.BlockId = toBlockId;
-
-        // Reindex source container (excluding moved question)
-        var sourceQuestions = fromTour.Questions
-            .Where(q => q.BlockId == fromBlockId && q.Id != question.Id)
-            .OrderBy(q => q.OrderIndex)
-            .ToList();
-
-        for (int i = 0; i < sourceQuestions.Count; i++)
-        {
-            sourceQuestions[i].OrderIndex = i;
-        }
-
-        // Reindex target container (insert moved question at new position)
-        var targetQuestions = toTour.Questions
-            .Where(q => q.BlockId == toBlockId && q.Id != question.Id)
-            .OrderBy(q => q.OrderIndex)
-            .ToList();
-
-        if (newIndex > targetQuestions.Count)
-            newIndex = targetQuestions.Count;
-
-        targetQuestions.Insert(newIndex, question);
-
-        for (int i = 0; i < targetQuestions.Count; i++)
-        {
-            targetQuestions[i].OrderIndex = i;
-        }
-    }
-
-    private static void ApplyQuestionOrder(
-        List<Tour> allTours,
-        Tour targetTour,
-        List<QuestionOrderItem> order)
-    {
-        for (int i = 0; i < order.Count; i++)
-        {
-            var item = order[i];
-
-            // Try to find the question in the target tour first
-            var question = targetTour.Questions.FirstOrDefault(q => q.Id == item.QuestionId);
-
-            // If not found, search in other tours (question is being moved)
-            if (question == null)
-            {
-                foreach (var otherTour in allTours.Where(t => t.Id != targetTour.Id))
-                {
-                    question = otherTour.Questions.FirstOrDefault(q => q.Id == item.QuestionId);
-                    if (question != null)
-                    {
-                        // Move question to target tour
-                        question.TourId = targetTour.Id;
-                        break;
-                    }
-                }
-            }
-
-            if (question != null)
-            {
-                question.OrderIndex = i;
-                question.BlockId = item.BlockId;
-            }
-        }
+        var selected = await context.Authors.Where(a => ids.Contains(a.Id)).ToListAsync();
+        authors.Clear();
+        authors.AddRange(selected);
     }
 
     #endregion

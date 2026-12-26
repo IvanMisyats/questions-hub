@@ -301,10 +301,13 @@ public sealed partial class StaticPagesUiTests(PostgresFixture database)
         await using var factory = CreateFactory();
         var (sourceId, questionIds) = await CreateAuthorWithQuestions(factory, 2);
         var (targetId, _) = await CreateAuthorWithQuestions(factory, 1);
+        var sourceLastName = await AuthorLastName(factory, sourceId);
         var targetLastName = await AuthorLastName(factory, targetId);
         using var browser = TestBrowser.Create(factory);
         await TestBrowser.Login(browser, TestBrowser.AdminEmail, TestBrowser.AdminPassword);
         var url = $"/editor/{sourceId}?merge={Uri.EscapeDataString(targetLastName)}";
+        var filter = $"/api/packages/editors?search={sourceLastName[^10..]}";
+        (await browser.GetStringAsync(filter)).Should().Contain(sourceLastName[^10..]);
 
         var search = await TestBrowser.GetDecodedHtml(browser, url);
         search.Should().Contain($"name=\"MergeTargetId\" value=\"{targetId}\"").And.Contain("data-confirm=");
@@ -312,6 +315,7 @@ public sealed partial class StaticPagesUiTests(PostgresFixture database)
         using var response = await PostRaw(browser, url, "merge-author", new() { ["MergeTargetId"] = targetId.ToString(CultureInfo.InvariantCulture) });
 
         ExpectRedirectTo(response, $"/editor/{targetId}");
+        (await browser.GetStringAsync(filter)).Should().Be("[]", "the filter on the home page no longer offers the merged author");
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<QuestionsHubDbContext>();
         (await db.Authors.AnyAsync(a => a.Id == sourceId)).Should().BeFalse();

@@ -1,0 +1,263 @@
+@inherits EditorPart
+@using QuestionsHub.Blazor.Utils
+
+@inject PackageManagementService PackageManagement
+@inject PackageStructureService Structure
+@inject AuthorService Authors
+
+@* A tour (theme) in the list: its header, its form, and its blocks or questions. *@
+
+@* Inside the item of the theme it starts at: nothing can be dropped between them *@
+@if (Session.IsShvager && Tour.Stage != null)
+{
+    <div class="editor-stage">@Tour.Stage</div>
+}
+<h2 class="accordion-header d-flex align-items-center">
+    @if (!Session.HasResults)
+    {
+        <span class="tour-drag-handle" title="Перетягніть для зміни порядку">
+            <Icon Name="drag" />
+        </span>
+    }
+    <button class="accordion-button flex-grow-1 @(List.IsOpen(Tour) ? "" : "collapsed")" type="button"
+            @onclick="() => List.Toggle(Tour)">
+        <span class="me-2">
+            @if (Session.IsShvager)
+            {
+                <strong>@Tour.ThemeDisplayName</strong>
+            }
+            else if (Tour.IsWarmup)
+            {
+                <span class="badge bg-warning text-dark me-1">Розминка</span>
+            }
+            else if (Tour.IsShootout)
+            {
+                <span class="badge bg-danger me-1">Перестрілка</span>
+            }
+            else
+            {
+                <strong>Тур @Tour.Number</strong>
+            }
+        </span>
+        <span class="badge bg-info ms-auto me-2">@Tour.Questions.Count запитань</span>
+    </button>
+</h2>
+<div class="accordion-collapse collapse @(List.IsOpen(Tour) ? "show" : "")"
+     id="tour-@Tour.Id">
+    <div class="accordion-body">
+        <!-- Tour Edit Controls -->
+        <div class="row g-2 mb-3 pb-3 border-bottom">
+            @if (Session.IsShvager)
+            {
+                <div class="col-md-4">
+                    <label class="form-label small">Назва теми</label>
+                    <input type="text" class="form-control form-control-sm"
+                           @bind="Tour.Title" @onblur="() => Session.SaveTour(Tour)"
+                           placeholder="Назва теми" />
+                </div>
+            }
+            else
+            {
+                <div class="col-md-2">
+                    <label class="form-label small">&nbsp;</label>
+                    <select @key="Session.SelectsKey" class="form-select form-select-sm" disabled="@Session.HasResults"
+                            @onchange="SetType">
+                        <option value="Regular" selected="@(Tour.Type == TourType.Regular)">Звичайний тур</option>
+                        <option value="Warmup" selected="@(Tour.Type == TourType.Warmup)">Розминка</option>
+                        <option value="Shootout" selected="@(Tour.Type == TourType.Shootout)">Перестрілка</option>
+                    </select>
+                </div>
+            }
+            @if (Session.Package.SharedEditors)
+            {
+                <div class="@EditorsColumn">
+                    <label class="form-label small text-muted">@EditorsLabel</label>
+                    <div class="text-muted small">
+                        @string.Join(", ", Session.Package.PackageEditors.Select(e => e.FullName))
+                        <span class="text-muted ms-2">(спільні для пакету)</span>
+                    </div>
+                </div>
+            }
+            else if (!Tour.HasBlocks)
+            {
+                <div class="@EditorsColumn">
+                    <label class="form-label small">@EditorsLabel</label>
+                    <AuthorSelector SelectedAuthors="Tour.Editors"
+                                    OnSelectionChanged="() => Session.SaveTour(Tour)"
+                                    OnAuthorRemoved="author => Authors.TryDeleteAuthorIfOrphaned(author.Id)"
+                                    Placeholder="@(Session.IsShvager ? "Введіть прізвище автора..." : "Введіть прізвище редактора...")" />
+                </div>
+            }
+            else
+            {
+                <div class="@EditorsColumn">
+                    <label class="form-label small">@EditorsLabel</label>
+                    <div class="text-muted small">
+                        @string.Join(", ", Tour.AllEditors.Select(e => e.FullName))
+                        <span class="text-muted ms-2">(визначаються з блоків)</span>
+                    </div>
+                </div>
+            }
+            <div class="col-md-2">
+                <label class="form-label small">&nbsp;</label>
+                <button class="btn btn-outline-danger btn-sm w-100"
+                        @onclick="() => List.Delete(Tour)" disabled="@Session.HasResults">
+                    <Icon Name="trash" /> Видалити
+                </button>
+            </div>
+            @if (Session.IsShvager)
+            {
+                <div class="col-md-4">
+                    <label class="form-label small" for="stage-@Tour.Id">Тут починається етап</label>
+                    <input type="text" class="form-control form-control-sm" id="stage-@Tour.Id"
+                           maxlength="@ShvagerStages.MaxLength"
+                           @bind:get="Tour.Stage" @bind:set="SaveStage"
+                           placeholder="напр., Етап 2" />
+                </div>
+            }
+            <div class="@(Session.IsShvager ? "col-md-8" : "col-12")">
+                <label class="form-label small">Преамбула</label>
+                <textarea class="form-control form-control-sm auto-expand"
+                          @bind="Tour.Preamble" @onblur="() => Session.SaveTour(Tour)"
+                          placeholder="Інформація від редактора, подяки тестерам тощо"></textarea>
+            </div>
+        </div>
+
+        @if (Tour.HasBlocks)
+        {
+            <!-- Blocks Section -->
+            <div class="blocks-section mb-3">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <h6 class="mb-0">Блоки <span class="badge bg-secondary">@Tour.Blocks.Count</span></h6>
+                    @if (Tour.Blocks.Count < 6)
+                    {
+                        <button class="btn btn-outline-primary btn-sm" @onclick="AddBlock" disabled="@Session.HasResults">
+                            + Додати блок
+                        </button>
+                    }
+                </div>
+
+                <!-- Blocks container for drag-and-drop -->
+                <div class="blocks-container" id="blocks-tour-@Tour.Id" data-tour-id="@Tour.Id">
+                    @foreach (var (index, block) in Tour.Blocks.OrderBy(b => b.OrderIndex).Index())
+                    {
+                        <div @key="block.Id" class="card mb-3 block-item" data-block-id="@block.Id">
+                            <BlockEditor Session="Session" List="List" Tour="Tour" Block="block" Number="index + 1" />
+                        </div>
+                    }
+                </div>
+            </div>
+
+            @* Orphan questions section - questions not assigned to any block *@
+            var outside = Tour.Questions.Count(q => q.BlockId == null);
+            if (outside > 0)
+            {
+                <div class="card mb-3 border-warning">
+                    <div class="card-header d-flex justify-content-between align-items-center py-2 bg-warning-subtle">
+                        <div class="d-flex align-items-center gap-2">
+                            <Icon Name="exclamation-triangle" Class="text-warning" />
+                            <strong>Запитання поза блоками</strong>
+                            <span class="badge bg-warning text-dark">@outside запитань</span>
+                        </div>
+                    </div>
+                    <div class="card-body py-2">
+                        <p class="text-muted small mb-2">Ці запитання не належать жодному блоку. Перетягніть їх до відповідного блоку.</p>
+                        <QuestionList Session="Session" List="List" Tour="Tour" />
+                    </div>
+                </div>
+            }
+        }
+        else
+        {
+            <!-- No blocks - show questions directly and "Add Block" button -->
+            @if (!Session.IsShvager)
+            {
+                <div class="mb-3">
+                    <button class="btn btn-outline-secondary btn-sm" @onclick="Split" disabled="@Session.HasResults">
+                        ☰ Розділити на 2 блоки
+                    </button>
+                </div>
+            }
+
+            <QuestionList Session="Session" List="List" Tour="Tour">
+                <div class="list-group-item text-center text-muted py-3">
+                    <p class="mb-0">@(Session.IsShvager ? "Тема" : "Тур") ще не має запитань. Перетягніть сюди запитання або додайте нове.</p>
+                </div>
+            </QuestionList>
+
+            <button class="btn btn-outline-success btn-sm" @onclick="AddQuestion" disabled="@Session.HasResults">
+                <Icon Name="plus" Class="me-1" />Додати запитання
+            </button>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public required TourList List { get; set; }
+
+    /// <summary>Another object after the package was read again: a method that waits takes what it needs before that.</summary>
+    [Parameter, EditorRequired]
+    public required Tour Tour { get; set; }
+
+    private string EditorsLabel => Session.IsShvager ? "Автори теми" : "Редактори туру";
+
+    // A theme also has a column for its title, so the editors' one is narrower
+    private string EditorsColumn => Session.IsShvager ? "col-md-6" : "col-md-8";
+
+    private async Task SetType(ChangeEventArgs e)
+    {
+        var (tourId, type) = (Tour.Id, Enum.Parse<TourType>((string)e.Value!));
+        var label = type switch
+        {
+            TourType.Warmup => "розминки",
+            TourType.Shootout => "перестрілки",
+            _ => "звичайного туру"
+        };
+        await Session.ChangeStructure($"Встановлення {label}...", "Тип туру змінено", packageId => Structure.SetTourType(packageId, tourId, type));
+    }
+
+    /// <summary>
+    /// Saves the stage that starts at the theme: only this field and only when it changed, so other edits of the theme
+    /// (<see cref="EditorSession.SaveTour"/>) never write a stage name this page has read earlier.
+    /// </summary>
+    private async Task SaveStage(string? value)
+    {
+        var theme = Tour;
+        var previous = theme.Stage;
+        var stage = ShvagerStages.Normalize(value);
+        if (stage == previous) return;
+
+        theme.Stage = stage;
+        Session.ShowProgress("Збереження етапу...");
+
+        var result = await PackageManagement.SetTourStage(Session.Package.Id, theme.Id, stage);
+        if (!result.Success)
+        {
+            theme.Stage = previous;
+        }
+
+        Session.ShowSaved(result.Success, result.ErrorMessage);
+    }
+
+    private async Task Split()
+    {
+        var tourId = Tour.Id;
+        var result = await Session.ChangeStructure("Поділ туру на блоки...", "Тур розділено на 2 блоки",
+            packageId => Structure.SplitTourIntoBlocks(packageId, tourId), once: (nameof(Split), tourId));
+        List.OpenBlocks(result.Created);
+    }
+
+    private async Task AddBlock()
+    {
+        var tourId = Tour.Id;
+        var result = await Session.ChangeStructure("Додавання блоку...", null, packageId => Structure.AddBlock(packageId, tourId));
+        List.OpenBlocks(result.Created);
+    }
+
+    private Task AddQuestion()
+    {
+        var tourId = Tour.Id;
+        return Session.AddQuestion(packageId => Structure.AddQuestion(packageId, tourId, blockId: null));
+    }
+}

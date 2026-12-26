@@ -154,9 +154,9 @@ public class TrainingService(IDbContextFactory<QuestionsHubDbContext> dbContextF
             .Where(a => a.UserId == userId && a.PackageId == packageId)
             .ToListAsync();
 
-        var toursInDisplayOrder = TourOrdering.ForDisplay(tours, package.Type);
+        var toursInOrder = TourOrdering.InOrder(tours);
         // A stage whose first theme isn't offered starts at its first offered one
-        var offeredInOrder = ShvagerStages.WithHeadings(toursInDisplayOrder, t => offeredTours.Contains(t.Id)).ToList();
+        var offeredInOrder = ShvagerStages.WithHeadings(toursInOrder, t => offeredTours.Contains(t.Id)).ToList();
         foreach (var (tour, stage) in offeredInOrder)
             tour.Stage = stage;
 
@@ -167,7 +167,7 @@ public class TrainingService(IDbContextFactory<QuestionsHubDbContext> dbContextF
             offeredInOrder.Select(t => t.Theme).ToList(),
             order,
             answers.Where(a => offered.Contains(a.QuestionId)).ToDictionary(a => a.QuestionId),
-            PackageLabels.BlockNumbers(toursInDisplayOrder));
+            PackageLabels.BlockNumbers(toursInOrder));
     }
 
     /// <summary>

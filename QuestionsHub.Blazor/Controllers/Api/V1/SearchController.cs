@@ -21,9 +21,6 @@ public class SearchController : ControllerBase
     private readonly SearchService _searchService;
     private readonly IConfiguration _configuration;
 
-    private static readonly PackageAccessContext AnonymousContext = new(
-        IsAdmin: false, IsEditor: false, HasVerifiedEmail: false, UserId: null);
-
     public SearchController(SearchService searchService, IConfiguration configuration)
     {
         _searchService = searchService;
@@ -53,7 +50,7 @@ public class SearchController : ControllerBase
 
         limit = Math.Clamp(limit, 1, 100);
 
-        var results = await _searchService.Search(q, AnonymousContext, limit, type, cancellationToken);
+        var results = await _searchService.Search(q, PackageAccessContext.Anonymous, limit, type, cancellationToken);
 
         var siteBaseUrl = _configuration["SiteUrl"] ?? "https://questions.com.ua";
 

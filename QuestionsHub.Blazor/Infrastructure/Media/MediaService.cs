@@ -177,31 +177,6 @@ public class MediaService
         }
     }
 
-    public bool Exists(string? relativeUrl)
-    {
-        if (string.IsNullOrEmpty(relativeUrl))
-            return false;
-
-        try
-        {
-            const string expectedPrefix = "/media/";
-            if (!relativeUrl.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
-                return false;
-
-            var fileName = relativeUrl[expectedPrefix.Length..];
-
-            if (fileName.Contains("..") || fileName.Contains('/') || fileName.Contains('\\'))
-                return false;
-
-            var filePath = Path.Combine(_handoutsPath, fileName);
-            return File.Exists(filePath);
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     private static string GetMediaTypeName(MediaType mediaType) => mediaType switch
     {
         MediaType.Image => "зображень",

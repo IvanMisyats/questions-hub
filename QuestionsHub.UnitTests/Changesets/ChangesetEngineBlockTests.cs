@@ -107,6 +107,20 @@ public class ChangesetEngineBlockTests : ChangesetTestBase
         changes.Should().NotContain(c => c.Field == "name" || c.Field == "editors", "a new block's fields are in its snapshot");
     }
 
+    /// <summary>The order of a diff is part of what is stored: first the questions left behind, then the ones the block takes.</summary>
+    [Fact]
+    public async Task AddBlock_RecordsThePositionsOfTheQuestionsLeftBehind_BeforeThoseItTakes()
+    {
+        var ids = await SeedFour();
+
+        var changes = await ApplyAndSave(ids.PackageId, $$"""
+            [ { "op": "addBlock", "tourId": {{ids.TourA}} },
+              { "op": "addBlock", "tourId": {{ids.TourA}}, "questionIds": [ {{ids.Q3}}, {{ids.Q1}} ] } ]
+            """);
+
+        changes.Where(c => c.Field == "orderIndex" && c.OperationIndex == 1).Select(c => c.Id).Should().Equal(ids.Q2, ids.Q4, ids.Q3);
+    }
+
     [Fact]
     public async Task AddBlock_Twice_SplitsATourIntoTwoBlocks_InOneChangeset()
     {
@@ -243,7 +257,7 @@ public class ChangesetEngineBlockTests : ChangesetTestBase
         using (var session = await Open(ids.PackageId))
         {
             await Apply(session, json);
-            var preview = ChangeFormatter.ToDtos(session.Engine.Changes, session.Package, session.Context);
+            var preview = ChangeFormatter.ToDtos(session.Engine.Changes, session.Package);
             preview.Single(c => c.Kind == "added").Snapshot!["questionIds"]!.AsArray().Select(n => n!.GetValue<int>())
                 .Should().Equal(ids.Q1);
             session.Package.Tours.Single(t => t.Id == ids.TourA).Questions.Single(q => q.Id == ids.Q1).Block!.Name.Should().Be("Новий");
@@ -566,41 +580,6 @@ public class ChangesetEngineBlockTests : ChangesetTestBase
 
         var block = changes.Single(c => c.Kind == "added");
         changes.Single(c => c.Kind == "deleted").Snapshot!["blockId"]!.GetValue<int>().Should().Be(block.Id!.Value);
-    }
-
-    [Fact]
-    public async Task DryRun_OfEveryBlockOperation_WritesNothing_AndReportsNewBlocksWithoutIds()
-    {
-        var ids = await SeedFour();
-        await ApplyAndSave(ids.PackageId, $$"""
-            [ { "op": "addBlock", "tourId": {{ids.TourA}}, "set": { "name": "А" } },
-              { "op": "addBlock", "tourId": {{ids.TourA}}, "set": { "name": "Б" }, "questionIds": [ {{ids.Q4}} ] } ]
-            """);
-        var before = await LoadPackage(ids.PackageId);
-        var a = before.Tours.Single(t => t.Id == ids.TourA).Blocks.Single(b => b.Name == "А").Id;
-        var b = before.Tours.Single(t => t.Id == ids.TourA).Blocks.Single(b => b.Name == "Б").Id;
-        var blocksBefore = await Blocks(ids.PackageId, ids.TourA);
-
-        using (var session = await Open(ids.PackageId))
-        {
-            await Apply(session, $$"""
-                [ { "op": "addBlock", "tourId": {{ids.TourB}}, "set": { "name": "В" } },
-                  { "op": "addBlock", "tourId": {{ids.TourA}}, "position": 0, "questionIds": [ {{ids.Q1}}, {{ids.Q4}} ] },
-                  { "op": "deleteBlock", "blockId": {{b}} },
-                  { "op": "moveBlock", "blockId": {{a}}, "position": 0 } ]
-                """);
-
-            var preview = ChangeFormatter.ToDtos(session.Engine.Changes, session.Package, session.Context);
-            preview.Where(c => c.Kind == "added").Should().HaveCount(2)
-                .And.OnlyContain(c => c.Id == null && c.Snapshot!["id"] == null);
-            preview.Single(c => c.Kind == "deleted").Id.Should().Be(b);
-            preview.Where(c => c.Field == "location" && c.OperationIndex == 1)
-                .Should().OnlyContain(c => c.After!["blockId"] == null, "a new block has no id in a dry run");
-        }
-
-        (await Blocks(ids.PackageId, ids.TourA)).Should().BeEquivalentTo(blocksBefore, o => o.WithStrictOrdering());
-        (await LoadPackage(ids.PackageId)).Tours.Single(t => t.Id == ids.TourB).Blocks.Should().BeEmpty();
-        (await Numbers(ids.PackageId)).Should().Equal(UnchangedNumbers);
     }
 
     [Fact]

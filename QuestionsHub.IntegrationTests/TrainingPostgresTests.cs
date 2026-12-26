@@ -101,8 +101,8 @@ public sealed class TrainingPostgresTests(PostgresFixture database)
 
         using (var scope = factory.Services.CreateScope())
         {
-            var result = await scope.ServiceProvider.GetRequiredService<PackageManagementService>().DeleteQuestion(questions[0].Id);
-            result.Success.Should().BeTrue();
+            var result = await scope.ServiceProvider.GetRequiredService<PackageStructureService>().DeleteQuestion(package.Id, questions[0].Id);
+            result.Refusal.Should().BeNull();
         }
 
         var left = await AnswersOf(factory, package.Id);
@@ -119,8 +119,8 @@ public sealed class TrainingPostgresTests(PostgresFixture database)
 
         using (var scope = factory.Services.CreateScope())
         {
-            var result = await scope.ServiceProvider.GetRequiredService<PackageManagementService>().DeleteTour(tour2.Id);
-            result.Success.Should().BeTrue();
+            var result = await scope.ServiceProvider.GetRequiredService<PackageStructureService>().DeleteTour(package.Id, tour2.Id, [.. tour2.Questions.Select(q => q.Id)]);
+            result.Refusal.Should().BeNull();
         }
 
         var left = await AnswersOf(factory, package.Id);

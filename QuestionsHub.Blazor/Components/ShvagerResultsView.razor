@@ -161,7 +161,7 @@ else if (Sources.Count > 1)
                         <td class="text-center board-mine-points">
                             @if (row.MinePoints is { } points)
                             {
-                                <strong>@TrainingTimerLabels.Signed(points)</strong>
+                                <strong>@TrainingTimerLabels.WithSign(points)</strong>
                                 @if (row.MinePlayed < row.QuestionCount)
                                 {
                                     @* A partly played theme: the battles over the same questions, like with like *@
@@ -201,5 +201,5 @@ else if (Sources.Count > 1)
     private static string MineClass(int outcome) => outcome > 0 ? "plus" : outcome < 0 ? "minus" : "pass";
 
     private static string MineText(int outcome, int value) =>
-        outcome == 0 ? "пас" : TrainingTimerLabels.Signed(Math.Sign(outcome) * value);
+        outcome == 0 ? "пас" : TrainingTimerLabels.WithSign(Math.Sign(outcome) * value);
 }

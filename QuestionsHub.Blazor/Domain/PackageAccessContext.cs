@@ -3,9 +3,13 @@ using System.Linq.Expressions;
 namespace QuestionsHub.Blazor.Domain;
 
 /// <summary>
-/// Represents the current user's access permissions for filtering packages.
-/// This context is used to determine package visibility based on access level.
-/// Contains pure business logic with no dependencies on infrastructure.
+/// Who is asking for packages, and the rules of what they get:
+/// <list type="bullet">
+/// <item><see cref="GetListFilter"/>: what lists and search show;</item>
+/// <item><see cref="GetViewFilter"/> and <see cref="CanViewPackage"/>: what opens by a direct link;</item>
+/// <item><see cref="GetEditFilter"/> and <see cref="CanEditPackage"/>: what the user may edit, export and give an agent.</item>
+/// </list>
+/// Which place follows which rule: docs/AUTHENTICATION.md, "Package Access Control".
 /// </summary>
 /// <param name="IsAdmin">Whether the user has the Admin role</param>
 /// <param name="IsEditor">Whether the user has the Editor role</param>
@@ -17,101 +21,79 @@ public record PackageAccessContext(
     bool HasVerifiedEmail,
     string? UserId)
 {
+    /// <summary>A visitor who is not signed in; the public API answers every application as one.</summary>
+    public static PackageAccessContext Anonymous { get; } = new(IsAdmin: false, IsEditor: false, HasVerifiedEmail: false, UserId: null);
+
     /// <summary>
-    /// Returns an expression for EF Core queries to filter packages by access level.
-    /// This is the SQL-translatable version of CanAccessPackage.
+    /// The access levels open to this user in packages that are not their own. It says nothing about the status: the
+    /// filters below add it. The search reads it as well, since its SQL can't take an expression.
     /// </summary>
-    public Expression<Func<Package, bool>> GetAccessFilter()
+    internal IReadOnlyList<PackageAccessLevel> OpenLevels
     {
-        if (IsAdmin)
-            return p => true;
-
-        var userId = UserId;
-        var hasVerifiedEmail = HasVerifiedEmail;
-        var isEditor = IsEditor;
-
-        return p =>
-            (userId != null && p.OwnerId == userId) ||
-            p.AccessLevel == PackageAccessLevel.All ||
-            (p.AccessLevel == PackageAccessLevel.RegisteredOnly && hasVerifiedEmail) ||
-            (p.AccessLevel == PackageAccessLevel.EditorsOnly && isEditor);
+        get
+        {
+            List<PackageAccessLevel> levels = [PackageAccessLevel.All];
+            if (HasVerifiedEmail || IsAdmin)
+                levels.Add(PackageAccessLevel.RegisteredOnly);
+            if (IsEditor || IsAdmin)
+                levels.Add(PackageAccessLevel.EditorsOnly);
+            return levels;
+        }
     }
 
     /// <summary>
-    /// SQL-translatable version of <see cref="CanViewPackage"/>: access level plus status
-    /// (drafts are visible to their owner only).
+    /// What lists, search and author profiles show, for EF Core queries: published packages whose access level is open to
+    /// the user, and the user's own published ones. An admin sees no drafts and no archived packages there either.
+    /// The SQL of <c>SearchService</c> repeats this rule.
+    /// </summary>
+    public Expression<Func<Package, bool>> GetListFilter()
+    {
+        var (ownerId, levels) = (OwnerIdOfOwnPackages, OpenLevels);
+
+        return p => p.Status == PackageStatus.Published &&
+                    ((ownerId != null && p.OwnerId == ownerId) || levels.Contains(p.AccessLevel));
+    }
+
+    /// <summary>
+    /// What the user may open by a direct link, for EF Core queries: published and archived packages whose access level is
+    /// open to them, and their own packages, drafts included. An admin may open everything.
     /// </summary>
     public Expression<Func<Package, bool>> GetViewFilter()
     {
         if (IsAdmin)
             return p => true;
 
-        // Same owner rule as CanViewPackage: an empty id owns nothing
-        var userId = string.IsNullOrEmpty(UserId) ? null : UserId;
-        var hasVerifiedEmail = HasVerifiedEmail;
-        var isEditor = IsEditor;
+        var (ownerId, levels) = (OwnerIdOfOwnPackages, OpenLevels);
 
-        return p =>
-            (userId != null && p.OwnerId == userId) ||
-            (p.Status != PackageStatus.Draft &&
-             (p.AccessLevel == PackageAccessLevel.All ||
-              (p.AccessLevel == PackageAccessLevel.RegisteredOnly && hasVerifiedEmail) ||
-              (p.AccessLevel == PackageAccessLevel.EditorsOnly && isEditor)));
+        return p => (ownerId != null && p.OwnerId == ownerId) ||
+                    (p.Status != PackageStatus.Draft && levels.Contains(p.AccessLevel));
     }
 
     /// <summary>
-    /// Checks if the user can access the given package based on its access level.
-    /// Does not consider package status - use CanViewPackage for full visibility check.
+    /// <see cref="GetViewFilter"/> for one loaded package. It runs the filter itself, so that the rule stands in one place;
+    /// for many packages use the filter in the query.
     /// </summary>
-    /// <param name="package">The package to check access for.</param>
-    /// <returns>True if the user can access the package based on access level.</returns>
-    public bool CanAccessPackage(Package package)
+    public bool CanViewPackage(Package package) => GetViewFilter().Compile(preferInterpretation: true)(package);
+
+    /// <summary>
+    /// What the user may edit, for EF Core queries: an admin every package, an editor their own. The status and the access
+    /// level don't matter. Without a user id nothing, whatever the roles.
+    /// </summary>
+    public Expression<Func<Package, bool>> GetEditFilter()
     {
-        // Admin always has access
+        var ownerId = OwnerIdOfOwnPackages;
+        if (ownerId == null || !(IsAdmin || IsEditor))
+            return p => false;
+
         if (IsAdmin)
-            return true;
+            return p => true;
 
-        // Owner always has access to their own packages
-        if (!string.IsNullOrEmpty(UserId) && package.OwnerId == UserId)
-            return true;
-
-        return package.AccessLevel switch
-        {
-            PackageAccessLevel.All => true,
-            PackageAccessLevel.RegisteredOnly => HasVerifiedEmail,
-            PackageAccessLevel.EditorsOnly => IsEditor,
-            _ => true
-        };
+        return p => p.OwnerId == ownerId;
     }
 
-    /// <summary>
-    /// Checks if the user can view the package considering both status and access level.
-    /// This is the main method for determining package visibility.
-    /// </summary>
-    /// <param name="package">The package to check visibility for.</param>
-    /// <returns>True if the user can view the package.</returns>
-    public bool CanViewPackage(Package package)
-    {
-        // Admin can see all packages
-        if (IsAdmin)
-            return true;
+    /// <summary><see cref="GetEditFilter"/> for one loaded package, run like the filter of <see cref="CanViewPackage"/>.</summary>
+    public bool CanEditPackage(Package package) => GetEditFilter().Compile(preferInterpretation: true)(package);
 
-        // Draft packages: only owner can view
-        if (package.Status == PackageStatus.Draft)
-            return !string.IsNullOrEmpty(UserId) && package.OwnerId == UserId;
-
-        // Published and Archived packages: check access level
-        // Owner can always see their own packages
-        if (!string.IsNullOrEmpty(UserId) && package.OwnerId == UserId)
-            return true;
-
-        // Check access level for non-owners
-        return CanAccessPackage(package);
-    }
-
-    /// <summary>
-    /// Checks if the user can edit the package: an admin any package, an editor their own.
-    /// </summary>
-    public bool CanEditPackage(Package package) =>
-        !string.IsNullOrEmpty(UserId) && (IsAdmin || (IsEditor && package.OwnerId == UserId));
+    /// <summary>Null for an anonymous visitor: nobody owns the packages without an owner.</summary>
+    private string? OwnerIdOfOwnPackages => string.IsNullOrEmpty(UserId) ? null : UserId;
 }

@@ -84,8 +84,8 @@ snapshot); questions that change block get a `location` record; block `orderInde
 side effects as usual. `created` lists new blocks. History UI (`ChangeDisplay`) describes added/deleted blocks.
 
 Engine invariant to respect: **unsaved entities have id 0 under Npgsql** (two new blocks share id 0). Containers and
-ordering must use the `Question.Block` reference for new blocks, never `BlockId`; `PackageRenumberingService`
-(`GetOrderedQuestions`, shared with the editor) must not build a dictionary keyed by block id over unsaved blocks.
+ordering must use the `Question.Block` reference for new blocks, never `BlockId`; `TourOrdering.QuestionsInOrder`
+(shared with the pages) must not build a dictionary keyed by block id over unsaved blocks.
 Saving must give every moved question the right `BlockId` — a **Postgres integration test** with two new blocks in one
 tour proves it.
 

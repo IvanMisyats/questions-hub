@@ -138,9 +138,9 @@ public static partial class HighlightSanitizer
     /// </summary>
     private static string HighlightWordAccentInsensitive(string text, string word)
     {
-        if (string.IsNullOrEmpty(word)) return text;
-
         var normalizedWord = TextNormalizer.RemoveAccents(word.ToLowerInvariant());
+        if (normalizedWord.Length == 0) return text; // only stress marks: every mark in the text would match
+
         var result = new StringBuilder();
         var i = 0;
 

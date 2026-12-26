@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -40,21 +39,8 @@ public class ManagePackagesController(AgentPackageReader reader) : ControllerBas
 
     /// <summary>The full editable tree of a package, with its content <c>version</c>.</summary>
     [HttpGet("packages/{id:int}")]
-    public async Task<ActionResult<ManagePackageDto>> Get(int id, CancellationToken ct)
-    {
-        ManagePackageDto? package;
-        try
-        {
-            package = await reader.GetPackage(User, id, ct);
-        }
-        catch (AgentApiBusyException ex)
-        {
-            Response.Headers.RetryAfter = "5";
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = ex.Message });
-        }
-
-        return package == null ? NotFound(new { error = "Package not found." }) : Ok(package);
-    }
+    public Task<IActionResult> Get(int id, CancellationToken ct) => this.Respond(async () =>
+        await reader.GetPackage(User, id, ct) is { } package ? Ok(package) : NotFound(new { error = "Package not found." }));
 
     /// <summary>
     /// Publishes a <b>draft</b>, with or without a post to the Telegram channel (see docs/API.md, "Publishing a draft").
@@ -63,22 +49,9 @@ public class ManagePackagesController(AgentPackageReader reader) : ControllerBas
     [HttpPost("packages/{id:int}/publish")]
     [Authorize(Policy = AgentPolicies.Write)]
     [RequestSizeLimit(ApiErrorResponses.AgentMaxBodyBytes)]
-    public async Task<IActionResult> Publish(
-        int id, [FromBody] JsonElement body, [FromServices] AgentPackagePublisher publisher, CancellationToken ct)
-    {
-        try
-        {
-            return Ok(await publisher.Publish(User, id, PublishPackageRequest.Parse(body), ct));
-        }
-        catch (AgentPackagePublishException ex)
-        {
-            if (ex.RetryAfterSeconds is { } seconds)
-                Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
-            return StatusCode(ex.StatusCode, ex.Warnings == null
-                ? new { error = ex.Message }
-                : new { error = ex.Message, warnings = ex.Warnings });
-        }
-    }
+    public Task<IActionResult> Publish(
+        int id, [FromBody] JsonElement body, [FromServices] AgentPackagePublisher publisher, CancellationToken ct) =>
+        this.Respond(async () => Ok(await publisher.Publish(User, id, PublishPackageRequest.Parse(body), ct)));
 
     /// <summary>
     /// Deletes a <b>draft</b> permanently, with its media files, import job and change history (see docs/API.md,
@@ -86,22 +59,13 @@ public class ManagePackagesController(AgentPackageReader reader) : ControllerBas
     /// </summary>
     [HttpDelete("packages/{id:int}")]
     [Authorize(Policy = AgentPolicies.Write)]
-    public async Task<IActionResult> Delete(int id, [FromServices] AgentPackageDeleter deleter, CancellationToken ct)
+    public Task<IActionResult> Delete(int id, [FromServices] AgentPackageDeleter deleter, CancellationToken ct) => this.Respond(async () =>
     {
         // Read as sent: model binding turns "?expectedVersion=" into null, which would skip the check.
         var expectedVersion = Request.Query.TryGetValue("expectedVersion", out var values) ? values.ToString() : null;
-        try
-        {
-            await deleter.DeleteDraft(User, id, expectedVersion, ct);
-            return NoContent();
-        }
-        catch (AgentPackageDeleteException ex)
-        {
-            if (ex.RetryAfterSeconds is { } seconds)
-                Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
-            return StatusCode(ex.StatusCode, new { error = ex.Message });
-        }
-    }
+        await deleter.DeleteDraft(User, id, expectedVersion, ct);
+        return NoContent();
+    });
 
     /// <summary>Authors whose first or last name starts with <paramref name="search"/>.</summary>
     [HttpGet("authors")]

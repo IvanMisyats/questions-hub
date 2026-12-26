@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
@@ -253,7 +254,7 @@ public sealed class TrainingUiTests(PostgresFixture database)
                     OrderIndex = 0, Number = "1", Title = "Річки", Preamble = "Усі відповіді в цій темі — назви річок",
                     Questions = Enumerable.Range(1, 4).Select(i => new Question
                     {
-                        OrderIndex = i - 1, Number = (i * 10).ToString(), Text = $"Питання за {i * 10}", Answer = "Дніпро"
+                        OrderIndex = i - 1, Number = (i * 10).ToString(CultureInfo.InvariantCulture), Text = $"Питання за {i * 10}", Answer = "Дніпро"
                     }).ToList()
                 },
                 new Tour

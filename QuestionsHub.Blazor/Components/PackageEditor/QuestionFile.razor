@@ -1,0 +1,84 @@
+@* The file of a question in its dialog: shown with a button to delete it, or, without one, the field to choose it. What
+   happens then is the dialog's: this has no handler of its own, so it is no EditorPart. *@
+
+@if (!string.IsNullOrEmpty(Url))
+{
+    <div class="mb-2 p-2 border rounded bg-light">
+        <div class="d-flex justify-content-between align-items-start mb-2">
+            <a href="@Url" target="_blank" class="text-truncate small">
+                <Icon Name="external-link" Class="me-1" />@Url[(Url.LastIndexOf('/') + 1)..]
+            </a>
+            <button type="button" class="btn btn-danger btn-sm"
+                    @onclick="OnDelete"
+                    disabled="@IsUploading">
+                <Icon Name="trash" Class="me-1" />Видалити
+            </button>
+        </div>
+        @switch (MediaSecurityOptions.GetMediaType(Url))
+        {
+            case MediaType.Image:
+                <img src="@Url" alt="@Description"
+                     class="img-fluid rounded" style="max-height: 200px;" />
+                break;
+            case MediaType.Video:
+                <video controls class="rounded" style="max-width: 100%; max-height: 200px;">
+                    <source src="@Url"
+                            type="@MediaSecurityOptions.GetContentTypeFromPath(Url)" />
+                    Ваш браузер не підтримує відтворення відео.
+                </video>
+                break;
+            case MediaType.Audio:
+                <audio controls style="width: 100%; max-width: 400px;">
+                    <source src="@Url"
+                            type="@MediaSecurityOptions.GetContentTypeFromPath(Url)" />
+                    Ваш браузер не підтримує відтворення аудіо.
+                </audio>
+                break;
+        }
+    </div>
+}
+else
+{
+    <div class="input-group" @key="InputKey">
+        <InputFile class="form-control"
+                   OnChange="OnSelected"
+                   accept=".jpg,.jpeg,.png,.gif,.webp,.mp4,.webm,.mp3,.ogg,.wav"
+                   disabled="@IsUploading" />
+        @if (IsUploading)
+        {
+            <span class="input-group-text">
+                <span class="spinner-border spinner-border-sm" role="status"></span>
+            </span>
+        }
+    </div>
+}
+@if (!string.IsNullOrEmpty(Error))
+{
+    <div class="text-danger small mt-1">
+        <Icon Name="exclamation-circle" Class="me-1" />@Error
+    </div>
+}
+
+@code {
+    [Parameter]
+    public string? Url { get; set; }
+
+    [Parameter, EditorRequired]
+    public required string Description { get; set; }
+
+    [Parameter]
+    public bool IsUploading { get; set; }
+
+    [Parameter]
+    public string? Error { get; set; }
+
+    /// <summary>A new one makes the field anew: the browser keeps the name of the last file chosen in it.</summary>
+    [Parameter]
+    public Guid InputKey { get; set; }
+
+    [Parameter, EditorRequired]
+    public EventCallback<InputFileChangeEventArgs> OnSelected { get; set; }
+
+    [Parameter, EditorRequired]
+    public EventCallback OnDelete { get; set; }
+}

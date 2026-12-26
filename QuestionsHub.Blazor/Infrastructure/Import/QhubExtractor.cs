@@ -230,16 +230,16 @@ public class QhubExtractor
         var hasBlocks = qhubTour.Blocks is { Count: > 0 };
 
         if (qhubTour.Questions != null && qhubTour.Blocks != null)
-            throw new ExtractionException($"Тур {ImportDiagnostics.Label(qhubTour.Number ?? (index + 1).ToString())}: не може одночасно містити запитання (questions) і блоки (blocks)");
+            throw new ExtractionException($"Тур {ImportDiagnostics.Label(qhubTour.Number ?? (index + 1).ToString(CultureInfo.InvariantCulture))}: не може одночасно містити запитання (questions) і блоки (blocks)");
 
         if (!hasQuestions && !hasBlocks)
         {
-            warnings.Add($"Тур {ImportDiagnostics.Label(qhubTour.Number ?? (index + 1).ToString())}: не містить запитань");
+            warnings.Add($"Тур {ImportDiagnostics.Label(qhubTour.Number ?? (index + 1).ToString(CultureInfo.InvariantCulture))}: не містить запитань");
         }
 
         var tourDto = new TourDto
         {
-            Number = qhubTour.Number ?? (index + 1).ToString(),
+            Number = qhubTour.Number ?? (index + 1).ToString(CultureInfo.InvariantCulture),
             Title = qhubTour.Title,
             Stage = ShvagerStages.Normalize(qhubTour.Stage),
             OrderIndex = index,
@@ -312,7 +312,7 @@ public class QhubExtractor
         ImportWarnings warnings, AssetContext assetContext, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var questionLabel = $"Тур {ImportDiagnostics.Label(context)}, запитання {ImportDiagnostics.Label(qhubQuestion.Number ?? (index + 1).ToString())}";
+        var questionLabel = $"Тур {ImportDiagnostics.Label(context)}, запитання {ImportDiagnostics.Label(qhubQuestion.Number ?? (index + 1).ToString(CultureInfo.InvariantCulture))}";
 
         if (string.IsNullOrWhiteSpace(qhubQuestion.Number))
         {
@@ -343,7 +343,7 @@ public class QhubExtractor
 
         return new QuestionDto
         {
-            Number = qhubQuestion.Number ?? (index + 1).ToString(),
+            Number = qhubQuestion.Number ?? (index + 1).ToString(CultureInfo.InvariantCulture),
             HostInstructions = NullIfEmpty(qhubQuestion.HostInstructions),
             HandoutText = NullIfEmpty(qhubQuestion.HandoutText),
             HandoutAssetFileName = handoutAssetFileName,

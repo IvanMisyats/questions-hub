@@ -72,14 +72,13 @@ The stage lasts until the next theme with a name, or the end of the package. The
   changes. Both compare themes by reference: pass lists of the same instances;
 - `Warnings` → the texts for the editor.
 
-The editor (`PackageManagementService`) and changesets (`ChangesetEngine`) share `Heir` and `AfterMove`, so they can't disagree.
+The editor and changesets move and delete themes with the same code (`PackageStructure`), which uses `Heir` and `AfterMove`, so they can't disagree.
 
-**Editor service:**
+**Editor services:**
 
-- `MoveTour(package, tour, after which one)` applies one move to the order the database has now, not the page's whole list: a
-  tab opened before someone else's change doesn't undo it. The tour ids come from the browser, so both must be in the page's
-  package.
-- `SetTourStage` writes only this field, and saving another field of the theme never writes the stage.
+- `PackageStructureService.MoveTour(package, tour, after which one)` applies one move to the order the database has now, not the
+  page's whole list: a tab opened before someone else's change doesn't undo it.
+- `PackageManagementService.SetTourStage` writes only this field, and saving another field of the theme never writes the stage.
 
 **A new projection of `Tour`** (`new Tour { … }`, a DTO, a record) that shows or keeps stages has to copy `Stage`: a forgotten
 one silently loses the headings.

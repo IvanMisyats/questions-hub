@@ -34,7 +34,7 @@ public class ChangesetEngineMediaTests : ChangesetTestBase
         using var session = await Open(packageId, allowedNewMedia: allowedNewMedia);
         await Apply(session, json);
         await session.Context.SaveChangesAsync();
-        return (ChangeFormatter.ToDtos(session.Engine.Changes, session.Package, session.Context), session.Engine.ReleasedMedia.ToList());
+        return (ChangeFormatter.ToDtos(session.Engine.Changes, session.Package), session.Engine.ReleasedMedia.ToList());
     }
 
     private static async Task<ChangesetValidationException> Rejects(Session session, string json)

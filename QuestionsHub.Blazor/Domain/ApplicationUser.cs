@@ -33,13 +33,7 @@ public class ApplicationUser : IdentityUser
     public string? Team { get; set; }
 
     /// <summary>
-    /// Optional link to the Author entity.
-    /// When a user is promoted to Editor, an Author is created and linked.
-    /// </summary>
-    public int? AuthorId { get; set; }
-
-    /// <summary>
-    /// Navigation property to the linked Author.
+    /// The linked Author, if any (the foreign key is <c>Author.UserId</c>).
     /// </summary>
     public Author? Author { get; set; }
 

@@ -8,9 +8,9 @@ using System.Text.Json.Serialization;
 
 using Microsoft.Extensions.Options;
 using QuestionsHub.Blazor.Domain;
-using QuestionsHub.Blazor.Infrastructure.AgentApi;
 using QuestionsHub.Blazor.Infrastructure.Import;
 using QuestionsHub.Blazor.Infrastructure.Media;
+using QuestionsHub.Blazor.Utils;
 
 namespace QuestionsHub.Blazor.Infrastructure.Export;
 
@@ -148,8 +148,7 @@ public class QhubExporter
             SharedEditors = package.SharedEditors ? true : null,
             Editors = editors,
             Tags = tags,
-            Tours = package.Tours
-                .OrderBy(t => t.OrderIndex)
+            Tours = TourOrdering.InOrder(package.Tours)
                 .Select(t => MapTour(t, assetFiles))
                 .ToList()
         };
@@ -174,8 +173,7 @@ public class QhubExporter
             Preamble = NullIfEmpty(tour.Preamble),
             Comment = NullIfEmpty(tour.Comment),
             Questions = !hasBlocks && tour.Questions.Count > 0
-                ? tour.Questions
-                    .OrderBy(q => q.OrderIndex)
+                ? TourOrdering.QuestionsInOrder(tour)
                     .Select(q => MapQuestion(q, assetFiles))
                     .ToList()
                 : null,

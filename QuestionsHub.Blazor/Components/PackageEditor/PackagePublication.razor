@@ -1,0 +1,216 @@
+@inherits EditorPart
+
+@inject PackageManagementService PackageManagement
+@inject PackagePublisher Publisher
+@inject AccessControlService AccessControl
+@inject ILogger<PackagePublication> Logger
+
+@* The publication bar under the package card: the status and the date on the left, one button per reachable status on the right. *@
+
+@{
+    var isBusy = Session.IsSaving || Session.IsChangingStatus;
+}
+<div class="card-footer d-flex flex-wrap align-items-center gap-2">
+    <div class="d-flex flex-wrap align-items-center gap-2 me-auto">
+        @if (Package.Status == PackageStatus.Published)
+        {
+            <label for="packagePublicationDate" class="mb-0">Опубліковано</label>
+            <input @key="_dateKey" type="datetime-local" class="form-control form-control-sm w-auto" id="packagePublicationDate"
+                   title="Дата публікації"
+                   value="@(Package.PublicationDate?.ToLocalTime().ToString("yyyy-MM-ddTHH:mm"))"
+                   @onchange="SetDate" />
+        }
+        else
+        {
+            <span>@(Package.Status == PackageStatus.Archived ? "В архіві — пакет прихований зі списків" : "Чернетка — пакет не опубліковано")</span>
+            @if (Package.PublicationDate.HasValue)
+            {
+                <span class="text-muted small">(дата публікації: @Package.PublicationDate.Value.ToLocalTime().ToString("dd.MM.yyyy HH:mm"))</span>
+            }
+        }
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        @if (Package.Status != PackageStatus.Draft)
+        {
+            <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@isBusy"
+                    @onclick="() => ChangeStatus(PackageStatus.Draft)">
+                <Icon Name="pencil" Class="me-1" />У чернетки
+            </button>
+        }
+        @if (Package.Status != PackageStatus.Archived)
+        {
+            <button type="button" class="btn btn-outline-warning btn-sm" disabled="@isBusy"
+                    @onclick="() => ChangeStatus(PackageStatus.Archived)">
+                <Icon Name="box" Class="me-1" />Архівувати
+            </button>
+        }
+        @if (Package.Status != PackageStatus.Published)
+        {
+            <button type="button" class="btn btn-success btn-sm" disabled="@isBusy"
+                    @onclick="() => ChangeStatus(PackageStatus.Published)">
+                <Icon Name="check" Class="me-1" />Опублікувати
+            </button>
+        }
+    </div>
+    @if (_message != null)
+    {
+        <div class="w-100 small" role="status">
+            <Icon Name="exclamation-triangle" Class="text-warning me-1" />@_message
+        </div>
+    }
+
+    @if (_warnings != null)
+    {
+        <ConfirmDialog Title="Публікація з зауваженнями" ConfirmText="Опублікувати все одно" ConfirmClass="btn-warning"
+                       OnConfirm="PublishAnyway" OnCancel="() => _warnings = null">
+            <p>Варто перевірити перед публікацією:</p>
+            <ul class="mb-3">
+                @foreach (var warning in _warnings)
+                {
+                    <li>
+                        <Icon Name="exclamation-triangle" Class="text-warning me-1" />@warning
+                    </li>
+                }
+            </ul>
+            <p class="mb-0">Опублікувати пакет попри зауваження?</p>
+        </ConfirmDialog>
+    }
+</div>
+
+@code {
+    private Package Package => Session.Package;
+
+    /// <summary>Shown next to the status buttons: why the status didn't change, or what to know about the change.</summary>
+    private string? _message;
+
+    /// <summary>What the dialog says is worth checking before the package is published; null = it is closed.</summary>
+    private IReadOnlyList<string>? _warnings;
+
+    private Guid _dateKey = Guid.NewGuid();
+
+    private async Task ChangeStatus(PackageStatus newStatus)
+    {
+        if (Package.Status == newStatus) return;
+
+        if (newStatus == PackageStatus.Published)
+        {
+            await Publish(ignoreWarnings: false);
+        }
+        else
+        {
+            await Withdraw(newStatus);
+        }
+    }
+
+    /// <summary>
+    /// Publishes the package, from the archive too, and posts to the Telegram channel when it is open to everyone. The page takes
+    /// the new status and date from the result, so it shows what the database has whatever it knew before. Publish warnings open
+    /// the dialog, whose confirmation comes back here with <paramref name="ignoreWarnings"/>.
+    /// </summary>
+    private async Task Publish(bool ignoreWarnings)
+    {
+        // A second click while the first one is being handled would only report "already published"
+        if (Session.IsChangingStatus) return;
+
+        Session.IsChangingStatus = true;
+        _message = null;
+        Session.ShowProgress("Публікація...");
+
+        try
+        {
+            var access = await AccessControl.GetPackageAccessContext();
+            var result = await Publisher.Publish(Package.Id,
+                new PublishOptions(Notify: true, IgnoreWarnings: ignoreWarnings, AllowArchived: true, NotifyOnlyIfOpen: true), access.CanEditPackage);
+
+            if (result.Package is { } published)
+            {
+                Package.Status = PackageStatus.Published;
+                Package.PublicationDate = published.PublicationDate;
+            }
+
+            if (result.Outcome == PublishOutcome.HasWarnings)
+            {
+                _warnings = result.Warnings;
+            }
+
+            _message = PublicationMessage(result);
+            Session.SaveStatus = result.Outcome == PublishOutcome.Published ? "Опубліковано" : null;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Publishing package {PackageId} from the editor failed", Package.Id);
+            _message = "Не вдалося опублікувати пакет. Спробуйте ще раз.";
+            Session.SaveStatus = null;
+        }
+        finally
+        {
+            Session.IsChangingStatus = false;
+        }
+    }
+
+    private static string? PublicationMessage(PublishResult result) => result.Outcome switch
+    {
+        PublishOutcome.Published when result.Notification == TelegramOutcome.Failed =>
+            "Пакет опубліковано, але Telegram не підтвердив повідомлення. Перевірте канал.",
+        PublishOutcome.Published when result.Notification == null =>
+            "Пакет опубліковано без повідомлення в Telegram, бо він відкритий не для всіх.",
+        PublishOutcome.Published or PublishOutcome.HasWarnings => null,
+        PublishOutcome.AlreadyPublished =>
+            "Пакет уже було опубліковано (в іншій вкладці або агентом). Зараз нічого не змінено, повідомлення в Telegram не надіслано.",
+        PublishOutcome.PackageBusy =>
+            "Пакет зараз змінює агент або завантаження результатів, тому його не опубліковано. Спробуйте ще раз за кілька секунд.",
+        PublishOutcome.NotFound => "Пакет видалено, або ви більше не можете його редагувати.",
+        _ => "Не вдалося опублікувати пакет. Спробуйте ще раз."
+    };
+
+    private Task PublishAnyway()
+    {
+        _warnings = null;
+        return Publish(ignoreWarnings: true);
+    }
+
+    /// <summary>Returns the package to the drafts or archives it.</summary>
+    private async Task Withdraw(PackageStatus newStatus)
+    {
+        if (Session.IsChangingStatus) return;
+
+        Session.IsChangingStatus = true;
+        _message = null;
+        Session.ShowProgress("Збереження...");
+
+        var result = await PackageManagement.SetStatus(Package.Id, newStatus);
+        if (result.Success)
+        {
+            Package.Status = newStatus;
+        }
+        else
+        {
+            _message = "Не вдалося змінити статус пакета. Спробуйте ще раз.";
+        }
+
+        Session.SaveStatus = result.Success ? "Збережено" : null;
+        Session.IsChangingStatus = false;
+    }
+
+    private async Task SetDate(ChangeEventArgs e)
+    {
+        DateTime? date = DateTime.TryParse(e.Value?.ToString(), out var localDate) ? localDate.ToUniversalTime() : null;
+
+        Session.IsSaving = true;
+        Session.ShowProgress("Збереження...");
+
+        var result = await PackageManagement.SetPublicationDate(Package.Id, date);
+        if (result.Success)
+        {
+            Package.PublicationDate = date;
+        }
+        else
+        {
+            // A new input: the old one would go on showing the date that wasn't saved
+            _dateKey = Guid.NewGuid();
+        }
+
+        Session.SaveStatus = result.Success ? "Збережено" : "Помилка збереження";
+        Session.IsSaving = false;
+    }
+}

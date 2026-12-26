@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Npgsql;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
 
@@ -12,12 +13,7 @@ namespace QuestionsHub.Blazor.Infrastructure;
 public class TagService
 {
     private readonly IDbContextFactory<QuestionsHubDbContext> _dbContextFactory;
-    private readonly IMemoryCache _cache;
-
-    private const string PopularTagsCacheKey = "popular_tags";
-    private const string AdultTagIdCacheKey = "adult_tag_id";
-    private static readonly TimeSpan CacheDuration = TimeSpan.FromHours(1);
-    private static readonly TimeSpan AdultTagCacheDuration = TimeSpan.FromHours(24);
+    private readonly PackageFilterLists _filterLists;
 
     /// <summary>
     /// The canonical name of the adult content tag.
@@ -27,34 +23,7 @@ public class TagService
     public TagService(IDbContextFactory<QuestionsHubDbContext> dbContextFactory, IMemoryCache cache)
     {
         _dbContextFactory = dbContextFactory;
-        _cache = cache;
-    }
-
-    /// <summary>
-    /// Returns the cached ID of the "18+" tag, or null if no such tag exists.
-    /// The result is cached for 24 hours. Call <see cref="InvalidateAdultTagCache"/> after tag modifications.
-    /// </summary>
-    public async Task<int?> GetAdultTagId(CancellationToken ct = default)
-    {
-        if (_cache.TryGetValue(AdultTagIdCacheKey, out int? cached))
-        {
-            return cached;
-        }
-
-        await using var context = await _dbContextFactory.CreateDbContextAsync(ct);
-
-        var tagId = await context.Tags
-            .AsNoTracking()
-            .Where(t => EF.Functions.ILike(t.Name, AdultTagName))
-            .Select(t => (int?)t.Id)
-            .FirstOrDefaultAsync(ct);
-
-        _cache.Set(AdultTagIdCacheKey, tagId, new MemoryCacheEntryOptions
-        {
-            AbsoluteExpirationRelativeToNow = AdultTagCacheDuration
-        });
-
-        return tagId;
+        _filterLists = new PackageFilterLists(dbContextFactory, cache);
     }
 
     /// <summary>
@@ -76,15 +45,6 @@ public class TagService
     }
 
     /// <summary>
-    /// Invalidates the adult tag ID cache.
-    /// Should be called when tags are created, renamed, or deleted.
-    /// </summary>
-    public void InvalidateAdultTagCache()
-    {
-        _cache.Remove(AdultTagIdCacheKey);
-    }
-
-    /// <summary>
     /// Returns the most popular tags (by number of packages that use them), ordered by usage descending.
     /// </summary>
     /// <param name="limit">Maximum number of results to return.</param>
@@ -103,62 +63,27 @@ public class TagService
     }
 
     /// <summary>
-    /// Returns the most popular tags across published packages, ordered by usage count.
-    /// Results are cached for 1 hour (per game type). Returns TagBriefDto for API/display use.
+    /// The tags that the visitor's filter offers: of the published packages open to them, those of the most packages first
+    /// (see <see cref="PackageFilterLists"/>, which keeps them until <see cref="PackageListService.InvalidateCache"/>, an hour at most).
     /// </summary>
+    /// <param name="accessContext">The visitor; <see cref="PackageAccessContext.Anonymous"/> for the public API.</param>
     /// <param name="limit">Maximum number of results to return.</param>
     /// <param name="type">Optional game-type filter (null = both types).</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>List of popular tags with their IDs and names.</returns>
-    public async Task<List<TagBriefDto>> GetPopularPublished(int limit = 100, PackageType? type = null, CancellationToken ct = default)
+    public async Task<List<TagBriefDto>> GetPopularPublished(
+        PackageAccessContext accessContext, int limit = 100, PackageType? type = null, CancellationToken ct = default)
     {
-        var cacheKey = GetPopularTagsCacheKey(type);
-
-        if (_cache.TryGetValue(cacheKey, out List<TagBriefDto>? cached) && cached != null)
-        {
-            return cached;
-        }
-
-        await using var context = await _dbContextFactory.CreateDbContextAsync(ct);
-
-        var popularTags = await context.Tags
-            .AsNoTracking()
-            .Where(t => t.Packages.Any(p => p.Status == PackageStatus.Published && (type == null || p.Type == type)))
-            .Select(t => new
-            {
-                t.Id,
-                t.Name,
-                Count = t.Packages.Count(p => p.Status == PackageStatus.Published && (type == null || p.Type == type))
-            })
+        // All of them are cached: the callers have different limits
+        var tags = await _filterLists.Get("tags", accessContext, type, (_, packages) => packages
+            .SelectMany(p => p.Tags)
+            .GroupBy(t => new { t.Id, t.Name })
+            .Select(g => new { g.Key.Id, g.Key.Name, Count = g.Count() })
             .OrderByDescending(t => t.Count)
             .ThenBy(t => t.Name)
-            .Take(limit)
             .Select(t => new TagBriefDto(t.Id, t.Name))
-            .ToListAsync(ct);
+            .ToListAsync(ct), ct);
 
-        _cache.Set(cacheKey, popularTags, new MemoryCacheEntryOptions
-        {
-            AbsoluteExpirationRelativeToNow = CacheDuration
-        });
-
-        return popularTags;
-    }
-
-    /// <summary>
-    /// Invalidates the popular tags cache.
-    /// Should be called when package status changes (publish/unpublish) or tags are modified.
-    /// </summary>
-    public void InvalidatePopularTagsCache()
-    {
-        _cache.Remove(GetPopularTagsCacheKey(null));
-        _cache.Remove(GetPopularTagsCacheKey(PackageType.Www));
-        _cache.Remove(GetPopularTagsCacheKey(PackageType.Shvager));
-        _cache.Remove(AdultTagIdCacheKey);
-    }
-
-    private static string GetPopularTagsCacheKey(PackageType? type)
-    {
-        return type == null ? PopularTagsCacheKey : $"{PopularTagsCacheKey}_{type}";
+        return tags.Take(limit).ToList();
     }
 
     /// <summary>
@@ -178,8 +103,9 @@ public class TagService
             return [];
         }
 
+        var pattern = $"%{PackageListService.EscapeLikePattern(trimmedQuery)}%";
         return await context.Tags
-            .Where(t => EF.Functions.ILike(t.Name, "%" + trimmedQuery + "%"))
+            .Where(t => EF.Functions.ILike(t.Name, pattern, @"\"))
             .OrderBy(t => t.Name)
             .Take(limit)
             .ToListAsync(ct);
@@ -216,25 +142,46 @@ public class TagService
         return await GetOrCreateInternal(context, name.Trim());
     }
 
-    private static async Task<Tag> GetOrCreateInternal(QuestionsHubDbContext context, string name)
+    private static async Task<Tag?> Find(QuestionsHubDbContext context, string name)
     {
         // Case-insensitive, literal lookup (ILike would read '%' and '_' in a tag name as wildcards and
         // reuse a different tag). ToLower() is translated to SQL lower(); it never runs in .NET, so the
-        // culture warning does not apply. Same rule as the changeset engine's tag resolution.
+        // culture warnings do not apply; a StringComparison has no SQL translation. Same rule as the changeset
+        // engine's tag resolution.
         var key = name.ToLowerInvariant();
-#pragma warning disable CA1304, CA1311
-        var existing = await context.Tags
+#pragma warning disable CA1304, CA1311, CA1862
+        return await context.Tags
             .FirstOrDefaultAsync(t => t.Name.ToLower() == key);
-#pragma warning restore CA1304, CA1311
+#pragma warning restore CA1304, CA1311, CA1862
+    }
 
-        if (existing != null)
+    private static async Task<Tag> GetOrCreateInternal(QuestionsHubDbContext context, string name)
+    {
+        if (await Find(context, name) is { } existing)
         {
             return existing;
         }
 
         var tag = new Tag { Name = name };
         context.Tags.Add(tag);
-        await context.SaveChangesAsync();
+        try
+        {
+            await context.SaveChangesAsync();
+        }
+        catch (Exception ex)
+        {
+            // The context belongs to the caller, who may go on without the tag: the next save must not try it again
+            context.Entry(tag).State = EntityState.Detached;
+
+            // Created by somebody else since the lookup
+            if (ex is DbUpdateException { InnerException: PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } }
+                && await Find(context, name) is { } created)
+            {
+                return created;
+            }
+
+            throw;
+        }
 
         return tag;
     }

@@ -31,16 +31,4 @@ public class PackageLabelsTests
 
         numbers.Should().Equal(new Dictionary<int, int> { [10] = 1, [11] = 2, [30] = 3 });
     }
-
-    [Fact]
-    public void ForDisplay_OrdersShvagerByPosition_AndWwwByNumber()
-    {
-        var warmup = new Tour { Number = "0", OrderIndex = 2, Type = TourType.Warmup };
-        var first = new Tour { Number = "1", OrderIndex = 0 };
-        var shootout = new Tour { Number = "П", OrderIndex = 1, Type = TourType.Shootout };
-        Tour[] tours = [first, shootout, warmup];
-
-        TourOrdering.ForDisplay(tours, PackageType.Www).Should().Equal(warmup, first, shootout);
-        TourOrdering.ForDisplay(tours, PackageType.Shvager).Should().Equal(first, shootout, warmup);
-    }
 }

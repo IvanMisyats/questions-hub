@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -6,9 +7,6 @@ using System.Text.Json.Serialization;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
-using QuestionsHub.Blazor.Controllers;
-using QuestionsHub.Blazor.Controllers.Api.Manage;
-using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure.AgentApi.Changesets;
 
 namespace QuestionsHub.Blazor.Infrastructure.AgentApi.Mcp;
@@ -33,17 +31,68 @@ public sealed class AgentMcpTools(
     private ClaimsPrincipal Agent =>
         httpContextAccessor.HttpContext?.User ?? throw new McpException("No request context.");
 
+    /// <summary>How a tool says when to retry a 429 or 503: the tools differ, and that is part of their contract.</summary>
+    private enum RetryHint
+    {
+        None,
+
+        /// <summary>At the end of the text.</summary>
+        Text,
+
+        /// <summary>As <c>Retry-After</c>. Only a client of protocol 2026-07-28 or later gets it: for others the answer starts before the tool runs.</summary>
+        Header
+    }
+
+    /// <summary>
+    /// Runs a tool and turns a refusal of the agent API into a tool error with the same text; the operation it is about and
+    /// the publish warnings, separate fields over REST, are part of the text.
+    /// </summary>
+    private async Task<T> Call<T>(Func<Task<T>> action, RetryHint hint = RetryHint.None)
+    {
+        try
+        {
+            return await action();
+        }
+        catch (AgentApiException ex)
+        {
+            if (hint == RetryHint.Header && ex.RetryAfterSeconds is { } seconds
+                && httpContextAccessor.HttpContext?.Response is { HasStarted: false } response)
+                response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
+
+            var text = ex.OperationIndex is { } index ? $"Operation {index}: {ex.Message}" : ex.Message;
+            if (ex.Warnings is { } warnings)
+                text += $"\nWarnings:\n- {string.Join("\n- ", warnings)}";
+
+            throw new McpException(ex.StatusCode switch
+            {
+                StatusCodes.Status429TooManyRequests when hint == RetryHint.Text => $"{text} (retry in a minute)",
+                StatusCodes.Status503ServiceUnavailable when hint == RetryHint.Text => $"{text} (retry in a few seconds)",
+                _ => text
+            });
+        }
+    }
+
+    /// <summary>
+    /// <see cref="Call"/> for a tool that changes something. The endpoint admits read-only tokens too, so the scope is checked
+    /// here, before anything else, as REST does with its <see cref="AgentPolicies.Write"/> policy.
+    /// </summary>
+    private Task<T> Write<T>(Func<Task<T>> action, RetryHint hint) => Call(() =>
+    {
+        AgentWriteGuard.RequireWriteScope(Agent);
+        return action();
+    }, hint);
+
     private const string ResultsDescription = "Що?Де?Коли? packages take rating.chgk.info tournaments (https://rating.chgk.info/tournament/{id}) or OpenQuiz results/audience links; per-question statistics map positionally, and differing question counts degrade to standings-only with a warning. Своя гра packages take one tab of a public results Google Sheet (https://docs.google.com/spreadsheets/d/{id}/edit#gid={tab} — the gid is required) with question cards in rows and players in columns, grouped by battle, marked 1 / -1: the «Швагер-ліга» template or a similar grid of another tournament. Statistics are per battle (taken / played / wrong answers, teamsCount = players, battlesCount = battles). Themes and questions are paired by their text, so their order and values may differ; questions the package doesn't have get no statistics and are listed in warnings, and a tab with fewer than half of its themes in the package fails with loadError. Attach every tab (league, round) as its own source. Any other link is kept as a plain link. Loading is synchronous. Attaching results sets hasResults and blocks structural changesets. Failed loads remain attached with loadError (and resultsAvailableAfter for an embargo).";
 
     [McpServerTool(Name = "list_results_sources", ReadOnly = true, Idempotent = true, UseStructuredContent = true)]
     [Description("Lists the package's tournament results sources, oldest first. " + ResultsDescription)]
     public Task<ManageResultsSourcesResponse> ListResultsSources(int packageId, CancellationToken ct = default) =>
-        ResultsCall(() => results.List(Agent, packageId, ct));
+        Call(() => results.List(Agent, packageId, ct));
 
     [McpServerTool(Name = "attach_results_source", Destructive = false, Idempotent = false, UseStructuredContent = true)]
     [Description("Attaches a results URL and immediately loads its results. Requires readWrite scope. " + ResultsDescription)]
     public Task<ManageResultsSourceDto> AttachResultsSource(int packageId, string url, CancellationToken ct = default) =>
-        ResultsCall(() => results.Attach(Agent, packageId, url, ct), write: true);
+        Write(() => results.Attach(Agent, packageId, url, ct), RetryHint.Header);
 
     /// <summary>The service, where a tool argument is named «results».</summary>
     private AgentResultsService Results => results;
@@ -59,13 +108,13 @@ public sealed class AgentMcpTools(
     [Description("Uploads a results table as a new source of the package. Show the user how you mapped the columns first. Requires readWrite scope. " + UploadDescription)]
     public Task<ManageResultsSourceDto> UploadResults(int packageId,
         [Description(ResultsArgumentDescription)] JsonElement results, CancellationToken ct = default) =>
-        ResultsCall(() => Results.Upload(Agent, packageId, results, ct), write: true);
+        Write(() => Results.Upload(Agent, packageId, results, ct), RetryHint.Header);
 
     [McpServerTool(Name = "replace_uploaded_results", Destructive = true, Idempotent = true, UseStructuredContent = true)]
     [Description("Replaces the whole content of an uploaded source (platform 'upload'), keeping its id: send the complete JSON, not only the changes. Requires readWrite scope. " + UploadDescription)]
     public Task<ManageResultsSourceDto> ReplaceUploadedResults(int packageId, int sourceId,
         [Description(ResultsArgumentDescription)] JsonElement results, CancellationToken ct = default) =>
-        ResultsCall(() => Results.ReplaceUpload(Agent, packageId, sourceId, results, ct), write: true);
+        Write(() => Results.ReplaceUpload(Agent, packageId, sourceId, results, ct), RetryHint.Header);
 
     private const string ResultsArgumentDescription = "The qh-results/1 JSON object itself, not a string holding it.";
 
@@ -86,39 +135,23 @@ public sealed class AgentMcpTools(
     [McpServerTool(Name = "reload_results_source", Destructive = true, Idempotent = false, UseStructuredContent = true)]
     [Description("Refetches and replaces a source's results synchronously (an uploaded table: maps the stored JSON onto the package again, e.g. after its tours changed); Other links cannot be loaded. Requires readWrite scope. " + ResultsDescription)]
     public Task<ManageResultsSourceDto> ReloadResultsSource(int packageId, int sourceId, CancellationToken ct = default) =>
-        ResultsCall(() => results.Reload(Agent, packageId, sourceId, ct), write: true);
+        Write(() => results.Reload(Agent, packageId, sourceId, ct), RetryHint.Header);
 
     [McpServerTool(Name = "delete_results_source", Destructive = true, Idempotent = true)]
-    [Description("Deletes a results source and recomputes package statistics. An uploaded table can't be fetched again: keep its JSON. Requires readWrite scope. Removing all sources unblocks structural changesets.")]
+    [Description("Deletes a results source and recomputes package statistics. An uploaded table can't be fetched again: keep its JSON. Requires readWrite scope. Removing all sources unblocks structural changes.")]
     public Task<string> DeleteResultsSource(int packageId, int sourceId, CancellationToken ct = default) =>
-        ResultsCall(async () =>
+        Write(async () =>
         {
             await results.Delete(Agent, packageId, sourceId, ct);
             return "Results source deleted.";
-        }, write: true);
-
-    private async Task<T> ResultsCall<T>(Func<Task<T>> action, bool write = false)
-    {
-        if (write && Agent.FindFirst(AgentClaims.Scope)?.Value != nameof(TokenScope.ReadWrite))
-            throw new McpException("The token's scope does not allow changes (read-only token).");
-        try
-        {
-            return await action();
-        }
-        catch (AgentResultsException ex)
-        {
-            if (ex.StatusCode == StatusCodes.Status429TooManyRequests && httpContextAccessor.HttpContext?.Response is { HasStarted: false } response)
-                response.Headers.RetryAfter = "60";
-            throw new McpException(ex.Message);
-        }
-    }
+        }, RetryHint.Header);
 
     private const string ImportsDescription = "Imports are uploaded with REST, not through MCP: POST /api/v1/manage/imports with multipart 'file' (.docx or .qhub, ≤ 50 MiB) and 'gameType' (www or shvager), the same Bearer token — see get_api_reference. Needs a token without a package list. The upload is not idempotent: after a lost response, check list_imports before uploading again.";
 
     [McpServerTool(Name = "list_imports", ReadOnly = true, Idempotent = true, UseStructuredContent = true)]
     [Description("The user's latest 20 import jobs, newest first: status (queued, running, retrying, succeeded, failed), warnings and packageId. " + ImportsDescription)]
     public Task<ManageImportsResponse> ListImports(CancellationToken ct = default) =>
-        ImportCall(() => imports.List(Agent, ct));
+        Call(() => imports.List(Agent, ct));
 
     [McpServerTool(Name = "get_import", ReadOnly = true, Idempotent = true, UseStructuredContent = true)]
     [Description("One import job: status (queued, running, retrying, succeeded, failed), currentStep, progress, nextRetryAt, errorMessage, the parser's warnings (Ukrainian) and, once succeeded, packageId — a Draft owned by the user: compare get_package with the source and fix it with changesets. Poll every few seconds until succeeded or failed. " + ImportsDescription)]
@@ -126,20 +159,8 @@ public sealed class AgentMcpTools(
         [Description("The jobId from the upload response or list_imports.")] string jobId,
         CancellationToken ct = default) =>
         Guid.TryParse(jobId, out var id)
-            ? ImportCall(() => imports.Get(Agent, id, ct))
+            ? Call(() => imports.Get(Agent, id, ct))
             : throw new McpException("'jobId' must be a UUID.");
-
-    private static async Task<T> ImportCall<T>(Func<Task<T>> action)
-    {
-        try
-        {
-            return await action();
-        }
-        catch (AgentImportException ex)
-        {
-            throw new McpException(ex.Message);
-        }
-    }
 
     /// <summary>Every operation with its properties; a test keeps it in step with the parser's operation list.</summary>
     internal const string ApplyChangesetDescription = """
@@ -171,7 +192,7 @@ public sealed class AgentMcpTools(
 
     [McpServerTool(Name = "whoami", ReadOnly = true, Idempotent = true, UseStructuredContent = true)]
     [Description("Who the token acts as (user, roles) and what it may do (scope 'read' or 'readWrite', expiry, package list or null = all editable packages).")]
-    public AgentMeResponse WhoAmI() => ManageMeController.Describe(Agent);
+    public AgentMeResponse WhoAmI() => AgentMeResponse.Of(Agent);
 
     [McpServerTool(Name = "list_packages", ReadOnly = true, Idempotent = true, UseStructuredContent = true)]
     [Description("Packages the token can edit (drafts included), newest first. Page size up to 50. 'search' finds packages by part of the title — e.g. whether a package is already on the site before importing it.")]
@@ -190,17 +211,8 @@ public sealed class AgentMcpTools(
 
     [McpServerTool(Name = "get_package", ReadOnly = true, Idempotent = true, UseStructuredContent = true)]
     [Description("The full editable tree of a package: tours (themes), blocks and questions with ids, orderIndex and all fields, plus 'version' to pass as expectedVersion when applying a changeset, and 'hasResults' (structural changes are refused when true).")]
-    public async Task<ManagePackageDto> GetPackage(int packageId, CancellationToken ct = default)
-    {
-        try
-        {
-            return await reader.GetPackage(Agent, packageId, ct) ?? throw new McpException("Package not found.");
-        }
-        catch (AgentApiBusyException ex)
-        {
-            throw new McpException(ex.Message);
-        }
-    }
+    public Task<ManagePackageDto> GetPackage(int packageId, CancellationToken ct = default) =>
+        Call(async () => await reader.GetPackage(Agent, packageId, ct) ?? throw new McpException("Package not found."));
 
     [McpServerTool(Name = "search_authors", ReadOnly = true, Idempotent = true, UseStructuredContent = true)]
     [Description("Authors matching the text (up to 20), to reference them by id in a changeset: every word must start the first or the last name, so a full name ('Олена Коваленко') or a prefix ('Ковал') works.")]
@@ -215,7 +227,7 @@ public sealed class AgentMcpTools(
     // Idempotent: a preview changes nothing, and an apply retried with the same requestId replays.
     [McpServerTool(Name = "apply_changeset", Destructive = true, Idempotent = true, UseStructuredContent = true)]
     [Description(ApplyChangesetDescription)]
-    public async Task<ChangesetResponse> ApplyChangeset(
+    public Task<ChangesetResponse> ApplyChangeset(
         RequestContext<CallToolRequestParams> request,
         [Description("Package id (from list_packages).")] int packageId,
         [Description("The operations, applied in order: each an object with \"op\" and the properties listed in this tool's description.")] McpChangesetOperation?[] operations,
@@ -223,12 +235,8 @@ public sealed class AgentMcpTools(
         [Description("UUID, required when applying; reuse it to retry the same request safely.")] string? requestId = null,
         [Description("The package 'version' the changeset was built against; the call fails if the package changed since.")] string? expectedVersion = null,
         [Description("Short description shown in the package history.")] string? summary = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default) => Write(async () =>
     {
-        var agent = Agent;
-        if (agent.FindFirst(AgentClaims.Scope)?.Value != nameof(TokenScope.ReadWrite))
-            throw new McpException("The token's scope does not allow changes (read-only token).");
-
         Guid? id = null;
         if (requestId != null)
         {
@@ -242,16 +250,9 @@ public sealed class AgentMcpTools(
         var operationsJson = default(JsonElement);
         if (request.Params?.Arguments is not { } arguments || !arguments.TryGetValue("operations", out operationsJson))
             throw new McpException("'operations' is required.");
-        var result = await changesets.Execute(agent, packageId, new ChangesetRequest(id, expectedVersion, summary, dryRun, operationsJson), ct);
-        return result.Status switch
-        {
-            ChangesetStatus.Ok => result.Response!,
-            ChangesetStatus.Invalid when result.OperationIndex is { } index => throw new McpException($"Operation {index}: {result.Error}"),
-            ChangesetStatus.Busy => throw new McpException($"{result.Error} (retry in a few seconds)"),
-            ChangesetStatus.RateLimited => throw new McpException($"{result.Error} (retry in a minute)"),
-            _ => throw new McpException(result.Error ?? "The changeset failed.")
-        };
-    }
+        var result = await changesets.Execute(Agent, packageId, new ChangesetRequest(id, expectedVersion, summary, dryRun, operationsJson), ct);
+        return result.ResponseOrThrow();
+    }, RetryHint.Text);
 
     internal const string PublishDescription = "Publishes a DRAFT package: visitors see it on the site at once, as far as its accessLevel allows, and with notify true the site's Telegram channel gets a post. Neither can be taken back through the API. "
         + "Call it only for a package the user asked to publish — never for everything list_packages returns as draft: an admin's token also sees other people's unfinished drafts. "
@@ -266,55 +267,24 @@ public sealed class AgentMcpTools(
 
     [McpServerTool(Name = "publish_package", Destructive = true, Idempotent = true, ReadOnly = false, UseStructuredContent = true)]
     [Description(PublishDescription)]
-    public async Task<ManagePublishResponse> PublishPackage(
+    public Task<ManagePublishResponse> PublishPackage(
         [Description("Package id (from list_packages).")] int packageId,
         [Description("true = post to the site's Telegram channel, false = publish silently. The user's decision: ask.")] bool notify,
         [Description("The package 'version' from get_package; the call fails if the package changed since.")] string? expectedVersion = null,
         [Description("true = publish although the package has publish warnings; only after the user has seen them.")] bool ignoreWarnings = false,
-        CancellationToken ct = default)
-    {
-        try
-        {
-            return await publisher.Publish(Agent, packageId, new PublishPackageRequest(notify, expectedVersion, ignoreWarnings), ct);
-        }
-        catch (AgentPackagePublishException ex)
-        {
-            throw new McpException(ex.StatusCode switch
-            {
-                StatusCodes.Status422UnprocessableEntity => $"{ex.Message}\nWarnings:\n- {string.Join("\n- ", ex.Warnings ?? [])}",
-                StatusCodes.Status429TooManyRequests => $"{ex.Message} (retry in a minute)",
-                StatusCodes.Status503ServiceUnavailable => $"{ex.Message} (retry in a few seconds)",
-                _ => ex.Message
-            });
-        }
-    }
+        CancellationToken ct = default) =>
+        Write(() => publisher.Publish(Agent, packageId, new PublishPackageRequest(notify, expectedVersion, ignoreWarnings), ct), RetryHint.Text);
 
     [McpServerTool(Name = "delete_package", Destructive = true, Idempotent = false, ReadOnly = false)]
     [Description("Deletes a DRAFT package permanently, with its media files, import job and change history — it cannot be undone. Published and archived packages are refused (their owner deletes them in the editor). Typical use: a broken import replaced by a corrected re-import — delete only the draft you are sure is the broken one. Pass expectedVersion from get_package: the call fails if the package changed since. Requires readWrite scope.")]
-    public async Task<string> DeletePackage(
+    public Task<string> DeletePackage(
         [Description("Package id (from list_packages).")] int packageId,
         [Description("The package 'version' from get_package; the call fails if the package changed since.")] string? expectedVersion = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default) => Write(async () =>
     {
-        var agent = Agent;
-        if (agent.FindFirst(AgentClaims.Scope)?.Value != nameof(TokenScope.ReadWrite))
-            throw new McpException("The token's scope does not allow changes (read-only token).");
-
-        try
-        {
-            var deleted = await deleter.DeleteDraft(agent, packageId, expectedVersion, ct);
-            return $"Draft {deleted.PackageId} «{deleted.Title}» deleted ({deleted.DeletedMediaFiles} media files removed).";
-        }
-        catch (AgentPackageDeleteException ex)
-        {
-            throw new McpException(ex.StatusCode switch
-            {
-                StatusCodes.Status429TooManyRequests => $"{ex.Message} (retry in a minute)",
-                StatusCodes.Status503ServiceUnavailable => $"{ex.Message} (retry in a few seconds)",
-                _ => ex.Message
-            });
-        }
-    }
+        var deleted = await deleter.DeleteDraft(Agent, packageId, expectedVersion, ct);
+        return $"Draft {deleted.PackageId} «{deleted.Title}» deleted ({deleted.DeletedMediaFiles} media files removed).";
+    }, RetryHint.Text);
 
     [McpServerTool(Name = "list_changesets", ReadOnly = true, Idempotent = true, UseStructuredContent = true)]
     [Description("Changesets applied to a package, newest first (who, which token, summary, operation count, versions).")]

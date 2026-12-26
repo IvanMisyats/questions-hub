@@ -457,7 +457,7 @@ public sealed class ImportHardeningTests : IDisposable
     {
         // The entry is custom/MAIN.xml, the relationship says custom/main.xml: OPC part names are
         // case-insensitive, so OpenXML opens it, and its limit is the main part's, not the other parts'.
-        var main = Main(new string('x', 2000));
+        var main = DocumentXml(new string('x', 2000));
         var accepted = await Docx(new() { MaxDocxMainXmlBytes = 4000, MaxDocxOtherXmlBytes = 1000 })
             .Extract(Save(Package(main, mainEntry: "custom/MAIN.xml")), Assets, CancellationToken.None);
         accepted.Blocks.Should().ContainSingle().Which.Text.Should().StartWith("xxx");
@@ -474,7 +474,7 @@ public sealed class ImportHardeningTests : IDisposable
         // content type and would load it as a DOM for the paragraph's style.
         var styles = "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
             + string.Concat(Enumerable.Repeat("<a>", 10)) + string.Concat(Enumerable.Repeat("</a>", 10)) + "</w:styles>";
-        var path = Save(Package(Main("Text", style: "S1"), mainEntry: "custom/main.xml", stylesEntry: "custom/styles.bin", styles: styles));
+        var path = Save(Package(DocumentXml("Text", style: "S1"), mainEntry: "custom/main.xml", stylesEntry: "custom/styles.bin", styles: styles));
 
         var act = () => Docx(new() { MaxXmlDepth = 8 }).Extract(path, Assets, CancellationToken.None);
         (await act.Should().ThrowAsync<ExtractionException>().WithMessage("*глибини*")).Which.Message.Should().Contain("styles.bin");
@@ -483,7 +483,7 @@ public sealed class ImportHardeningTests : IDisposable
     [Fact]
     public async Task Docx_MainPartWithAnotherExtension_CountsTowardsTheXmlTotal()
     {
-        var main = Main(new string('x', 3000));
+        var main = DocumentXml(new string('x', 3000));
         var act = () => Docx(new() { MaxDocxTotalXmlBytes = 2000 })
             .Extract(Save(Package(main, mainEntry: "custom/main.bin")), Assets, CancellationToken.None);
         await act.Should().ThrowAsync<ExtractionException>().WithMessage("*усі XML-частини*");
@@ -492,7 +492,7 @@ public sealed class ImportHardeningTests : IDisposable
     [Fact]
     public async Task Docx_MainPartWithAnotherExtension_GetsTheXmlCompressionRatio()
     {
-        var main = Main(new string('x', 3000));
+        var main = DocumentXml(new string('x', 3000));
         var act = () => Docx(new() { MaxDocxXmlCompressionRatio = 2 })
             .Extract(Save(Package(main, mainEntry: "custom/main.bin", compression: CompressionLevel.SmallestSize)), Assets, CancellationToken.None);
         await act.Should().ThrowAsync<ExtractionException>().WithMessage("*ступінь стиснення*main.bin*");
@@ -503,13 +503,13 @@ public sealed class ImportHardeningTests : IDisposable
     {
         var styles = "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">"
             + new string(' ', 2000) + "</w:styles>";
-        var path = Save(Package(Main("Text"), stylesEntry: "word/styles.xml", styles: styles));
+        var path = Save(Package(DocumentXml("Text"), stylesEntry: "word/styles.xml", styles: styles));
 
         var act = () => Docx(new() { MaxDocxOtherXmlBytes = 1000 }).Extract(path, Assets, CancellationToken.None);
         (await act.Should().ThrowAsync<ExtractionException>().WithMessage("*ліміт*")).Which.Message.Should().Contain("styles.xml");
     }
 
-    private static string Main(string text, string? style = null) =>
+    private static string DocumentXml(string text, string? style = null) =>
         "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p>"
         + (style == null ? "" : $"<w:pPr><w:pStyle w:val=\"{style}\"/></w:pPr>")
         + $"<w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>";
@@ -546,13 +546,13 @@ public sealed class ImportHardeningTests : IDisposable
     [InlineData(false)]
     public async Task Docx_StyleCyclesAndDepth_Terminate(bool cycle)
     {
-        var path = CreateDocx(main =>
+        var path = CreateDocx((main, body) =>
         {
             main.AddNewPart<StyleDefinitionsPart>().Styles = new Styles(
                 new Style(new BasedOn { Val = "B" }) { StyleId = "A" },
                 new Style(new BasedOn { Val = cycle ? "A" : "C" }) { StyleId = "B" },
                 new Style(new StyleRunProperties(new FontSize { Val = "36" })) { StyleId = "C" });
-            main.Document.Body!.Append(new Paragraph(new ParagraphProperties(new ParagraphStyleId { Val = "A" }), new Run(new Text("Test"))));
+            body.Append(new Paragraph(new ParagraphProperties(new ParagraphStyleId { Val = "A" }), new Run(new Text("Test"))));
         });
         var result = await Docx(new() { MaxStyleInheritanceDepth = cycle ? 64 : 2 }).Extract(path, Assets, CancellationToken.None);
         result.Blocks.Single().FontSizeHalfPoints.Should().BeNull();
@@ -561,12 +561,12 @@ public sealed class ImportHardeningTests : IDisposable
     [Fact]
     public async Task Docx_NormalStyleInheritance_IsPreserved()
     {
-        var path = CreateDocx(main =>
+        var path = CreateDocx((main, body) =>
         {
             main.AddNewPart<StyleDefinitionsPart>().Styles = new Styles(
                 new Style(new BasedOn { Val = "B" }) { StyleId = "A" },
                 new Style(new StyleRunProperties(new FontSize { Val = "36" })) { StyleId = "B" });
-            main.Document.Body!.Append(new Paragraph(new ParagraphProperties(new ParagraphStyleId { Val = "A" }), new Run(new Text("Test"))));
+            body.Append(new Paragraph(new ParagraphProperties(new ParagraphStyleId { Val = "A" }), new Run(new Text("Test"))));
         });
         var result = await Docx(new()).Extract(path, Assets, CancellationToken.None);
         result.Blocks.Single().FontSizeHalfPoints.Should().Be(36);
@@ -575,10 +575,10 @@ public sealed class ImportHardeningTests : IDisposable
     [Fact]
     public async Task Docx_RepeatedImage_IsOneFile_ButEachOccurrenceCanBeAssociated()
     {
-        var path = CreateDocx(main =>
+        var path = CreateDocx((main, body) =>
         {
             var id = AddImage(main, 4);
-            main.Document.Body!.Append(new Paragraph(new Run(new Text("Тур 1"))),
+            body.Append(new Paragraph(new Run(new Text("Тур 1"))),
                 new Paragraph(new Run(new Text("1. [Роздатка: зображення] Текст"), Drawing(id), new Break(),
                     new Text("Відповідь: Так"), new Break(), new Text("Коментар: Текст"), Drawing(id))),
                 new Paragraph(new Run(new Text("2. Інший текст"), Drawing(id))),
@@ -601,7 +601,7 @@ public sealed class ImportHardeningTests : IDisposable
     [InlineData(false)]
     public async Task Docx_ImageLimits_Propagate(bool aggregate)
     {
-        var path = CreateDocx(main => main.Document.Body!.Append(new Paragraph(new Run(
+        var path = CreateDocx((main, body) => body.Append(new Paragraph(new Run(
             Drawing(AddImage(main, 4)), Drawing(AddImage(main, 4))))));
         var options = aggregate ? new PackageImportOptions { MaxTotalAssetBytes = 7 }
             : new PackageImportOptions { MaxAssetBytes = 3 };
@@ -614,10 +614,10 @@ public sealed class ImportHardeningTests : IDisposable
     public async Task Docx_CancellationInsideImageExtraction_Propagates()
     {
         using var cts = new CancellationTokenSource();
-        var path = CreateDocx(main =>
+        var path = CreateDocx((main, body) =>
         {
             var id = AddImage(main, 4);
-            main.Document.Body!.Append(new Paragraph(new Run(Drawing(id), Drawing(id))));
+            body.Append(new Paragraph(new Run(Drawing(id), Drawing(id))));
         });
         var extractor = new DocxExtractor(new CancelOnImageLogger(cts));
         var act = () => extractor.Extract(path, Assets, cts.Token);
@@ -628,7 +628,7 @@ public sealed class ImportHardeningTests : IDisposable
     [Fact]
     public async Task Docx_Numbering_TracksEachListAndLevel_AcrossUnnumberedParagraphs()
     {
-        var path = CreateDocx(main =>
+        var path = CreateDocx((main, body) =>
         {
             main.AddNewPart<NumberingDefinitionsPart>().Numbering = new Numbering(
                 new AbstractNum(
@@ -637,7 +637,7 @@ public sealed class ImportHardeningTests : IDisposable
                 new NumberingInstance(new AbstractNumId { Val = 0 }) { NumberID = 1 },
                 new NumberingInstance(new AbstractNumId { Val = 0 }) { NumberID = 2 });
             foreach (var (id, level) in new[] { (1, 0), (1, 1), (2, 0), (0, 0), (1, 0), (1, 1), (2, 0) })
-                main.Document.Body!.Append(new Paragraph(new ParagraphProperties(new NumberingProperties(
+                body.Append(new Paragraph(new ParagraphProperties(new NumberingProperties(
                     new NumberingLevelReference { Val = level }, new NumberingId { Val = id })), new Run(new Text("Text"))));
         });
         var result = await Docx(new()).Extract(path, Assets, CancellationToken.None);
@@ -733,13 +733,14 @@ public sealed class ImportHardeningTests : IDisposable
         return path;
     }
 
-    private string CreateDocx(Action<MainDocumentPart> configure)
+    private string CreateDocx(Action<MainDocumentPart, Body> configure)
     {
         var path = Path.Combine(_temp, Guid.NewGuid().ToString("N") + ".docx");
         using var doc = WordprocessingDocument.Create(path, WordprocessingDocumentType.Document);
         var main = doc.AddMainDocumentPart();
-        main.Document = new Document(new Body());
-        configure(main);
+        var body = new Body();
+        main.Document = new Document(body);
+        configure(main, body);
         return path;
     }
 

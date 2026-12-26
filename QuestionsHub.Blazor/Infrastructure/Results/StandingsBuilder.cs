@@ -1,3 +1,4 @@
+using System.Globalization;
 using QuestionsHub.Blazor.Domain;
 
 namespace QuestionsHub.Blazor.Infrastructure.Results;
@@ -13,7 +14,7 @@ public sealed record StandingsRow(
     int? ShootoutCell)
 {
     /// <summary>Place for display: «3» or «3–4» when tied.</summary>
-    public string Place => RankFrom == RankTo ? RankFrom.ToString() : $"{RankFrom}–{RankTo}";
+    public string Place => RankFrom == RankTo ? RankFrom.ToString(CultureInfo.InvariantCulture) : $"{RankFrom}–{RankTo}";
 
     /// <summary>The signed-in user's training row (<c>TrainingComparison</c>), shown only to that user.</summary>
     public bool IsTrainee { get; init; }

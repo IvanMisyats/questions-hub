@@ -48,6 +48,12 @@ public sealed class ChangesetEngine(
 
     private bool _renumber;
 
+    // The operations on the graph itself, shared with the package editor. What they change is recorded for the
+    // operation being applied.
+    private PackageStructure? _structure;
+    private PackageStructure Structure => _structure ??= new PackageStructure(context, package, RecordStructureChange);
+    private int _operationIndex;
+
     // Entities created by this changeset: reported as "added" and never addressable by id (they
     // have none yet). While filling them in, field changes are not recorded individually.
     private readonly HashSet<object> _added = new(ReferenceEqualityComparer.Instance);
@@ -57,12 +63,6 @@ public sealed class ChangesetEngine(
 
     public IReadOnlyList<ChangeRecord> Changes => _changes;
     public IReadOnlyList<string> Warnings => _warnings;
-
-    /// <summary>Title, editors, shared editors or tags changed — cached package lists are stale.</summary>
-    public bool PackageListAffected { get; private set; }
-
-    /// <summary>Tags changed — the popular-tags cache is stale.</summary>
-    public bool TagsChanged { get; private set; }
 
     /// <summary>
     /// Local media URLs (<c>/media/…</c>, deduplicated) that a <c>set</c> of <c>handoutUrl</c> or
@@ -91,7 +91,13 @@ public sealed class ChangesetEngine(
         Finish();
     }
 
-    private Task ApplyOne(ChangesetOperation operation, CancellationToken ct) => operation switch
+    private Task ApplyOne(ChangesetOperation operation, CancellationToken ct)
+    {
+        _operationIndex = operation.Index;
+        return Dispatch(operation, ct);
+    }
+
+    private Task Dispatch(ChangesetOperation operation, CancellationToken ct) => operation switch
     {
         UpdatePackageOp op => Done(() => UpdatePackage(op)),
         SetPackageEditorsOp op => SetPackageEditors(op, ct),
@@ -135,8 +141,7 @@ public sealed class ChangesetEngine(
             if (string.IsNullOrEmpty(title))
                 throw new ChangesetValidationException(op.Index, "'title' cannot be empty.");
             CheckLength<Package>(nameof(Package.Title), title, op.Index, "title");
-            if (SetField(op.Index, ChangeEntities.Package, package, "title", package.Title, title, v => package.Title = v!))
-                PackageListAffected = true;
+            SetField(op.Index, ChangeEntities.Package, package, "title", package.Title, title, v => package.Title = v!);
         }
 
         if (op.Set.Has("description"))
@@ -162,44 +167,19 @@ public sealed class ChangesetEngine(
     private async Task SetPackageEditors(SetPackageEditorsOp op, CancellationToken ct)
     {
         var editors = await ResolveAuthors(op.Authors, op.Index, ct);
-        if (SetAuthors(op.Index, ChangeEntities.Package, package, "editors", package.PackageEditors, editors))
-            PackageListAffected = true;
+        SetAuthors(op.Index, ChangeEntities.Package, package, "editors", package.PackageEditors, editors);
 
-        // Своя гра: saving the package editors fills every question still without an author whose
-        // theme and block have no editors of their own (editor: CascadePackageEditorsToEmptyQuestions) —
-        // on every save, even when the editor list itself did not change.
-        if (IsShvager && editors.Count > 0)
-        {
-            foreach (var tour in package.Tours.Where(t => t.Editors.Count == 0))
-            {
-                foreach (var question in tour.Questions.Where(q => q.Authors.Count == 0))
-                {
-                    if (question.Block is { Editors.Count: > 0 })
-                        continue;
-
-                    SetAuthors(op.Index, ChangeEntities.Question, question, "authors", question.Authors, editors);
-                }
-            }
-        }
+        // On every save, as in the editor, even when the list itself did not change
+        foreach (var question in QuestionAuthors.FilledByPackageEditors(package))
+            SetAuthors(op.Index, ChangeEntities.Question, question, "authors", question.Authors, editors);
     }
 
     private void SetSharedEditors(SetSharedEditorsOp op)
     {
-        if (SetValue(op.Index, ChangeEntities.Package, package, "sharedEditors", package.SharedEditors, op.Value, v => package.SharedEditors = v))
-            PackageListAffected = true;
+        SetValue(op.Index, ChangeEntities.Package, package, "sharedEditors", package.SharedEditors, op.Value, v => package.SharedEditors = v);
 
-        // Turning shared editors on with none set copies the editors in use (editor: OnSharedEditorsChanged,
-        // which does so whenever the box is ticked); a tour with blocks contributes its block editors, as
-        // Tour.AllEditors does. Deduplicated by instance: authors added by this changeset have no id yet.
         if (op.Value && package.PackageEditors.Count == 0)
-        {
-            var inUse = package.Tours
-                .SelectMany(t => t.Blocks.Count > 0 ? t.Blocks.SelectMany(b => b.Editors) : t.Editors)
-                .Distinct()
-                .ToList();
-            if (SetAuthors(op.Index, ChangeEntities.Package, package, "editors", package.PackageEditors, inUse))
-                PackageListAffected = true;
-        }
+            SetAuthors(op.Index, ChangeEntities.Package, package, "editors", package.PackageEditors, QuestionAuthors.InUse(package));
     }
 
     private void SetNumberingMode(SetNumberingModeOp op)
@@ -241,8 +221,6 @@ public sealed class ChangesetEngine(
             OperationIndex = op.Index, Entity = ChangeEntities.Package, Target = package,
             Field = "tags", Before = before, After = tags.ToList()
         });
-        TagsChanged = true;
-        PackageListAffected = true;
     }
 
     #endregion
@@ -270,7 +248,7 @@ public sealed class ChangesetEngine(
             if (stage != null && !IsShvager)
                 throw new ChangesetValidationException(opIndex, "'stage' («Етап») divides a Своя гра package; Що?Де?Коли? tours have no stages.");
             CheckLength<Tour>(nameof(Tour.Stage), stage, opIndex, "stage");
-            SetStage(tour, stage, opIndex);
+            SetField(opIndex, ChangeEntities.Tour, tour, "stage", tour.Stage, stage, v => tour.Stage = v);
         }
 
         if (fields.Has("preamble"))
@@ -287,22 +265,6 @@ public sealed class ChangesetEngine(
         }
     }
 
-    /// <summary>Sets the stage that starts at the theme; a theme added by this changeset is recorded as a whole.</summary>
-    private void SetStage(Tour theme, string? stage, int opIndex)
-    {
-        if (_added.Contains(theme))
-            theme.Stage = stage;
-        else
-            SetField(opIndex, ChangeEntities.Tour, theme, "stage", theme.Stage, stage, v => theme.Stage = v);
-    }
-
-    /// <summary>Stage names stay in their places when a theme is moved or added (<see cref="ShvagerStages.AfterMove"/>).</summary>
-    private void KeepStagesInPlace(IReadOnlyList<Tour> before, IReadOnlyList<Tour> after, Tour moved, int opIndex)
-    {
-        foreach (var (theme, stage) in ShvagerStages.AfterMove(before, after, moved))
-            SetStage(theme, stage, opIndex);
-    }
-
     private async Task SetTourEditors(SetTourEditorsOp op, CancellationToken ct)
     {
         var tour = FindTour(op.TourId, op.Index);
@@ -312,10 +274,8 @@ public sealed class ChangesetEngine(
         if (!SetAuthors(op.Index, ChangeEntities.Tour, tour, "editors", tour.Editors, editors))
             return;
 
-        PackageListAffected = true;
-
-        // Своя гра: a theme that had no author until now fills its author-less questions
-        // (editor: CascadeThemeAuthorsToEmptyQuestions).
+        // Своя гра: a theme that had no author until now fills its author-less questions,
+        // as in the editor (PackageManagementService.SaveTour).
         if (IsShvager && hadNoEditors && editors.Count > 0)
         {
             foreach (var question in tour.Questions.Where(q => q.Authors.Count == 0))
@@ -347,8 +307,7 @@ public sealed class ChangesetEngine(
     {
         var block = FindBlock(op.BlockId, op.Index);
         var editors = await ResolveAuthors(op.Authors, op.Index, ct);
-        if (SetAuthors(op.Index, ChangeEntities.Block, block, "editors", block.Editors, editors))
-            PackageListAffected = true;
+        SetAuthors(op.Index, ChangeEntities.Block, block, "editors", block.Editors, editors);
     }
 
     #endregion
@@ -498,7 +457,8 @@ public sealed class ChangesetEngine(
         {
             throw new ChangesetValidationException(opIndex,
                 "Tournament results are attached to this package: structural changes (adding, deleting or moving " +
-                "questions, tours and blocks, tour types) would invalidate the per-question statistics. Make them in the editor.");
+                "questions, tours and blocks, tour types) would invalidate the per-question statistics. The editor refuses them too: " +
+                "ask the user whether to delete all results sources first, and attach them again afterwards.");
         }
     }
 
@@ -514,8 +474,7 @@ public sealed class ChangesetEngine(
         var tour = FindTour(op.TourId, op.Index);
         var block = TargetBlock(tour, op.BlockId, op.Index);
 
-        var question = await CreateQuestion(tour, block, op.Set, op.Authors, op.Index, ct);
-        Insert(tour, block, question, op.Position, op.Index);
+        await AddQuestion(tour, block, op.Position, op.Set, op.Authors, op.Index, ct);
         _renumber = true;
     }
 
@@ -523,7 +482,7 @@ public sealed class ChangesetEngine(
     {
         RequireNoResults(op.Index);
         var question = FindQuestion(op.QuestionId, op.Index);
-        var tour = TourOf(question);
+        var tour = Structure.TourOf(question);
 
         var label = ChangeFormatter.Label(question, package);
         FixLabels(question, label);
@@ -534,10 +493,7 @@ public sealed class ChangesetEngine(
             Snapshot = EntitySnapshots.FreezeQuestion(question, tour)
         });
 
-        var siblings = Container(tour, question.Block).Where(q => q != question).ToList();
-        tour.Questions.Remove(question);
-        context.Questions.Remove(question);
-        Reindex(siblings, op.Index);
+        Structure.DeleteQuestion(question);
         _renumber = true;
     }
 
@@ -545,22 +501,11 @@ public sealed class ChangesetEngine(
     {
         RequireNoResults(op.Index);
         var question = FindQuestion(op.QuestionId, op.Index);
-        var source = TourOf(question);
         var target = FindTour(op.TourId, op.Index);
         var block = TargetBlock(target, op.BlockId, op.Index);
-        var before = Location(question, source);
+        var before = Location(question, Structure.TourOf(question));
 
-        Reindex(Container(source, question.Block).Where(q => q != question).ToList(), op.Index);
-        if (source != target)
-        {
-            source.Questions.Remove(question);
-            target.Questions.Add(question);
-            question.Tour = target;
-            question.TourId = target.Id;
-        }
-
-        PlaceInBlock(question, block);
-        Insert(target, block, question, op.Position, op.Index);
+        Structure.MoveQuestion(question, target, block, op.Position);
 
         Record(op.Index, ChangeEntities.Question, question, "location", before, Location(question, target));
         _renumber = true;
@@ -576,9 +521,7 @@ public sealed class ChangesetEngine(
                 $"The package already has a {AgentApiNames.Of(type)} tour; use setTourType to change which tour it is.");
         }
 
-        var tour = new Tour { Number = "0", Type = type, Package = package, PackageId = package.Id };
-        package.Tours.Add(tour);
-        context.Tours.Add(tour);
+        var tour = new Tour { Number = "0", Type = type };
         _added.Add(tour);
 
         using (Silently())
@@ -589,20 +532,11 @@ public sealed class ChangesetEngine(
                 SetAuthors(op.Index, ChangeEntities.Tour, tour, "editors", tour.Editors, await ResolveAuthors(op.Editors, op.Index, ct));
         }
 
-        var others = package.Tours.Where(t => t != tour).OrderBy(t => t.OrderIndex).ThenBy(t => t.Id).ToList();
-        var before = others.ToList();
-        others.Insert(Math.Min(op.Position ?? others.Count, others.Count), tour);
-        ReindexTours(others, op.Index);
-        KeepStagesInPlace(before, others, tour, op.Index);
-
+        Structure.AddTour(tour, op.Position);
         _changes.Add(new ChangeRecord { OperationIndex = op.Index, Entity = ChangeEntities.Tour, Target = tour, Kind = "added" });
-        PackageListAffected = true;
 
         foreach (var newQuestion in op.Questions)
-        {
-            var question = await CreateQuestion(tour, null, newQuestion.Set, newQuestion.Authors, op.Index, ct);
-            Insert(tour, null, question, null, op.Index);
-        }
+            await AddQuestion(tour, null, null, newQuestion.Set, newQuestion.Authors, op.Index, ct);
 
         _renumber = true;
     }
@@ -629,7 +563,7 @@ public sealed class ChangesetEngine(
             _changes.RemoveAll(c => ReferenceEquals(c.Target, added));
             FoldMovesThrough(added);
             foreach (var question in tour.Questions.Where(q => q.Block == added).ToList())
-                PlaceInBlock(question, LoadedBlock(question, tour));
+                Structure.PutInBlock(question, LoadedBlock(question, tour));
             tour.Blocks.Remove(added);
             context.Blocks.Remove(added);
         }
@@ -649,20 +583,8 @@ public sealed class ChangesetEngine(
             Snapshot = EntitySnapshots.FreezeTour(tour, tour.Questions)
         });
 
-        // Explicit removal of the children keeps the in-memory graph honest for renumbering;
-        // deleted questions keep their media files (as in the editor).
-        foreach (var question in tour.Questions.ToList())
-            context.Questions.Remove(question);
-        foreach (var block in tour.Blocks.ToList())
-            context.Blocks.Remove(block);
-        var heir = ShvagerStages.Heir(package.Tours.OrderBy(t => t.OrderIndex).ThenBy(t => t.Id).ToList(), tour);
-        package.Tours.Remove(tour);
-        context.Tours.Remove(tour);
-
-        ReindexTours(package.Tours.OrderBy(t => t.OrderIndex).ThenBy(t => t.Id).ToList(), op.Index);
-        if (heir != null)
-            SetStage(heir, tour.Stage, op.Index);
-        PackageListAffected = true;
+        // Deleted questions keep their media files (as in the editor)
+        Structure.DeleteTour(tour);
         _renumber = true;
     }
 
@@ -671,34 +593,17 @@ public sealed class ChangesetEngine(
         RequireNoResults(op.Index);
         var tour = FindTour(op.TourId, op.Index);
 
-        var before = package.Tours.OrderBy(t => t.OrderIndex).ThenBy(t => t.Id).ToList();
-        var after = before.Where(t => t != tour).ToList();
-        after.Insert(Math.Min(op.Position, after.Count), tour);
-        ReindexTours(after, op.Index);
-        KeepStagesInPlace(before, after, tour, op.Index);
+        Structure.MoveTour(tour, op.Position);
         _renumber = true;
     }
 
-    /// <summary>
-    /// Mirrors the editor's OnTourTypeChanged: at most one warmup and one shootout (another tour of the
-    /// same type becomes regular); renumbering then puts the warmup first and the shootout last.
-    /// </summary>
     private void SetTourType(SetTourTypeOp op)
     {
         RequireNoResults(op.Index);
         var tour = FindTour(op.TourId, op.Index);
         var type = ParseTourType(op.Type, op.Index);
 
-        if (type != TourType.Regular)
-        {
-            foreach (var other in package.Tours.Where(t => t != tour && t.Type == type))
-            {
-                SetValue(op.Index, ChangeEntities.Tour, other, "type", AgentApiNames.Of(other.Type),
-                    AgentApiNames.Of(TourType.Regular), _ => other.Type = TourType.Regular);
-            }
-        }
-
-        SetValue(op.Index, ChangeEntities.Tour, tour, "type", AgentApiNames.Of(tour.Type), AgentApiNames.Of(type), _ => tour.Type = type);
+        Structure.SetTourType(tour, type);
         _renumber = true;
     }
 
@@ -730,7 +635,7 @@ public sealed class ChangesetEngine(
                     $"Tour {tour.Id} has no blocks: its first block takes all of its questions, so omit 'questionIds'.");
             }
 
-            taken = TourOrder(tour);
+            taken = TourOrdering.QuestionsInOrder(tour);
         }
         else
         {
@@ -743,12 +648,10 @@ public sealed class ChangesetEngine(
                 listed.Add(question);
             }
 
-            taken = TourOrder(tour).Where(listed.Contains).ToList();
+            taken = TourOrdering.QuestionsInOrder(tour).Where(listed.Contains).ToList();
         }
 
-        var block = new Block { Tour = tour, TourId = tour.Id };
-        tour.Blocks.Add(block);
-        context.Blocks.Add(block);
+        var block = new Block();
         _added.Add(block);
 
         using (Silently())
@@ -759,24 +662,14 @@ public sealed class ChangesetEngine(
                 SetAuthors(op.Index, ChangeEntities.Block, block, "editors", block.Editors, await ResolveAuthors(op.Editors, op.Index, ct));
         }
 
-        var blocks = tour.Blocks.Where(b => b != block).OrderBy(b => b.OrderIndex).ToList();
-        blocks.Insert(Math.Min(op.Position ?? blocks.Count, blocks.Count), block);
-        ReindexBlocks(blocks, op.Index);
-
+        Structure.AddBlock(block, tour, op.Position);
         _changes.Add(new ChangeRecord { OperationIndex = op.Index, Entity = ChangeEntities.Block, Target = block, Kind = "added" });
 
-        // All at once, so the containers they leave are reindexed once (no intermediate position records).
         var before = taken.Select(q => Location(q, tour)).ToList();
-        var sources = taken.Select(q => q.Block).Distinct().ToList();
-        foreach (var question in taken)
-            PlaceInBlock(question, block);
-        foreach (var source in sources)
-            Reindex(Container(tour, source), op.Index);
-        Reindex(taken, op.Index);
+        Structure.FillBlock(block, taken);
         for (var i = 0; i < taken.Count; i++)
             Record(op.Index, ChangeEntities.Question, taken[i], "location", before[i], Location(taken[i], tour));
 
-        PackageListAffected = true;
         _renumber = true;
     }
 
@@ -789,8 +682,8 @@ public sealed class ChangesetEngine(
         RequireBlocksAllowed(op.Index);
         RequireNoResults(op.Index);
         var block = FindBlock(op.BlockId, op.Index);
-        var tour = TourOfBlock(block);
-        var questions = Container(tour, block);
+        var tour = Structure.TourOf(block);
+        var questions = PackageStructure.Container(tour, block);
 
         if (questions.Count > 0 && tour.Blocks.Count > 1)
         {
@@ -808,24 +701,12 @@ public sealed class ChangesetEngine(
             Snapshot = EntitySnapshots.FreezeBlock(block, tour, questions)
         });
 
-        if (questions.Count > 0)
-        {
-            var before = questions.Select(q => Location(q, tour)).ToList();
-            var root = questions.Concat(Container(tour, null)).ToList();
-            foreach (var question in questions)
-                PlaceInBlock(question, null);
-            Reindex(root, op.Index);
-            for (var i = 0; i < questions.Count; i++)
-                Record(op.Index, ChangeEntities.Question, questions[i], "location", before[i], Location(questions[i], tour));
-        }
+        var before = questions.Select(q => Location(q, tour)).ToList();
+        Structure.EmptyBlock(block);
+        for (var i = 0; i < questions.Count; i++)
+            Record(op.Index, ChangeEntities.Question, questions[i], "location", before[i], Location(questions[i], tour));
+        Structure.DeleteBlock(block);
 
-        // EF re-detects the questions' navigations before cascading (SET NULL), so questions already moved
-        // to another block are not caught by the stale Block.Questions of this one (regression-tested).
-        tour.Blocks.Remove(block);
-        context.Blocks.Remove(block);
-        ReindexBlocks(tour.Blocks.OrderBy(b => b.OrderIndex).ToList(), op.Index);
-
-        PackageListAffected = true;
         _renumber = true;
     }
 
@@ -834,11 +715,7 @@ public sealed class ChangesetEngine(
         RequireBlocksAllowed(op.Index);
         RequireNoResults(op.Index);
         var block = FindBlock(op.BlockId, op.Index);
-        var tour = TourOfBlock(block);
-
-        var blocks = tour.Blocks.Where(b => b != block).OrderBy(b => b.OrderIndex).ToList();
-        blocks.Insert(Math.Min(op.Position, blocks.Count), block);
-        ReindexBlocks(blocks, op.Index);
+        Structure.MoveBlock(block, Structure.TourOf(block), op.Position);
         _renumber = true;
     }
 
@@ -865,25 +742,18 @@ public sealed class ChangesetEngine(
     }
 
     /// <summary>
-    /// Creates a question in <paramref name="tour"/> like the editor: placeholder number (renumbering
-    /// assigns it), empty text/answer unless given, authors prefilled when not given — block editors in a
-    /// block, else tour editors, else package editors when they are shared.
+    /// Adds a question like the editor: a placeholder number (renumbering assigns it), empty text/answer unless given,
+    /// authors prefilled when not given (<see cref="QuestionAuthors.Nearest"/>).
     /// </summary>
-    private async Task<Question> CreateQuestion(
-        Tour tour, Block? block, FieldSet? set, IReadOnlyList<AuthorRef>? authors, int opIndex, CancellationToken ct)
+    private async Task AddQuestion(
+        Tour tour, Block? block, int? position, FieldSet? set, IReadOnlyList<AuthorRef>? authors, int opIndex, CancellationToken ct)
     {
-        var question = new Question { Number = "0", Text = "", Answer = "", Tour = tour, TourId = tour.Id, Block = block, BlockId = block?.Id };
-        tour.Questions.Add(question);
-        context.Questions.Add(question);
+        var question = new Question { Number = "0", Text = "", Answer = "" };
         _added.Add(question);
 
         var resolved = authors != null
             ? await ResolveAuthors(authors, opIndex, ct)
-            : block != null
-                ? block.Editors.ToList()
-                : tour.Editors.Count > 0
-                    ? tour.Editors.ToList()
-                    : package.SharedEditors ? package.PackageEditors.ToList() : [];
+            : QuestionAuthors.Nearest(package, tour, block);
 
         using (Silently())
         {
@@ -896,7 +766,7 @@ public sealed class ChangesetEngine(
             _warnings.Add("A new question has empty 'text'.");
 
         _changes.Add(new ChangeRecord { OperationIndex = opIndex, Entity = ChangeEntities.Question, Target = question, Kind = "added" });
-        return question;
+        Structure.AddQuestion(question, tour, block, position);
     }
 
     /// <summary>
@@ -943,88 +813,21 @@ public sealed class ChangesetEngine(
             record.FixedLabel = label;
     }
 
-    /// <summary>
-    /// Questions of one container — a tour's questions outside blocks (<paramref name="block"/> null), or one
-    /// block — in order. Containers are told apart by the <see cref="Question.Block"/> reference, never by
-    /// <see cref="Question.BlockId"/>: blocks added by this changeset have no id yet (all 0 under Npgsql).
-    /// </summary>
-    private static List<Question> Container(Tour tour, Block? block) =>
-        tour.Questions.Where(q => q.Block == block).OrderBy(q => q.OrderIndex).ThenBy(q => q.Id).ToList();
-
-    /// <summary>
-    /// A tour's questions in display order: by block order, then position; questions outside blocks last
-    /// (as renumbering orders them). Positions are only compared within a container: mid-changeset they are
-    /// per container, as loaded they run through the tour.
-    /// </summary>
-    private static List<Question> TourOrder(Tour tour) =>
-        tour.Questions
-            .OrderBy(q => q.Block is { } block ? block.OrderIndex : int.MaxValue)
-            .ThenBy(q => q.OrderIndex)
-            .ThenBy(q => q.Id)
-            .ToList();
-
-    /// <summary>
-    /// Moves a question into <paramref name="block"/> (null = outside blocks) of its tour, through the change
-    /// tracker: <c>Entry</c> first detects the question's pending changes, then setting the reference fixes up the
-    /// foreign key (a temporary value for a block added by this changeset) and both blocks' collections at once.
-    /// Assigning <see cref="Question.Block"/> and <see cref="Question.BlockId"/> by hand is not safe: a foreign key
-    /// changed earlier but not yet detected wins over a later navigation change and pulls the question back.
-    /// </summary>
-    private void PlaceInBlock(Question question, Block? block) =>
-        context.Entry(question).Reference(q => q.Block).CurrentValue = block;
-
-    /// <summary>Puts <paramref name="question"/> at <paramref name="position"/> (null = end) of its container.</summary>
-    private void Insert(Tour tour, Block? block, Question question, int? position, int opIndex)
+    /// <summary>Records what <see cref="PackageStructure"/> changed; new entities are recorded as a whole.</summary>
+    private void RecordStructureChange(object entity, string field, object? before, object? after)
     {
-        var siblings = Container(tour, block).Where(q => q != question).ToList();
-        siblings.Insert(Math.Min(position ?? siblings.Count, siblings.Count), question);
-        Reindex(siblings, opIndex);
+        if (_added.Contains(entity))
+            return;
+
+        var kind = entity switch { Tour => ChangeEntities.Tour, Block => ChangeEntities.Block, _ => ChangeEntities.Question };
+        Record(_operationIndex, kind, entity, field, ApiValue(before), ApiValue(after));
     }
 
-    /// <summary>Sets 0..n-1 positions within a container; positions of existing questions are recorded.</summary>
-    private void Reindex(List<Question> ordered, int opIndex)
-    {
-        for (var i = 0; i < ordered.Count; i++)
-        {
-            var question = ordered[i];
-            var position = i;
-            if (_added.Contains(question))
-                question.OrderIndex = position;
-            else
-                SetValue(opIndex, ChangeEntities.Question, question, "orderIndex", question.OrderIndex, position, v => question.OrderIndex = v);
-        }
-    }
-
-    private void ReindexTours(List<Tour> ordered, int opIndex)
-    {
-        for (var i = 0; i < ordered.Count; i++)
-        {
-            var tour = ordered[i];
-            var position = i;
-            if (_added.Contains(tour))
-                tour.OrderIndex = position;
-            else
-                SetValue(opIndex, ChangeEntities.Tour, tour, "orderIndex", tour.OrderIndex, position, v => tour.OrderIndex = v);
-        }
-    }
-
-    /// <summary>Sets 0..n-1 block positions within a tour; positions of existing blocks are recorded.</summary>
-    private void ReindexBlocks(List<Block> ordered, int opIndex)
-    {
-        for (var i = 0; i < ordered.Count; i++)
-        {
-            var block = ordered[i];
-            var position = i;
-            if (_added.Contains(block))
-                block.OrderIndex = position;
-            else
-                SetValue(opIndex, ChangeEntities.Block, block, "orderIndex", block.OrderIndex, position, v => block.OrderIndex = v);
-        }
-    }
+    private static object? ApiValue(object? value) => value is TourType type ? AgentApiNames.Of(type) : value;
 
     /// <summary>Where a question is: tour, block and position within its container (ids read when formatted).</summary>
     private static QuestionLocation Location(Question question, Tour tour) =>
-        new(tour, question.Block, Container(tour, question.Block).IndexOf(question));
+        new(tour, question.Block, PackageStructure.Container(tour, question.Block).IndexOf(question));
 
     private SilentScope Silently()
     {
@@ -1101,13 +904,9 @@ public sealed class ChangesetEngine(
         package.Tours.SelectMany(t => t.Blocks).FirstOrDefault(b => b.Id == id && !_added.Contains(b))
         ?? throw new ChangesetValidationException(opIndex, $"Block {id} not found in this package.");
 
-    private Tour TourOfBlock(Block block) => package.Tours.First(t => t.Blocks.Contains(block));
-
     private Question FindQuestion(int id, int opIndex) =>
         package.Tours.SelectMany(t => t.Questions).FirstOrDefault(q => q.Id == id && !_added.Contains(q))
         ?? throw new ChangesetValidationException(opIndex, $"Question {id} not found in this package.");
-
-    private Tour TourOf(Question question) => package.Tours.First(t => t.Questions.Contains(question));
 
     /// <summary>
     /// Resolves author references to tracked entities. A name that does not exist yet becomes a new
@@ -1177,10 +976,10 @@ public sealed class ChangesetEngine(
             return cached;
 
         // ToLower() is translated to SQL lower() (ToLowerInvariant() is not translatable by Npgsql);
-        // it never runs in .NET, so the culture warning does not apply.
-#pragma warning disable CA1304, CA1311
+        // it never runs in .NET, so the culture warnings do not apply. A StringComparison has no SQL translation.
+#pragma warning disable CA1304, CA1311, CA1862
         var tag = await context.Tags.FirstOrDefaultAsync(t => t.Name.ToLower() == key, ct);
-#pragma warning restore CA1304, CA1311
+#pragma warning restore CA1304, CA1311, CA1862
         if (tag == null)
         {
             tag = new Tag { Name = name };

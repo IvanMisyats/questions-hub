@@ -1,10 +1,8 @@
-﻿# Authentication & Authorization
+# Authentication & Authorization
 
 ## Overview
 
 QuestionsHub implements role-based authentication and authorization using **ASP.NET Core Identity** with PostgreSQL as the backing store.
-
-**Last Updated**: January 5, 2026
 
 ---
 
@@ -201,13 +199,12 @@ Extends `IdentityUser` with custom fields:
 | Id | string | ✓ | Primary key (GUID) |
 | UserName | string | ✓ | Same as Email |
 | Email | string | ✓ | Unique email address |
-| EmailConfirmed | bool | ✓ | Always true (no email verification) |
+| EmailConfirmed | bool | ✓ | Set by the link in the confirmation email; signing in requires it |
 | PasswordHash | string | ✓ | Salted hash (PBKDF2) |
 | FirstName | string | ✓ | Ім'я |
 | LastName | string | ✓ | Прізвище |
 | City | string | | Місто (optional) |
 | Team | string | | Команда (optional) |
-| AuthorId | int? | | Linked Author entity (for Editors) |
 | AccessFailedCount | int | ✓ | Failed login attempts |
 | LockoutEnd | DateTimeOffset? | | When lockout expires |
 
@@ -237,101 +234,122 @@ Standard ASP.NET Core Identity tables:
 
 ## Package Access Control
 
-Packages have three visibility statuses:
+A package has a **status**, an **access level** and an owner. What a user gets of it follows from the three together with
+the user's roles and verified e-mail.
 
-| Status | Package Detail Page | Main List/Search | Author Pages | Editor Statistics |
-|--------|--------------------|--------------------|--------------|-------------------|
-| **Draft** | Owner/Admin only | Hidden | Hidden | Not counted |
-| **Published** | Everyone | Visible | Visible | Counted |
-| **Archived** | Direct link only | Hidden | Hidden | Not counted |
+| Status | Meaning |
+|--------|---------|
+| **Draft** | Only its owner and admins see it |
+| **Published** | In the lists and the search, for those to whom its access level is open |
+| **Archived** | In no list; a direct link still opens it, for those to whom its access level is open |
 
-### Access Levels
+| Access level | Ukrainian | Open to |
+|--------------|-----------|---------|
+| **All** | Всі | Everyone, anonymous visitors included |
+| **RegisteredOnly** | Зареєстровані користувачі | Signed-in users with a verified email (the Editor role alone is not enough) |
+| **EditorsOnly** | Лише редактори | Users with the Editor role |
 
-In addition to status, published and archived packages have an **Access Level** that controls who can view them:
+The access level never closes a package to its owner or to an admin.
 
-| Access Level | Ukrainian | Who Can Access |
-|--------------|-----------|----------------|
-| **All** | Всі | Everyone (including anonymous users) |
-| **RegisteredOnly** | Зареєстровані користувачі | Authenticated users with verified email |
-| **EditorsOnly** | Лише редактори | Users with Editor role |
+### The rules
 
-**Special Rules:**
-- **Admins** always have access to all packages regardless of access level
-- **Package Owners** always have access to their own packages regardless of access level
+There are three rules, all in `Domain/PackageAccessContext.cs`:
 
-### Detailed Rules
+| Rule | In code | What it lets through |
+|------|---------|----------------------|
+| **List** | `GetListFilter()` | Published packages whose access level is open to the user, and the user's own published ones |
+| **View** | `GetViewFilter()`, `CanViewPackage(package)` | Published and archived packages whose access level is open to the user, and all of their own; an admin: everything |
+| **Edit** | `GetEditFilter()`, `CanEditPackage(package)` | An editor's own packages; an admin: everything |
 
-#### Draft Packages
-- **Package Detail Page**: Only the package owner and admins can view
-- **Main Package List**: Not displayed
-- **Search Results**: Questions are excluded from search
-- **Author Pages (/editor/{id})**: Questions and packages are not displayed
-- **Editors Page (/editors)**: Questions and packages are not counted in statistics
-- **Author Visibility**: If an author only has content in draft packages, they will not appear on the public authors list
+What this means for each user:
 
-#### Published Packages
-- **Package Detail Page**: Visible based on access level
-- **Main Package List**: Displayed (filtered by access level)
-- **Search Results**: Questions are searchable (filtered by access level)
-- **Author Pages (/editor/{id})**: Questions and packages are displayed (filtered by access level)
-- **Editors Page (/editors)**: Questions and packages are counted in statistics (filtered by access level)
+| User | List: published packages | View: published and archived packages | Edit |
+|------|--------------------------|---------------------------------------|------|
+| Anonymous, or signed in without a verified email | All | All | – |
+| User with a verified email | All, RegisteredOnly | All, RegisteredOnly | – |
+| Editor | of every level | of every level | – |
+| Editor without a verified email | All, EditorsOnly | All, EditorsOnly | – |
+| Admin | of every level | of every level, and drafts | every package |
+| The owner, whatever the role | their own, of every level | their own, of every level, and drafts | their own, with the Editor role |
 
-#### Archived Packages
-- **Package Detail Page**: Accessible via direct link only (subject to access level)
-- **Main Package List**: Not displayed
-- **Search Results**: Questions are excluded from search
-- **Author Pages (/editor/{id})**: Questions and packages are not displayed
-- **Editors Page (/editors)**: Questions and packages are not counted in statistics
-- **Author Visibility**: If an author only has content in archived packages, they will not appear on the public authors list
+A package without an owner is nobody's own.
 
-### Important Security Note
+### Which place follows which rule
 
-Content from Draft and Archived packages is **never exposed** on public pages. This includes:
-- The `/editors` page only shows authors with at least one published question or package
-- The `/editor/{id}` page only displays questions and packages from published packages
-- Search only returns results from published packages
+The places differ on purpose: a list shows only what is published, to admins and owners too, while a direct link also opens
+archived packages, and drafts to those who work on them.
 
-For published packages, access level provides additional control:
-- Packages with `RegisteredOnly` access require users to have a verified email
-- Packages with `EditorsOnly` access require users to have the Editor role
-- Admins and package owners can always access their packages
+| Place | Rule |
+|-------|------|
+| Home page and its list fragment (`/api/packages/list`) | List |
+| The editors and the tags that the filters of the home page offer (`/`, `/api/packages/editors`), and the names of those chosen by the address (`?editor=`, `?tag=`) | List, but the user's own packages count only if their access level is open to the user (see below) |
+| Search page (`/search`) | List |
+| Authors list (`/editors`): an author is there only with a listed package or question, and only those count | List |
+| Author profile (`/editor/{id}`): numbers, packages, questions | List |
+| Public API (`/api/v1`): package list, search, editors, popular tags **and package detail** | List, as an anonymous visitor, whatever the key |
+| Package, question and results pages | View |
+| Favorites (adding one, `/favorites`) | View, and a verified email |
+| Training (its pages, answers and verdicts, `/training`) | View, and a verified email |
+| «Мої пакети» (`/manage/packages`), the package editor with its change history, the link to it, deleting a package | Edit |
+| `.qhub` export (`/api/packages/{id}/export`) | Edit: it gives out the whole package |
+| Agent API and MCP | Edit, narrowed by the token's package allowlist |
 
-This ensures that unpublished content remains private to the package owner and administrators.
+Favorites and trainings of a package that the user may no longer view are kept but not shown.
 
-### Access Control Architecture
+The editors and the tags of the filters are kept in memory for an hour, one list per set of open access levels and game type, not one per
+user. So a filter may lack an editor or a tag that only the user's own restricted package has, although the list shows that package; it never
+offers one that the list doesn't have. An editor or a tag that is not offered has no name on the page: `?editor=` and `?tag=` treat it as an
+unknown one.
 
-The access control system uses two main components:
+### In code
 
-#### PackageAccessContext (Domain Layer)
-Location: `Domain/PackageAccessContext.cs`
-
-A pure record containing user access permissions and business logic:
-- `CanAccessPackage(Package)` - checks if user can access based on access level
-- `CanViewPackage(Package)` - checks if user can view based on status AND access level
-
-This is the **single source of truth** for package visibility rules.
-
-#### AccessControlService (Infrastructure Layer)
-Location: `Infrastructure/AccessControlService.cs`
-
-A scoped service that:
-- Accesses authentication state from Blazor
-- Creates `PackageAccessContext` instances via `GetPackageAccessContext()`
-- Provides convenience methods like `CanEditPackage()` and `CanDeletePackage()`
-
-#### Usage Pattern
+- **`PackageAccessContext`** (`Domain/`) is the user and the rules, without dependencies.
+  - The access levels open to a user stand in one place, `OpenLevels`; the list and view rules add the status and the owner.
+  - `CanViewPackage` runs `GetViewFilter()` on the loaded package, and `CanEditPackage` runs `GetEditFilter()`, so the rule
+    for a query and the rule for one package can't drift apart.
+  - `PackageAccessContext.Anonymous` is the visitor as whom the public API answers.
+- **`AccessControlService`** (`Infrastructure/Auth/`) makes the context for Razor components (`GetPackageAccessContext()`), and
+  has `CanEditPackage()` and `CanDeletePackage()` for the current user.
+- **`ClaimsPrincipalExtensions`** (`Controllers/`) makes it for controllers and the agent API: `User.ToAccessContext()`,
+  `User.CanEditPackage(package)`.
+- **`PackageFilterLists`** (`Infrastructure/`) reads and keeps the lists of the filters, for `PackageListService` (editors) and `TagService`
+  (tags). `PackageListService.InvalidateCache()` drops all of them, for every visitor. Whatever changes the status, the access level, the
+  editors or the tags of a package, or deletes one, must call it after the commit: until then the filters keep the old names, up to an hour. The services of the package editor
+  call it after every write.
+- **`SearchService`** is raw SQL and repeats the list rule there, with the access levels taken from `OpenLevels`. The search
+  can't be a query composed over that SQL with `GetListFilter()`: a `LIMIT` inside the SQL would come before the rule and lose
+  results, and with the `LIMIT` outside PostgreSQL highlights every match instead of the 50 shown.
+- **The edit rule in queries** is `GetEditFilter()`; the places differ in what they add and in where the roles come from:
+  - «Мої пакети» (`ManagePackages.razor`) takes the user from the session.
+  - The agent API (`AgentPackageReader.EditablePackages`) takes the token's user, whose roles are read for every request, and
+    narrows the packages by the token's allowlist.
+  - The packages that a new token may be limited to (`PersonalAccessTokenService.Create`) and the change history in the
+    package editor (`PackageChangesetService.UserCanEdit`) read the roles from the database, not from the session.
 
 ```csharp
-// For single package check (convenience)
-if (await AccessControl.CanViewPackage(package)) { ... }
+var access = await AccessControl.GetPackageAccessContext();
 
-// For batch operations (more efficient)
-var context = await AccessControl.GetPackageAccessContext();
-var visiblePackages = packages.Where(p => context.CanViewPackage(p));
+// A direct link
+if (access.CanViewPackage(package)) { ... }
+
+// Everything the user may open, archived packages and their own drafts included
+var viewable = db.Packages.Where(access.GetViewFilter());
+
+// A list; the filter includes the status
+var listed = db.Packages.Where(access.GetListFilter());
+
+// What the user may edit
+var editable = db.Packages.Where(access.GetEditFilter());
 ```
 
-#### API Controllers
-Controllers use `ClaimsPrincipalExtensions` which internally creates a `PackageAccessContext` for consistent behavior.
+### Tests
+
+- `PackageAccessContextTests` (unit) has the rules written out as tables, for every user, status and access level.
+- `PackageVisibilityTests` (PostgreSQL) asks the places above over HTTP, for every combination of user, owner, status and
+  access level, and compares the answers with the tables here (deleting, the change history and limiting a token to packages,
+  which are on interactive pages, through their services). A new place that shows packages gets a line in the table and a check there.
+- `ChangesetServiceTests` has the change history, and with the `Manage…HttpTests` what the agent API refuses to change, the
+  token's allowlist included.
 
 ---
 
@@ -397,12 +415,11 @@ if (user.Identity?.IsAuthenticated ?? false)
 
 ### Check Access in Code
 ```csharp
-@inject IAuthorizationService AuthorizationService
+@inject AccessControlService AccessControl
 
-var result = await AuthorizationService.AuthorizeAsync(user, "RequireEditor");
-if (result.Succeeded)
+if (await AccessControl.CanEditPackage(package))
 {
-    // User is Editor or Admin
+    // An admin, or the editor who owns the package
 }
 ```
 
@@ -472,7 +489,7 @@ The sender domain `questions.com.ua` must be verified in Mailjet for SPF/DKIM au
 ### Recommendations for Production
 1. **Use HTTPS**: Enforce HTTPS in production
 2. **Rotate Admin Password**: Change default admin password immediately
-3. **Configure Email**: Replace console email sender with real SMTP
+3. **Configure Email**: Set the Mailjet keys, without them no confirmation or reset email is sent
 4. **Monitor Failed Logins**: Log and alert on suspicious activity
 5. **Backup Database**: Regular backups of user data
 6. **Update Dependencies**: Keep Identity packages up to date
@@ -495,7 +512,7 @@ The sender domain `questions.com.ua` must be verified in Mailjet for SPF/DKIM au
 
 ### Password Reset Not Working
 1. Token expires after 24 hours
-2. Check console logs for reset token (if email not configured)
+2. Check the log for "Skipping email": the Mailjet keys are not set (the token itself is never logged)
 3. Verify user email exists in database
 
 ---
@@ -520,20 +537,11 @@ dotnet ef database update
 
 ## Future Enhancements
 
-### Planned
-- Package access levels (Private, EditorsOnly, RegisteredUsersOnly, Public)
-- Real email sending (SMTP configuration)
+None of this is implemented. What is planned is in `BACKLOG.md` → "Accounts".
+
+- Manual admin approval of registrations
 - Activity logging (last login, actions)
 - Multiple admin users (Admin can promote others to Admin)
-
-### Implemented (Jan 2026)
-- ✅ Admin can promote users to Editor role
-- ✅ Admin can demote Editors to User role
-- ✅ Author-User linking (automatic on promotion, manual via admin)
-- ✅ Editors list page (visible to Editor and Admin)
-- ✅ Users list page with search (Admin only)
-
-### Possible
 - Two-factor authentication (2FA)
 - Social login (Google, Facebook)
 - Account deletion (GDPR compliance)

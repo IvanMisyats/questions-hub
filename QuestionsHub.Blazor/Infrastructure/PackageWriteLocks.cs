@@ -2,8 +2,8 @@ namespace QuestionsHub.Blazor.Infrastructure;
 
 /// <summary>
 /// Process-wide coordination of writers whose correctness depends on a package's question layout:
-/// agent changesets (structural edits) and tournament-results loading (stats are mapped to questions
-/// by position). Holding the lock around "read layout → write" keeps one from acting on a layout the
+/// changesets, the editor's structural changes, publishing, deleting a draft, and tournament-results loading
+/// (stats are mapped to questions by position). Holding the lock around "read layout → write" keeps one from acting on a layout the
 /// other is changing. Process-wide is enough: the app runs as a single instance. Striped, so the
 /// lock table stays bounded whatever ids are requested; unrelated packages may share a stripe.
 /// </summary>

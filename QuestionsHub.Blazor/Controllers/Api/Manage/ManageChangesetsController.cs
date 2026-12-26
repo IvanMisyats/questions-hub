@@ -29,33 +29,12 @@ public class ManageChangesetsController(PackageChangesetService changesets) : Co
     [HttpPost]
     [Authorize(Policy = AgentPolicies.Write)]
     [RequestSizeLimit(MaxBodyBytes)]
-    public async Task<IActionResult> Apply(int packageId, [FromBody] ChangesetRequestBody body, CancellationToken ct)
+    public Task<IActionResult> Apply(int packageId, [FromBody] ChangesetRequestBody body, CancellationToken ct) => this.Respond(async () =>
     {
         var request = new ChangesetRequest(body.RequestId, body.ExpectedVersion, body.Summary, body.DryRun, body.Operations);
         var result = await changesets.Execute(User, packageId, request, ct);
-
-        switch (result.Status)
-        {
-            case ChangesetStatus.Ok:
-                return Ok(result.Response);
-            case ChangesetStatus.Invalid when result.OperationIndex is { } operationIndex:
-                return UnprocessableEntity(new { error = result.Error, operationIndex });
-            case ChangesetStatus.Invalid:
-                return BadRequest(new { error = result.Error });
-            case ChangesetStatus.NotFound:
-                return NotFound(new { error = result.Error });
-            case ChangesetStatus.Conflict:
-                return Conflict(new { error = result.Error });
-            case ChangesetStatus.RateLimited:
-                Response.Headers.RetryAfter = "60";
-                return StatusCode(StatusCodes.Status429TooManyRequests, new { error = result.Error });
-            case ChangesetStatus.Busy:
-                Response.Headers.RetryAfter = "5";
-                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = result.Error });
-            default:
-                throw new InvalidOperationException($"Unexpected changeset status {result.Status}.");
-        }
-    }
+        return Ok(result.ResponseOrThrow());
+    });
 
     /// <summary>Applied changesets of the package, newest first.</summary>
     [HttpGet]

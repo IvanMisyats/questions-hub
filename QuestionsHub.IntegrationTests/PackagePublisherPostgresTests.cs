@@ -8,7 +8,6 @@ using Npgsql;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure;
-using QuestionsHub.Blazor.Infrastructure.AgentApi;
 using QuestionsHub.Blazor.Infrastructure.Telegram;
 using QuestionsHub.IntegrationTests.Infrastructure;
 using Xunit;
@@ -20,15 +19,17 @@ namespace QuestionsHub.IntegrationTests;
 /// happens when calls, deletions, failures and a lost commit acknowledgement meet.
 /// </summary>
 [Collection(IntegrationCollection.Name)]
-public sealed class PackagePublisherPostgresTests(PostgresFixture database)
+public sealed class PackagePublisherPostgresTests(PostgresFixture database) : IDisposable
 {
     private static readonly PublishOptions Silent = new(Notify: false);
     private static readonly PublishOptions Loud = new(Notify: true);
 
     /// <summary>What the editor's «Опублікувати» passes.</summary>
-    private static readonly PublishOptions Editor = new(Notify: true, AllowArchived: true);
+    private static readonly PublishOptions Editor = new(Notify: true, AllowArchived: true, NotifyOnlyIfOpen: true);
 
     private readonly TelegramStub _telegram = new();
+
+    public void Dispose() => _telegram.Dispose();
 
     private QuestionsHubAppFactory Factory(params IInterceptor[] interceptors)
     {
@@ -122,6 +123,26 @@ public sealed class PackagePublisherPostgresTests(PostgresFixture database)
         result.Outcome.Should().Be(PublishOutcome.Published);
         result.Notification.Should().BeNull();
         _telegram.Messages.Should().BeEmpty();
+    }
+
+    /// <summary>An agent is asked for the post and gets it; the editor isn't asked and posts only what everyone can open.</summary>
+    [SkippableTheory]
+    [InlineData(PackageAccessLevel.RegisteredOnly)]
+    [InlineData(PackageAccessLevel.EditorsOnly)]
+    public async Task ARestrictedPackage_IsPostedOnlyWhenAskedFor(PackageAccessLevel level)
+    {
+        await using var factory = Factory();
+        var (byEditor, byAgent) = (await TestData.CreatePackage(factory, ownerId: null), await TestData.CreatePackage(factory, ownerId: null));
+        await Query(factory, db => db.Packages.Where(p => p.Id == byEditor.Id || p.Id == byAgent.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(p => p.AccessLevel, level)));
+
+        var silent = await Publish(factory, byEditor.Id, Editor);
+        silent.Outcome.Should().Be(PublishOutcome.Published);
+        silent.Notification.Should().BeNull();
+        _telegram.Messages.Should().BeEmpty();
+
+        (await Publish(factory, byAgent.Id, Loud)).Notification.Should().Be(TelegramOutcome.Sent);
+        _telegram.Messages.Should().ContainSingle().Which.Should().Contain($"/package/{byAgent.Id}\"");
     }
 
     [SkippableFact]
@@ -254,8 +275,8 @@ public sealed class PackagePublisherPostgresTests(PostgresFixture database)
         async Task<(bool Editor, bool Tag)> Listed()
         {
             using var scope = factory.Services.CreateScope();
-            var editors = await scope.ServiceProvider.GetRequiredService<PackageListService>().GetEditorsForFilter();
-            var tags = await scope.ServiceProvider.GetRequiredService<TagService>().GetPopularPublished(limit: int.MaxValue);
+            var editors = await scope.ServiceProvider.GetRequiredService<PackageListService>().GetEditorsForFilter(PackageAccessContext.Anonymous);
+            var tags = await scope.ServiceProvider.GetRequiredService<TagService>().GetPopularPublished(PackageAccessContext.Anonymous, limit: int.MaxValue);
             return (editors.Any(e => e.Id == editorId), tags.Any(t => t.Name == tag));
         }
 

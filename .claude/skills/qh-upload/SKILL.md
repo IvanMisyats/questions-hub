@@ -69,7 +69,8 @@ Ivan's workflow on top of the site's Agent API. The contract is the API itself (
   - a structure changesets can't fix: convert offline to `.qhub` (`docs/QHUB_CONVERSION.md`, format:
     `get_qhub_format`), upload that (step 2), then delete the broken draft with `delete_package` — drafts only, it
     can't be undone, so confirm the package id with Ivan first.
-- **Structure before results**: attached results block structural changesets (`hasResults`).
+- **Structure before results**: attached results block structural changes, in changesets and in the editor (`hasResults`).
+  Afterwards it takes deleting all sources and attaching them again: ask first, and keep the JSON of an uploaded table.
 
 ## 4. Tournaments, results, dates (ЩДК only)
 

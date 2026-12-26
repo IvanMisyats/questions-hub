@@ -182,6 +182,19 @@ run caught warnings whose asset names a new label cap had cut.
    property (e.g. `TourDto.Comment`) makes every object unequal while no value changed, and a leaf-by-leaf
    diff that treats a missing key as `None` then reports no difference at all.
 
+What makes the comparison trustworthy, and quick enough to repeat after every tweak:
+
+- **One harness is enough:** build it twice into two output folders (`-o`), before the change and after it, instead of keeping a
+  second worktree with a second project.
+- **Cache the extracted blocks** when only the parser changes: write `Blocks` and `Assets` of each document to JSON once. A replay of
+  hundreds of documents then takes seconds.
+- **Add a synthetic control document that the change must affect.** When no difference is expected, only the control proves that the
+  new build ran.
+- **Compare the content too, not only the structure:** which lines of a document are in no field of the result (lost or gained), and which
+  question each picture belongs to. A tour that starts elsewhere can move a picture to the wrong question with all counts the same.
+- **A change that brings earlier behaviour back** is checked against the build that had it: run synthetic documents through both. Expected
+  values written by hand repeat what you believe about the old code.
+
 ## Parser structure
 
 `PackageParser` is a **`partial class`** under `QuestionsHub.Blazor/Infrastructure/Import/`,

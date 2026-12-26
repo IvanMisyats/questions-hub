@@ -1,3 +1,4 @@
+using System.Globalization;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Utils;
 
@@ -100,7 +101,7 @@ public sealed class ShvagerBoardModel
         {
             ShvagerBoardRow? row = null;
             var columns = Values
-                .Select(value => questions.FirstOrDefault(q => q.Number.Trim() == value.ToString()))
+                .Select(value => questions.FirstOrDefault(q => q.Number.Trim() == value.ToString(CultureInfo.InvariantCulture)))
                 .ToList();
             var cells = columns
                 .Select((question, i) =>

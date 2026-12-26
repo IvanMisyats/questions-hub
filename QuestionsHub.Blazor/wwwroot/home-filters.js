@@ -1,20 +1,17 @@
 /**
  * Home page filters - handles search, editor dropdown, sorting, and dynamic content loading.
- * Uses AJAX to fetch packages and renders them without full page reload.
+ * The list itself (its header, the cards and the pager) is always rendered by the server, in PackageList.razor:
+ * a change of a filter or of the page fetches it as an HTML fragment and puts it into #package-list.
  * Updates browser URL with history.pushState for shareable links.
  */
 (function () {
     'use strict';
 
     const DEBOUNCE_MS = 300;
-    const API_URL = '/api/packages/search';
+    const LIST_URL = '/api/packages/list';
     const ICONS_SVG = window.__iconsSvgUrl || '/icons.svg';
     const EDITORS_API_URL = '/api/packages/editors';
-    const POPULAR_TAGS_API_URL = '/api/packages/popular-tags';
     const TAG_PAGE_SIZE = 10;
-
-    // Game type of Своя гра packages (PackageType enum is serialized as a number)
-    const SHVAGER_TYPE = 1;
 
     // State
     let state = {
@@ -26,10 +23,7 @@
         type: 'Www',
         sort: 'PublicationDate',
         dir: 'Desc',
-        page: 1,
-        totalPages: 1,
-        totalCount: 0,
-        hasFilters: false
+        page: 1
     };
 
     let visibleTagCount = TAG_PAGE_SIZE;
@@ -37,7 +31,7 @@
 
     let searchDebounceTimer = null;
     let editorSearchDebounceTimer = null;
-    let isLoading = false;
+    let lastRequest = 0; // the number of the newest list request; the answers to older ones are dropped
 
     /**
      * Initializes the home page filters (once, when the page has loaded).
@@ -61,6 +55,9 @@
         setupPackageCardClicks();
         updateTagVisibility();
 
+        // The first history entry needs its state too, or "back" to it changes the address and not the list
+        history.replaceState({ ...state }, '');
+
         // Handle browser back/forward
         window.addEventListener('popstate', handlePopState);
     }
@@ -83,9 +80,6 @@
             state.sort = pageState.dataset.sort || 'PublicationDate';
             state.dir = pageState.dataset.dir || 'Desc';
             state.page = parseInt(pageState.dataset.page) || 1;
-            state.totalPages = parseInt(pageState.dataset.totalPages) || 1;
-            state.totalCount = parseInt(pageState.dataset.totalCount) || 0;
-            state.hasFilters = pageState.dataset.hasFilters === 'true';
         }
     }
 
@@ -261,6 +255,7 @@
         document.addEventListener('click', function (e) {
             if (e.target.closest('#reset-filters-btn')) {
                 e.preventDefault();
+                clearTimeout(searchDebounceTimer); // a text typed just before must not come back
                 state.search = null;
                 state.editorId = null;
                 state.editorName = 'Всі редактори';
@@ -283,6 +278,7 @@
      */
     function handlePopState(e) {
         if (e.state) {
+            clearTimeout(searchDebounceTimer); // a text typed just before must not come back
             state = { ...state, ...e.state };
             updateUIFromState();
             fetchAndRenderPackages(false); // Don't push state again
@@ -290,321 +286,49 @@
     }
 
     /**
-     * Fetches packages from API and renders them.
+     * Fetches the list for the current state and shows it. A change made while a request is running
+     * starts another one, and only the newest answer (or failure) counts.
      */
     async function fetchAndRenderPackages(pushHistory = true) {
-        if (isLoading) return;
-        isLoading = true;
+        const request = ++lastRequest;
+        const url = buildBrowserUrl();
 
         showLoadingState();
 
+        let list;
         try {
-            const params = new URLSearchParams();
-            if (state.search) params.set('search', state.search);
-            if (state.editorId) params.set('editor', state.editorId);
-            if (state.tagId) params.set('tag', state.tagId);
-            params.set('type', state.type);
-            if (state.sort && state.sort !== 'PublicationDate') params.set('sort', state.sort);
-            if (state.dir && state.dir !== 'Desc') params.set('dir', state.dir);
-            if (state.page > 1) params.set('page', state.page);
-
-            const url = `${API_URL}?${params.toString()}`;
-            const response = await fetch(url);
-            
-            if (!response.ok) throw new Error('Failed to fetch packages');
-            
-            const result = await response.json();
-            
-            state.totalCount = result.totalCount;
-            state.totalPages = result.totalPages;
-            state.page = result.currentPage;
-            state.hasFilters = !!(state.search || state.editorId || state.tagId);
-
-            renderPackages(result.packages);
-            renderPagination();
-            updateResultsHeader();
-            updatePageState();
-
-            if (pushHistory) {
-                pushBrowserHistory();
-            }
+            // The query string of the page's own address: the server reads both in the same way
+            const response = await fetch(LIST_URL + url.slice(1));
+            if (!response.ok) throw new Error('Failed to fetch packages: ' + response.status);
+            list = parseList(await response.text());
         } catch (error) {
+            if (request !== lastRequest) return;
             console.error('Error fetching packages:', error);
-            showErrorState();
-        } finally {
-            isLoading = false;
-        }
-    }
-
-    /**
-     * Renders package cards.
-     */
-    function renderPackages(packages) {
-        const section = document.getElementById('packages-section');
-        if (!section) return;
-
-        // Remove the no-results state
-        section.querySelector('#no-results')?.remove();
-
-        let container = document.getElementById('packages-container');
-        let paginationContainer = document.getElementById('pagination-container');
-
-        if (!packages || packages.length === 0) {
-            // Show no results
-            container?.remove();
-            paginationContainer?.remove();
-            
-            const noResultsHtml = state.hasFilters
-                ? `<div id="no-results">
-                    <div class="alert alert-info">
-                        <p class="mb-2">За вашим запитом нічого не знайдено.</p>
-                        <a href="/" class="btn btn-sm btn-outline-primary" id="reset-filters-btn">Скинути фільтри</a>
-                    </div>
-                   </div>`
-                : `<div id="no-results"><p>Поки немає пакетів. Слідкуйте за оновленнями.</p></div>`;
-            
-            section.insertAdjacentHTML('beforeend', noResultsHtml);
+            showErrorState(url);
             return;
         }
 
-        // Ensure container exists
-        if (!container) {
-            container = document.createElement('div');
-            container.id = 'packages-container';
-            container.className = 'row row-cols-1 row-cols-md-2 row-cols-lg-3 g-4';
-            section.appendChild(container);
+        if (request !== lastRequest) return;
+
+        const container = document.getElementById('package-list');
+        container.textContent = '';
+        container.appendChild(list); // date-formatter.js notices the new cards and fills in their dates
+        updatePageState();
+
+        // The address stays the same when a filter was switched on and off again during a request
+        if (pushHistory && url !== location.pathname + location.search) {
+            history.pushState({ ...state }, '', url);
         }
-
-        // Ensure pagination container exists
-        if (!paginationContainer) {
-            paginationContainer = document.createElement('div');
-            paginationContainer.id = 'pagination-container';
-            section.appendChild(paginationContainer);
-        }
-
-        // Render cards
-        container.innerHTML = packages.map(pkg => renderPackageCard(pkg)).join('');
-        container.style.opacity = '1';
-        container.style.pointerEvents = '';
-
-        // Format dates after rendering
-        formatDates(container);
     }
 
     /**
-     * Renders a single package card.
+     * Parses the list fragment; any other answer (an error page, a proxy's page) is a failure.
      */
-    function renderPackageCard(pkg) {
-        const playedPeriod = formatPlayedPeriod(pkg.playedFrom, pkg.playedTo);
-        const publicationDateHtml = pkg.publicationDate
-            ? `<p class="card-text text-muted mb-2">
-                <small>
-                    <strong>Опубліковано:</strong> <span data-utc="${escapeHtml(pkg.publicationDate)}"></span>
-                </small>
-               </p>`
-            : '';
-        const descriptionHtml = pkg.description
-            ? `<p class="card-text small">${escapeHtml(pkg.description)}</p>`
-            : '';
-        const editorsHtml = pkg.editors && pkg.editors.length > 0
-            ? `<p class="card-text">
-                <small class="text-muted">
-                    <strong>Редактори:</strong>
-                    ${pkg.editors.map((ed, i) => 
-                        ` <a href="/editor/${ed.id}" class="text-muted">${escapeHtml(ed.fullName)}</a>${i < pkg.editors.length - 1 ? ' ·' : ''}`
-                    ).join('')}
-                </small>
-               </p>`
-            : '';
-
-        const tagsHtml = pkg.tags && pkg.tags.length > 0
-            ? `<div class="d-flex flex-wrap gap-1 mt-2">
-                ${pkg.tags.map(tag => 
-                    `<span class="badge rounded-pill bg-primary package-tag" data-tag-id="${tag.id}">${escapeHtml(tag.name)}</span>`
-                ).join('')}
-               </div>`
-            : '';
-
-        const isShvager = pkg.type === SHVAGER_TYPE;
-        const typeBadge = isShvager
-            ? '<span class="badge bg-success me-1" title="Своя гра">Своя гра</span>'
-            : '<span class="badge bg-primary me-1" title="Що?Де?Коли?">ЩДК</span>';
-        const countsHtml = isShvager
-            ? `<strong>${pkg.toursCount}</strong> тем · <strong>${pkg.questionsCount}</strong> запитань`
-            : `<strong>${pkg.questionsCount}</strong> запитань`;
-
-        // Stats marker when the package has loaded tournament results (mirrors Home.razor).
-        // A span (not a nested <a>, which is invalid inside the card link) intercepted in
-        // setupPackageCardClicks to navigate to the package's results page.
-        const statsIconHtml = pkg.hasResults
-            ? `<span class="package-stats-link ms-1" data-package-id="${pkg.id}" role="link" title="Є статистика" aria-label="Є статистика"><svg class="icon text-warning" width="16" height="16" aria-hidden="true" focusable="false"><use href="${ICONS_SVG}#i-bar-chart"></use></svg></span>`
-            : '';
-
-        return `
-            <div class="col">
-                <a href="/package/${pkg.id}" class="text-decoration-none text-reset">
-                    <div class="card h-100 package-card">
-                        <div class="card-body">
-                            <h5 class="card-title">${escapeHtml(pkg.title)}</h5>
-                            <p class="card-text text-muted mb-2">
-                                <small>
-                                    ${typeBadge}${countsHtml}${playedPeriod ? ` · ${playedPeriod}` : ''}${statsIconHtml}
-                                </small>
-                            </p>
-                            ${publicationDateHtml}
-                            ${descriptionHtml}
-                            ${editorsHtml}
-                            ${tagsHtml}
-                        </div>
-                    </div>
-                </a>
-            </div>
-        `;
-    }
-
-    /**
-     * Formats the played period (e.g., "грудень 2025 – січень 2026").
-     */
-    function formatPlayedPeriod(from, to) {
-        if (!from && !to) return '';
-        
-        const months = [
-            'січень', 'лютий', 'березень', 'квітень', 'травень', 'червень',
-            'липень', 'серпень', 'вересень', 'жовтень', 'листопад', 'грудень'
-        ];
-        
-        const formatDate = (dateStr) => {
-            if (!dateStr) return null;
-            const date = new Date(dateStr);
-            return `${months[date.getMonth()]} ${date.getFullYear()}`;
-        };
-        
-        const fromStr = formatDate(from);
-        const toStr = formatDate(to);
-        
-        if (fromStr && toStr && fromStr !== toStr) {
-            return `${fromStr} – ${toStr}`;
-        }
-        return fromStr || toStr || '';
-    }
-
-    /**
-     * Formats UTC dates in the rendered content.
-     */
-    function formatDates(container) {
-        container.querySelectorAll('[data-utc]').forEach(el => {
-            const utc = el.dataset.utc;
-            if (utc) {
-                const date = new Date(utc);
-                el.textContent = date.toLocaleDateString('uk-UA', {
-                    day: 'numeric',
-                    month: 'long',
-                    year: 'numeric'
-                });
-            }
-        });
-    }
-
-    /**
-     * Renders pagination.
-     */
-    function renderPagination() {
-        const container = document.getElementById('pagination-container');
-        if (!container) return;
-
-        if (state.totalPages <= 1) {
-            container.innerHTML = '';
-            return;
-        }
-
-        const pages = getVisiblePages(state.page, state.totalPages);
-
-        const firstDisabled = state.page <= 1;
-        const lastDisabled = state.page >= state.totalPages;
-
-        container.innerHTML = `
-            <nav aria-label="Навігація по сторінках" class="pagination-nav mt-3">
-                <div class="pagination-container">
-                    <a class="pagination-btn ${firstDisabled ? 'disabled' : ''}"
-                       href="${firstDisabled ? '#' : buildBrowserUrl(1)}"
-                       data-page="1"
-                       title="Перша сторінка">
-                        <svg class="icon" width="16" height="16"><use href="${ICONS_SVG}#i-chevron-double-left"></use></svg>
-                    </a>
-                    <a class="pagination-btn ${firstDisabled ? 'disabled' : ''}"
-                       href="${firstDisabled ? '#' : buildBrowserUrl(state.page - 1)}"
-                       data-page="${state.page - 1}"
-                       title="Попередня сторінка">
-                        <svg class="icon" width="16" height="16"><use href="${ICONS_SVG}#i-chevron-left"></use></svg>
-                    </a>
-                    <div class="pagination-numbers">
-                        ${pages.map(p => `
-                            <a class="pagination-btn pagination-number ${p === state.page ? 'active' : ''}"
-                               href="${p === state.page ? '#' : buildBrowserUrl(p)}"
-                               data-page="${p}">
-                                ${p}
-                            </a>
-                        `).join('')}
-                    </div>
-                    <a class="pagination-btn ${lastDisabled ? 'disabled' : ''}"
-                       href="${lastDisabled ? '#' : buildBrowserUrl(state.page + 1)}"
-                       data-page="${state.page + 1}"
-                       title="Наступна сторінка">
-                        <svg class="icon" width="16" height="16"><use href="${ICONS_SVG}#i-chevron-right"></use></svg>
-                    </a>
-                    <a class="pagination-btn ${lastDisabled ? 'disabled' : ''}"
-                       href="${lastDisabled ? '#' : buildBrowserUrl(state.totalPages)}"
-                       data-page="${state.totalPages}"
-                       title="Остання сторінка">
-                        <svg class="icon" width="16" height="16"><use href="${ICONS_SVG}#i-chevron-double-right"></use></svg>
-                    </a>
-                </div>
-            </nav>
-        `;
-    }
-
-    /**
-     * Gets visible page numbers for pagination.
-     */
-    function getVisiblePages(current, total) {
-        const maxVisible = 5;
-        const pages = [];
-        
-        let start = Math.max(1, current - Math.floor(maxVisible / 2));
-        let end = Math.min(total, start + maxVisible - 1);
-        
-        if (end - start + 1 < maxVisible) {
-            start = Math.max(1, end - maxVisible + 1);
-        }
-        
-        for (let i = start; i <= end; i++) {
-            pages.push(i);
-        }
-        
-        return pages;
-    }
-
-    /**
-     * Updates the results header with new count.
-     */
-    function updateResultsHeader() {
-        const header = document.getElementById('results-header');
-        if (!header) return;
-
-        const countEl = document.getElementById('packages-count');
-        if (countEl) {
-            countEl.textContent = state.totalCount;
-        }
-
-        // Update the header text based on whether filters are active
-        const h4 = header.querySelector('h4');
-        if (h4) {
-            if (state.hasFilters) {
-                h4.innerHTML = `<span>Знайдено <strong id="packages-count">${state.totalCount}</strong> пакетів</span>`;
-            } else {
-                h4.innerHTML = `<span>Пакетів на сайті <strong id="packages-count">${state.totalCount}</strong></span>`;
-            }
-        }
+    function parseList(html) {
+        const template = document.createElement('template');
+        template.innerHTML = html;
+        if (!template.content.querySelector('#packages-section')) throw new Error('The answer is not a package list');
+        return template.content;
     }
 
     /**
@@ -623,24 +347,12 @@
         pageState.dataset.sort = state.sort;
         pageState.dataset.dir = state.dir;
         pageState.dataset.page = state.page;
-        pageState.dataset.totalPages = state.totalPages;
-        pageState.dataset.totalCount = state.totalCount;
-        pageState.dataset.hasFilters = state.hasFilters.toString();
     }
 
     /**
-     * Pushes current state to browser history.
+     * Builds the browser URL of the current filters and page. PackageListQuery.cs reads it.
      */
-    function pushBrowserHistory() {
-        const url = buildBrowserUrl();
-        history.pushState({ ...state }, '', url);
-    }
-
-    /**
-     * Builds the browser URL of the current filters on the given page (default: the current one).
-     * Uses query parameters only (no page in path): the home page reads ?page=N.
-     */
-    function buildBrowserUrl(page = state.page) {
+    function buildBrowserUrl() {
         const params = new URLSearchParams();
         if (state.type && state.type !== 'Www') params.set('type', state.type.toLowerCase());
         if (state.search) params.set('search', state.search);
@@ -648,7 +360,7 @@
         if (state.tagId) params.set('tag', state.tagId);
         if (state.sort && state.sort !== 'PublicationDate') params.set('sort', state.sort);
         if (state.dir && state.dir !== 'Desc') params.set('dir', state.dir);
-        if (page > 1) params.set('page', page);
+        if (state.page > 1) params.set('page', state.page);
 
         const queryString = params.toString();
         return '/' + (queryString ? '?' + queryString : '');
@@ -703,16 +415,17 @@
     }
 
     /**
-     * Shows error state.
+     * Shows error state, with a link to the address that failed to load.
      */
-    function showErrorState() {
+    function showErrorState(url) {
         const section = document.getElementById('packages-section');
         if (section) {
             section.innerHTML = `
                 <div class="alert alert-danger">
-                    Помилка завантаження пакетів. <a href="#" onclick="location.reload()">Спробуйте оновити сторінку</a>.
+                    Помилка завантаження пакетів. <a href="/">Спробуйте оновити сторінку</a>.
                 </div>
             `;
+            section.querySelector('a').href = url;
         }
     }
 
@@ -776,13 +489,10 @@
      * (preventDefault + stopPropagation) so they can act instead of navigating there:
      *   - tag badges filter the package list by that tag;
      *   - the stats icon opens the package's results page.
+     * The handler is on #package-list, which stays when its content is replaced.
      */
     function setupPackageCardClicks() {
-        const container = document.getElementById('packages-container') || document.getElementById('packages-section');
-        if (!container || container._hfPackageCardInit) return;
-        container._hfPackageCardInit = true;
-
-        container.addEventListener('click', function (e) {
+        document.getElementById('package-list').addEventListener('click', function (e) {
             const statsEl = e.target.closest('.package-stats-link[data-package-id]');
             if (statsEl) {
                 e.preventDefault();
@@ -814,8 +524,7 @@
      */
     function setupTagButtons() {
         const section = document.getElementById('popular-tags-section');
-        if (!section || section._hfTagInit) return;
-        section._hfTagInit = true;
+        if (!section) return;
 
         section.addEventListener('click', function (e) {
             const tagBtn = e.target.closest('.tag-filter-btn');
@@ -894,8 +603,7 @@
      */
     function setupTagExpandButton() {
         const section = document.getElementById('popular-tags-section');
-        if (!section || section._hfExpandInit) return;
-        section._hfExpandInit = true;
+        if (!section) return;
 
         section.addEventListener('click', function (e) {
             const expandBtn = e.target.closest('#tag-expand-btn');
@@ -963,13 +671,13 @@
     }
 
     /**
-     * Escapes HTML to prevent XSS.
+     * Escapes a text for HTML, inside a quoted attribute too.
      */
     function escapeHtml(text) {
         if (!text) return '';
         const div = document.createElement('div');
         div.textContent = text;
-        return div.innerHTML;
+        return div.innerHTML.replace(/"/g, '&quot;');
     }
 
     // Initialize on DOM ready or immediately if already loaded

@@ -1,21 +1,12 @@
-using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
-using QuestionsHub.Blazor.Controllers.Api.Manage;
 using QuestionsHub.Blazor.Data;
 using QuestionsHub.Blazor.Domain;
-using QuestionsHub.Blazor.Infrastructure.RateLimiting;
 using QuestionsHub.Blazor.Infrastructure.Results;
 
 namespace QuestionsHub.Blazor.Infrastructure.AgentApi;
-
-/// <summary>An agent results call failed; <see cref="StatusCode"/> is the HTTP status the REST API answers with.</summary>
-public sealed class AgentResultsException(int statusCode, string message) : Exception(message)
-{
-    public int StatusCode { get; } = statusCode;
-}
 
 /// <summary>
 /// Tournament-results sources through the agent API, shared by the REST controller and the MCP tools:
@@ -26,7 +17,7 @@ public sealed class AgentResultsException(int statusCode, string message) : Exce
 public sealed partial class AgentResultsService(
     IDbContextFactory<QuestionsHubDbContext> contextFactory,
     PackageResultsService results,
-    ClientRateLimiter rateLimiter,
+    AgentWriteGuard guard,
     ILogger<AgentResultsService> logger)
 {
     /// <summary>Sources of the package, oldest first.</summary>
@@ -60,7 +51,7 @@ public sealed partial class AgentResultsService(
         }
         catch (ResultsLoadException ex)
         {
-            throw new AgentResultsException(422, ex.Message);
+            throw new AgentApiException(422, ex.Message);
         }
     }
 
@@ -81,7 +72,7 @@ public sealed partial class AgentResultsService(
         }
         catch (ResultsLoadException ex)
         {
-            throw new AgentResultsException(422, ex.Message);
+            throw new AgentApiException(422, ex.Message);
         }
     }
 
@@ -100,7 +91,7 @@ public sealed partial class AgentResultsService(
         }
         catch (ResultsLoadException ex)
         {
-            throw new AgentResultsException(422, ex.Message);
+            throw new AgentApiException(422, ex.Message);
         }
     }
 
@@ -118,7 +109,7 @@ public sealed partial class AgentResultsService(
         }
         catch (ResultsLoadException ex)
         {
-            throw new AgentResultsException(422, ex.Message);
+            throw new AgentApiException(422, ex.Message);
         }
     }
 
@@ -137,7 +128,7 @@ public sealed partial class AgentResultsService(
         await using var db = await contextFactory.CreateDbContextAsync(ct);
         var package = await db.Packages.AsNoTracking().FirstOrDefaultAsync(p => p.Id == packageId, ct);
         if (package == null || !agent.CanEditAsAgent(package))
-            throw new AgentResultsException(404, "Package not found.");
+            throw new AgentApiException(404, "Package not found.");
     }
 
     private async Task CheckSource(ClaimsPrincipal agent, int packageId, int sourceId, CancellationToken ct, bool uploadOnly = false)
@@ -146,17 +137,13 @@ public sealed partial class AgentResultsService(
         await using var db = await contextFactory.CreateDbContextAsync(ct);
         if (!await db.ResultsSources.AnyAsync(s => s.Id == sourceId && s.PackageId == packageId
                                                    && (!uploadOnly || s.Platform == ResultsPlatform.Upload), ct))
-            throw new AgentResultsException(404, "Results source not found.");
+            throw new AgentApiException(404, "Results source not found.");
     }
 
     private void TakeWritePermit(ClaimsPrincipal agent)
     {
-        if (agent.FindFirst(AgentClaims.Scope)?.Value != nameof(TokenScope.ReadWrite))
-            throw new AgentResultsException(403, "The token's scope does not allow changes (read-only token).");
-        var tokenId = agent.GetTokenId() ?? throw new InvalidOperationException("Results writes require a personal access token.");
-        using var lease = rateLimiter.Acquire(RateLimitBudgets.AgentWrite, tokenId.ToString(CultureInfo.InvariantCulture));
-        if (!lease.IsAcquired)
-            throw new AgentResultsException(429, "Results rate limit exceeded. Please retry later.");
+        AgentWriteGuard.RequireWriteScope(agent);
+        guard.ChargeWrite(agent, "Results");
     }
 
     private static ManageResultsSourceDto Map(ResultsSource source) => Map(new ResultsSourceInfo(

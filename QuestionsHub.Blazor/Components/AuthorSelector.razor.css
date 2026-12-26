@@ -8,10 +8,6 @@
     padding: 0.35em 0.5em;
 }
 
-.author-selector .badge a {
-    color: inherit;
-}
-
 .author-selector .badge .btn-close {
     padding: 0;
     margin: 0;

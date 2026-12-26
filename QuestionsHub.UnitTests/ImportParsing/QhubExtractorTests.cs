@@ -173,7 +173,7 @@ public class QhubExtractorTests : IDisposable
     }
 
     /// <summary>A fake HTTP handler that returns configured responses.</summary>
-    private class FakeHttpHandler : HttpMessageHandler
+    private sealed class FakeHttpHandler : HttpMessageHandler
     {
         private readonly Dictionary<string, (HttpStatusCode Status, byte[] Content, string ContentType)> _responses = new();
         private readonly HttpStatusCode _defaultStatus = HttpStatusCode.NotFound;

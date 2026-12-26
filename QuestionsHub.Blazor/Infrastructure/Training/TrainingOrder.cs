@@ -16,17 +16,16 @@ public sealed record TrainingQuestion(int QuestionId, string Number, int TourId,
 public static class TrainingOrder
 {
     /// <summary>
-    /// The package page's order: ЩДК tours in display order (warm-up first, shoot-out last), Своя гра themes by
-    /// OrderIndex (only <see cref="IsPlayableTheme">playable themes</see>); within a tour, questions by OrderIndex —
-    /// or, in a tour with blocks, block by block and then the questions outside any block.
+    /// The package page's order (<see cref="TourOrdering"/>): tours by position (ЩДК: warm-up first, shoot-out last; Своя гра:
+    /// only <see cref="IsPlayableTheme">playable themes</see>), then the questions of a tour, block by block.
     /// </summary>
     /// <param name="tours">The package's tours with their blocks (Id, OrderIndex) and questions (Id, Number, OrderIndex, BlockId).</param>
     public static List<TrainingQuestion> Build(PackageType type, IEnumerable<Tour> tours)
     {
         var result = new List<TrainingQuestion>();
-        foreach (var tour in TourOrdering.ForDisplay(tours, type))
+        foreach (var tour in TourOrdering.InOrder(tours))
         {
-            var questions = InPageOrder(tour);
+            var questions = TourOrdering.QuestionsInOrder(tour);
             if (type == PackageType.Shvager)
             {
                 if (!IsPlayableTheme(questions.Select(q => q.Number)))
@@ -52,23 +51,6 @@ public static class TrainingOrder
     {
         var values = questionValues.ToList();
         return values.Count > 0 && !ShvagerValues.IsReserveTheme(values) && values.All(v => Value(v) > 0);
-    }
-
-    /// <summary>Same as the package page: blocks by OrderIndex with their questions, then the questions outside any block.</summary>
-    private static List<Question> InPageOrder(Tour tour)
-    {
-        if (tour.Blocks.Count == 0)
-            return tour.Questions.OrderBy(q => q.OrderIndex).ToList();
-
-        var blockOrder = tour.Blocks.ToDictionary(b => b.Id, b => b.OrderIndex);
-        int? BlockPosition(Question q) =>
-            q.BlockId is { } blockId && blockOrder.TryGetValue(blockId, out var position) ? position : null;
-
-        return tour.Questions
-            .OrderBy(q => BlockPosition(q) == null)
-            .ThenBy(q => BlockPosition(q) ?? 0)
-            .ThenBy(q => q.OrderIndex)
-            .ToList();
     }
 
     private static int Value(string number) =>

@@ -57,11 +57,6 @@ public class PackageImportJob
     /// <summary>Size of input file in bytes.</summary>
     public long InputFileSizeBytes { get; set; }
 
-    // Processing artifacts
-
-    /// <summary>Path to converted DOCX file (if DOC was converted).</summary>
-    public string? ConvertedFilePath { get; set; }
-
     // Result
 
     /// <summary>ID of created package (null until import succeeds).</summary>

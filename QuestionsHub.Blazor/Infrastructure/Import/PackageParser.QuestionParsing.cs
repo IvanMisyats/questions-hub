@@ -83,6 +83,7 @@ public partial class PackageParser
         EnsureDefaultTourExists(ctx);
 
         ctx.CurrentQuestion = new QuestionDto { Number = questionNumber };
+        ctx.MayStillBePackageHeader = false;
         ctx.CurrentSection = ParserSection.QuestionText;
         ctx.QuestionCreatedInCurrentBlock = true;
 

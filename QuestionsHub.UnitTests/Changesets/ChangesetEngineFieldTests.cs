@@ -410,7 +410,7 @@ public class ChangesetEngineFieldTests : ChangesetTestBase
         question.OrderIndex.Should().Be(1);
         changes.Should().NotContain(c => c.Field == "numberingMode", "the mode did not change");
         changes.Should().Contain(c => c.Id == ids.Q2 && c.Field == "number" && c.OperationIndex == null);
-        changes.Should().Contain(c => c.Id == ids.Q2 && c.Field == "orderIndex"
+        changes.Should().Contain(c => c.Id == ids.Q2 && c.Field == "orderIndex" && c.OperationIndex == null
             && c.Before!.GetValue<int>() == 2 && c.After!.GetValue<int>() == 1);
     }
 
@@ -508,34 +508,6 @@ public class ChangesetEngineFieldTests : ChangesetTestBase
     #endregion
 
     #region Dry run
-
-    [Fact]
-    public async Task WithoutSave_NothingIsPersisted_NotEvenNewAuthorsOrTags()
-    {
-        var ids = await SeedWww();
-        using var countContext = DbFactory.CreateDbContext();
-        var authorsBefore = await countContext.Authors.CountAsync();
-
-        using (var session = await Open(ids.PackageId))
-        {
-            await Apply(session, $$"""
-                [ { "op": "updateQuestion", "questionId": {{ids.Q1}}, "set": { "text": "Змінено" } },
-                  { "op": "setQuestionAuthors", "questionId": {{ids.Q1}}, "authors": [ { "firstName": "Тимчасовий", "lastName": "Автор" } ] },
-                  { "op": "setTags", "tags": [ "тимчасовий" ] },
-                  { "op": "setNumberingMode", "mode": "perTour" } ]
-                """);
-            session.Engine.Changes.Should().NotBeEmpty();
-
-            var dtos = ChangeFormatter.ToDtos(session.Engine.Changes, session.Package, session.Context);
-            dtos.Single(c => c.Field == "authors").After!.AsArray().Single()!["id"].Should().BeNull("not saved, no id yet");
-        }
-
-        (await LoadQuestion(ids.Q1)).Text.Should().Be("Перше");
-        using var check = DbFactory.CreateDbContext();
-        (await check.Authors.CountAsync()).Should().Be(authorsBefore);
-        (await check.Tags.AnyAsync()).Should().BeFalse();
-        (await check.Packages.SingleAsync(p => p.Id == ids.PackageId)).NumberingMode.Should().Be(QuestionNumberingMode.Global);
-    }
 
     #endregion
 }

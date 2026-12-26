@@ -18,7 +18,7 @@ Use a small console app that references the Blazor project, so the conversion ru
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="<EF Core version in Directory.Packages.props>" />
     <ProjectReference Include="<repo>\QuestionsHub.Blazor\QuestionsHub.Blazor.csproj" />
   </ItemGroup>
 </Project>
@@ -32,7 +32,7 @@ Keep the working copy outside the repo, next to the converted files and their `R
 | `parse-txt <in.txt> <out.json>` | One `DocBlock` per line → `ShvagerParser` |
 | `merge <spec.json> <out.qhub>` | Parses several DOCX files in order, renumbers themes 1..N and writes one `.qhub`. The spec is `{title, preamble, editors[], docx[]}` |
 | `verify <report.json> <f.qhub>…` | `QhubExtractor.Extract` on each file and reports warnings |
-| `dbimport <f.qhub>…` | Extractor → `PackageDbImporter` into an in-memory DB, which catches DB-stage failures that `verify` can't |
+| `dbimport <f.qhub>…` | Extractor → `PackageDbImporter` into an in-memory DB, which catches failures that `verify` can't, but no broken constraints: a name longer than its column fails only on the site |
 
 Mechanics that aren't obvious:
 
@@ -45,12 +45,14 @@ Mechanics that aren't obvious:
   `gameType` "shvager" (null for Що?Де?Коли?), `numberingMode` null when Global, and empty strings collapsed to null.
 - **Pack only the assets that `package.json` references.** The parser drops images it can't
   attach, and those would otherwise be packed as dead weight. Extracted asset file names are
-  content-hashed, so regenerating a package is deterministic. `QhubExtractor` rejects a
-  per-entry compression ratio above 100 and more than 500 MB decompressed in total. Upload cap: 50 MB.
+  random and differ on every run: to compare two builds of a package, compare the content of the
+  files, not their names. `QhubExtractor` rejects a per-entry compression ratio above 100 and more
+  than 500 MB decompressed in total. Upload cap: 50 MB.
 - **In-memory `dbimport`**: subclass `QuestionsHubDbContext` and `Ignore` `Question.SearchVector`
   and `Question.SearchTextNorm`, because those are Postgres FTS columns.
   `.ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning))`, and give each
-  run a fresh `InMemoryDatabaseRoot`.
+  run a fresh `InMemoryDatabaseRoot`. The importer's second context (`IDbContextFactory`) must use the same root. No test
+  covers this use: the app isn't written for that provider, so the import may one day use a query that it can't run.
 
 ## Layouts the parser does not read: normalize first
 

@@ -1,4 +1,4 @@
-﻿using System.Security.Claims;
+using System.Security.Claims;
 using QuestionsHub.Blazor.Domain;
 using QuestionsHub.Blazor.Infrastructure.Auth;
 
@@ -6,7 +6,7 @@ namespace QuestionsHub.Blazor.Controllers;
 
 /// <summary>
 /// Extension methods for ClaimsPrincipal to handle user identity and package access control.
-/// Uses PackageAccessContext internally for consistent access control logic.
+/// The rules themselves are in <see cref="PackageAccessContext"/>.
 /// </summary>
 public static class ClaimsPrincipalExtensions
 {
@@ -38,23 +38,10 @@ public static class ClaimsPrincipalExtensions
         }
 
         /// <summary>
-        /// Checks if the user can access the specified package for editing.
-        /// Uses the same logic as PackageAccessContext for consistency.
-        /// Admins can access all packages, Editors can access their own packages.
+        /// <see cref="PackageAccessContext.CanEditPackage"/> for the user of a request. The export and the agent API ask it as
+        /// well: they give out the whole package.
         /// </summary>
-        public bool CanAccessPackage(Package package)
-        {
-            var context = user.ToAccessContext();
-
-            // For edit operations: must be admin or owner with editor role
-            if (context.IsAdmin)
-                return true;
-
-            if (context.IsEditor && package.OwnerId == context.UserId)
-                return true;
-
-            return false;
-        }
+        public bool CanEditPackage(Package package) => user.ToAccessContext().CanEditPackage(package);
     }
 }
 

@@ -106,9 +106,11 @@ public class PersonalAccessTokenService(
 
         if (packageIds != null)
         {
-            var isAdmin = roles.Contains("Admin");
+            var access = new PackageAccessContext(
+                roles.Contains("Admin"), roles.Contains("Editor"), user.EmailConfirmed, userId);
             var allowed = await context.Packages
-                .Where(p => packageIds.Contains(p.Id) && (isAdmin || p.OwnerId == userId))
+                .Where(p => packageIds.Contains(p.Id))
+                .Where(access.GetEditFilter())
                 .Select(p => p.Id)
                 .ToListAsync();
 

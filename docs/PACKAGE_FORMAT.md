@@ -106,7 +106,7 @@ When all media is available via external URLs, the `assets/` folder can be omitt
 
 **Stages** (Своя гра): `stage` on a theme starts a stage («Етап 1», «Фінал») that lasts until the next theme with a `stage`, or the end of the package. Leave it out on the other themes and in packages without stages. In a ЩДК package it is ignored with a warning; a name over 100 characters is cut with a warning.
 
-**Ordering**: Tours are ordered by their position in the `tours` array (index 0 = first tour). No explicit `orderIndex` field is needed — array position is the source of truth.
+**Ordering**: The export writes the tours in their order on the site. No explicit `orderIndex` field is needed. The import keeps the order of the array for Своя гра; ЩДК tours it places by `number`, with the warmup first and the shootout last, so the array should follow the numbers. Tours with the same number keep the order of the array.
 
 **Warmup**: At most one tour may have `"isWarmup": true`. If present, it should be the first element in the array.
 
@@ -184,8 +184,8 @@ If both local and URL variants are provided for the same slot, the local file ta
 | `numberingMode` | string | — | `"Global"`, `"PerTour"`, or `"Manual"`. Default: importer decides |
 | `sharedEditors` | boolean | — | `true` = editors at package level; `false` (default) = per-tour |
 | `editors` | person[] | — | Package-level editors. Meaningful when `sharedEditors=true` |
-| `tags` | string[] | — | Tag labels (e.g., `["2025", "ЛУК"]`) |
-| `tours` | Tour[] | ✅ | Array of tours, ordered by display order |
+| `tags` | string[] | — | Tag labels (e.g., `["2025", "ЛУК"]`), at most 100 characters each: a longer one is skipped with a warning |
+| `tours` | Tour[] | ✅ | Array of tours, in their order on the site |
 
 ### Tour Fields
 

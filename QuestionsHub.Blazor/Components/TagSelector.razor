@@ -3,93 +3,71 @@
 
 @inject TagService TagService
 
-<div class="tag-selector @(_isReadOnly ? "readonly" : "")">
-    @if (_isReadOnly)
-    {
-        @* Read-only mode: just show tag badges *@
-        <div class="d-flex flex-wrap gap-1">
+<div class="tag-selector">
+    @* Tags + input in same container, using Bootstrap dropdown *@
+    <div class="dropdown" @onfocusout="OnDropdownFocusOut" @onfocusin="OnDropdownFocusIn">
+        <div class="form-control tag-input-container d-flex flex-wrap align-items-center gap-1 p-1"
+             style="min-height: 38px; cursor: text;"
+             @onclick="FocusInput">
             @foreach (var tag in SelectedTags)
             {
-                <span class="badge rounded-pill bg-primary text-white tag-badge">@tag.Name</span>
+                <span class="badge rounded-pill bg-primary text-white tag-badge d-flex align-items-center">
+                    @tag.Name
+                    <button type="button" class="btn-close btn-close-white ms-1"
+                            style="font-size: 0.6rem;"
+                            @onclick="() => RemoveTag(tag)"
+                            @onclick:preventDefault
+                            @onclick:stopPropagation></button>
+                </span>
+            }
+
+            @if (SelectedTags.Count < MaxTags)
+            {
+                <input type="text"
+                       @ref="_inputRef"
+                       class="tag-input border-0 flex-grow-1"
+                       style="outline: none; min-width: 120px;"
+                       placeholder="@(SelectedTags.Any() ? "" : Placeholder)"
+                       value="@_searchQuery"
+                       @oninput="OnInput"
+                       @onfocus="OnFocus"
+                       @onkeydown="OnKeyDown" />
             }
         </div>
-    }
-    else
-    {
-        @* Edit mode: tags + input in same container, using Bootstrap dropdown *@
-        <div class="dropdown" @onfocusout="OnDropdownFocusOut" @onfocusin="OnDropdownFocusIn">
-            <div class="form-control tag-input-container d-flex flex-wrap align-items-center gap-1 p-1"
-                 style="min-height: 38px; cursor: text;"
-                 @onclick="FocusInput">
-                @foreach (var tag in SelectedTags)
-                {
-                    <span class="badge rounded-pill bg-primary text-white tag-badge d-flex align-items-center">
-                        @tag.Name
-                        <button type="button" class="btn-close btn-close-white ms-1"
-                                style="font-size: 0.6rem;"
-                                @onclick="() => RemoveTag(tag)"
-                                @onclick:preventDefault
-                                @onclick:stopPropagation></button>
+
+        @* Bootstrap dropdown menu *@
+        <ul class="dropdown-menu w-100 @(_showDropdown ? "show" : "")" style="max-height: 250px; overflow-y: auto;">
+            @if (_isSearching)
+            {
+                <li>
+                    <span class="dropdown-item text-muted">
+                        <span class="spinner-border spinner-border-sm me-2"></span>
+                        Пошук...
                     </span>
-                }
-
-                @if (SelectedTags.Count < MaxTags)
+                </li>
+            }
+            else if (_searchResults.Any())
+            {
+                @foreach (var tag in _searchResults)
                 {
-                    <input type="text"
-                           @ref="_inputRef"
-                           class="tag-input border-0 flex-grow-1"
-                           style="outline: none; min-width: 120px;"
-                           placeholder="@(SelectedTags.Any() ? "" : Placeholder)"
-                           value="@_searchQuery"
-                           @oninput="OnInput"
-                           @onfocus="OnFocus"
-                           @onkeydown="OnKeyDown" />
-                }
-            </div>
-
-            @* Bootstrap dropdown menu *@
-            <ul class="dropdown-menu w-100 @(_showDropdown ? "show" : "")" style="max-height: 250px; overflow-y: auto;">
-                @if (_isSearching)
-                {
+                    var isSelected = SelectedTags.Any(t => t.Id == tag.Id);
                     <li>
-                        <span class="dropdown-item text-muted">
-                            <span class="spinner-border spinner-border-sm me-2"></span>
-                            Пошук...
-                        </span>
+                        <button type="button"
+                                class="dropdown-item @(isSelected ? "disabled" : "")"
+                                @onclick="() => SelectTag(tag)"
+                                disabled="@isSelected">
+                            @tag.Name
+                            @if (isSelected)
+                            {
+                                <Icon Name="check" Class="ms-2" />
+                            }
+                        </button>
                     </li>
                 }
-                else if (_searchResults.Any())
-                {
-                    @foreach (var tag in _searchResults)
-                    {
-                        var isSelected = SelectedTags.Any(t => t.Id == tag.Id);
-                        <li>
-                            <button type="button"
-                                    class="dropdown-item @(isSelected ? "disabled" : "")"
-                                    @onclick="() => SelectTag(tag)"
-                                    disabled="@isSelected">
-                                @tag.Name
-                                @if (isSelected)
-                                {
-                                    <Icon Name="check" Class="ms-2" />
-                                }
-                            </button>
-                        </li>
-                    }
 
-                    @if (_canCreateNew)
-                    {
-                        <li><hr class="dropdown-divider" /></li>
-                        <li>
-                            <button type="button" class="dropdown-item text-primary"
-                                    @onclick="CreateAndSelectTag">
-                                Створити «@_searchQuery.Trim()»
-                            </button>
-                        </li>
-                    }
-                }
-                else if (!string.IsNullOrEmpty(_searchQuery))
+                @if (_canCreateNew)
                 {
+                    <li><hr class="dropdown-divider" /></li>
                     <li>
                         <button type="button" class="dropdown-item text-primary"
                                 @onclick="CreateAndSelectTag">
@@ -97,13 +75,22 @@
                         </button>
                     </li>
                 }
-            </ul>
-        </div>
+            }
+            else if (!string.IsNullOrEmpty(_searchQuery))
+            {
+                <li>
+                    <button type="button" class="dropdown-item text-primary"
+                            @onclick="CreateAndSelectTag">
+                        Створити «@_searchQuery.Trim()»
+                    </button>
+                </li>
+            }
+        </ul>
+    </div>
 
-        @if (SelectedTags.Count >= MaxTags)
-        {
-            <small class="text-muted">Максимум @MaxTags тегів</small>
-        }
+    @if (SelectedTags.Count >= MaxTags)
+    {
+        <small class="text-muted">Максимум @MaxTags тегів</small>
     }
 </div>
 
@@ -125,15 +112,11 @@
     public EventCallback<Tag> OnTagRemoved { get; set; }
 
     [Parameter]
-    public bool IsReadOnly { get => _isReadOnly; set => _isReadOnly = value; }
-
-    [Parameter]
     public string Placeholder { get; set; } = "Введіть тег...";
 
     [Parameter]
     public int MaxTags { get; set; } = 20;
 
-    private bool _isReadOnly;
     private string _searchQuery = string.Empty;
     private List<Tag> _searchResults = [];
     private bool _showDropdown;

@@ -14,6 +14,7 @@ public partial class PackageParser
     private static void FinalizeParsingResult(ParserContext ctx)
     {
         SaveCurrentQuestion(ctx);
+        CheckCurrentTourHasQuestions(ctx);
 
         if (ctx.Result.Tours.Count == 0 && ctx.HeaderBlocks.Count > 0)
             ParsePackageHeader(ctx.HeaderBlocks, ctx.Result);
@@ -52,6 +53,38 @@ public partial class PackageParser
         {
             ctx.CurrentTour.Questions.Add(ctx.CurrentQuestion);
         }
+    }
+
+    /// <summary>
+    /// Warns about a tour that ends without a question. Usually the number of its first question is in a form that
+    /// the parser doesn't know, so the text has no field to go to: it is kept in the preamble of the tour. Its pictures
+    /// are dropped: they would go to the first question of the next tour.
+    /// </summary>
+    private static void CheckCurrentTourHasQuestions(ParserContext ctx)
+    {
+        if (ctx.CurrentTour is { TotalQuestions: 0 } tour)
+        {
+            var name = tour.Type switch
+            {
+                TourType.Warmup => "Розминка",
+                TourType.Shootout => "Перестрілка",
+                _ => $"Тур {ImportDiagnostics.Label(tour.Number)}"
+            };
+
+            if (ctx.LinesWithoutQuestion.Count > 0)
+            {
+                var text = TextNormalizer.NormalizeApostrophes(string.Join("\n", ctx.LinesWithoutQuestion))!;
+                tour.Preamble = AppendText(tour.Preamble, text);
+            }
+
+            var warning = $"{name}: запитань не знайдено — перевірте, як у документі записано їхні номери; текст туру, якщо він є, залишено в преамбулі";
+            if (ctx.PendingAssets.Count > 0)
+                warning += $"; зображень пропущено: {ctx.PendingAssets.Count}";
+            ctx.Result.Warnings.Add(warning);
+            ctx.PendingAssets.Clear();
+        }
+
+        ctx.LinesWithoutQuestion.Clear();
     }
 
     /// <summary>

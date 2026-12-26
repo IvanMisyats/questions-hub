@@ -41,25 +41,14 @@ public sealed class ManageMediaController(AgentMediaService media) : ControllerB
     [RequestSizeLimit(MaxBodyBytes)]
     // No action parameters, not even the route ids or a CancellationToken: binding any of them would create MVC's
     // form value providers, which read the whole multipart body before the service's checks.
-    public async Task<IActionResult> Upload()
+    public Task<IActionResult> Upload() => this.Respond(async () =>
     {
         var packageId = RouteInt("packageId");
         var questionId = RouteInt("questionId");
         var target = (string)RouteData.Values["target"]!;
 
-        try
-        {
-            return Ok(await media.Upload(User, packageId, questionId, target, ReadUpload, HttpContext.RequestAborted));
-        }
-        catch (AgentMediaException ex)
-        {
-            if (ex.RetryAfterSeconds is { } seconds)
-                Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
-            return ex.OperationIndex is { } operationIndex
-                ? StatusCode(ex.StatusCode, new { error = ex.Message, operationIndex })
-                : StatusCode(ex.StatusCode, new { error = ex.Message });
-        }
-    }
+        return Ok(await media.Upload(User, packageId, questionId, target, ReadUpload, HttpContext.RequestAborted));
+    });
 
     // The :int route constraints guarantee the values parse with the styles they use (surrounding whitespace allowed).
     private int RouteInt(string name) =>
@@ -71,11 +60,11 @@ public sealed class ManageMediaController(AgentMediaService media) : ControllerB
             throw new BadHttpRequestException("Request body is too large.", StatusCodes.Status413PayloadTooLarge);
         if (!MediaTypeHeaderValue.TryParse(Request.ContentType, out var contentType)
             || !contentType.MediaType.Equals("multipart/form-data", StringComparison.OrdinalIgnoreCase))
-            throw new AgentMediaException(400, "Expected multipart/form-data.");
+            throw new AgentApiException(400, "Expected multipart/form-data.");
 
         var boundary = HeaderUtilities.RemoveQuotes(contentType.Boundary).Value;
         if (string.IsNullOrWhiteSpace(boundary) || boundary.Length > MaxBoundaryLength)
-            throw new AgentMediaException(400, "Malformed multipart form.");
+            throw new AgentApiException(400, "Malformed multipart form.");
 
         // Parsed section by section instead of with ReadFormAsync, which buffers a text part of any size
         // (FormOptions.ValueLengthLimit covers url-encoded forms only). The body is buffered as ReadFormAsync does
@@ -93,7 +82,7 @@ public sealed class ManageMediaController(AgentMediaService media) : ControllerB
                 {
                     var part = new FileMultipartSection(section, disposition);
                     if (part.Name != "file" || file != null)
-                        throw new AgentMediaException(400, FormShapeError);
+                        throw new AgentApiException(400, FormShapeError);
                     await section.Body.DrainAsync(ct);
                     file = new FormFile(Request.Body, section.BaseStreamOffset!.Value, section.Body.Length, part.Name, part.FileName);
                 }
@@ -105,11 +94,11 @@ public sealed class ManageMediaController(AgentMediaService media) : ControllerB
                     else if (string.Equals(name, "summary", StringComparison.OrdinalIgnoreCase) && summary == null)
                         summary = await ReadField(section, ct);
                     else
-                        throw new AgentMediaException(400, FormShapeError);
+                        throw new AgentApiException(400, FormShapeError);
                 }
                 else
                 {
-                    throw new AgentMediaException(400, FormShapeError);
+                    throw new AgentApiException(400, FormShapeError);
                 }
             }
         }
@@ -119,11 +108,11 @@ public sealed class ManageMediaController(AgentMediaService media) : ControllerB
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or BadHttpRequestException)
         {
-            throw new AgentMediaException(400, "Malformed multipart form.");
+            throw new AgentApiException(400, "Malformed multipart form.");
         }
 
         if (file == null)
-            throw new AgentMediaException(400, FormShapeError);
+            throw new AgentApiException(400, FormShapeError);
         return new AgentMediaUpload(file.FileName, file.Length, file.OpenReadStream, expectedVersion, summary);
     }
 
@@ -134,7 +123,7 @@ public sealed class ManageMediaController(AgentMediaService media) : ControllerB
         var buffer = new char[MaxFieldLength + 1];
         var length = await text.ReadBlockAsync(buffer.AsMemory(), ct);
         if (length > MaxFieldLength)
-            throw new AgentMediaException(400, $"The 'expectedVersion' and 'summary' fields are limited to {MaxFieldLength} characters.");
+            throw new AgentApiException(400, $"The 'expectedVersion' and 'summary' fields are limited to {MaxFieldLength} characters.");
         return new string(buffer, 0, length);
     }
 }

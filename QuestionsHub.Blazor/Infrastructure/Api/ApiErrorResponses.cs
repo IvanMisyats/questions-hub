@@ -42,11 +42,14 @@ public static class ApiErrorResponses
                 if (!IsJsonApi(context.HttpContext))
                     return fallback(context);
 
+                // An empty body has errors under two keys: "" from the reader and the name of the parameter, which is "body"
+                // as well. Grouped, so that both stand under the one key.
                 var details = context.ModelState
                     .Where(entry => entry.Value is { Errors.Count: > 0 })
-                    .ToDictionary(
+                    .GroupBy(
                         entry => string.IsNullOrEmpty(entry.Key) ? "body" : entry.Key,
-                        entry => entry.Value!.Errors.Select(e => string.IsNullOrEmpty(e.ErrorMessage) ? "Invalid value." : e.ErrorMessage).ToArray());
+                        entry => entry.Value!.Errors.Select(e => string.IsNullOrEmpty(e.ErrorMessage) ? "Invalid value." : e.ErrorMessage))
+                    .ToDictionary(errors => errors.Key, errors => errors.SelectMany(messages => messages).ToArray());
                 var summary = string.Join("; ", details.Select(d => $"{d.Key}: {d.Value[0]}"));
 
                 return new BadRequestObjectResult(new { error = $"Invalid request — {summary}", details });

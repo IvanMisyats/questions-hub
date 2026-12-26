@@ -1,0 +1,180 @@
+@inherits EditorPart
+
+@inject PackageManagementService PackageManagement
+@inject PackageStructureService Structure
+@inject AuthorService Authors
+@inject TagService Tags
+
+@* The card «Інформація про пакет»: the package's own fields, and its publication in the footer. *@
+
+<div class="card mb-4">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <h5 class="mb-0">Інформація про пакет</h5>
+        <div class="d-flex gap-2">
+            <PackageTypeBadge Type="Package.Type" />
+            <span class="badge @GetStatusBadgeClass(Package.Status)">@GetStatusDisplayName(Package.Status)</span>
+        </div>
+    </div>
+    <div class="card-body">
+        <div class="row g-3">
+            <div class="col-md-8">
+                <label for="packageTitle" class="form-label">Назва пакету</label>
+                <input type="text" class="form-control" id="packageTitle"
+                       @bind="Package.Title" @onblur="Session.SaveCard" />
+            </div>
+            <div class="col-md-2">
+                <label for="packagePlayedFrom" class="form-label">Початок</label>
+                <input type="date" class="form-control" id="packagePlayedFrom" lang="uk"
+                       value="@(Package.PlayedFrom?.ToString("yyyy-MM-dd"))"
+                       @onchange="e => Package.PlayedFrom = DateOf(e)" @onblur="Session.SaveCard" />
+            </div>
+            <div class="col-md-2">
+                <label for="packagePlayedTo" class="form-label">Завершення</label>
+                <input type="date" class="form-control" id="packagePlayedTo" lang="uk"
+                       min="@(Package.PlayedFrom?.ToString("yyyy-MM-dd"))"
+                       value="@(Package.PlayedTo?.ToString("yyyy-MM-dd"))"
+                       onfocus="prefillDateFrom('packagePlayedTo','packagePlayedFrom')"
+                       @onchange="e => Package.PlayedTo = DateOf(e)" @onblur="Session.SaveCard" />
+            </div>
+            <div class="col-12">
+                <label for="packageDescription" class="form-label">Опис</label>
+                <textarea class="form-control auto-expand" id="packageDescription"
+                          @bind="Package.Description" @onblur="Session.SaveCard"></textarea>
+            </div>
+            <div class="col-12">
+                <label for="packagePreamble" class="form-label">Преамбула</label>
+                <textarea class="form-control auto-expand" id="packagePreamble"
+                          @bind="Package.Preamble" @onblur="Session.SaveCard"
+                          placeholder="Інформація від редактора, подяки тестерам тощо"></textarea>
+            </div>
+            <div class="col-md-4">
+                <label for="packageAccessLevel" class="form-label">Доступ</label>
+                <select class="form-select" id="packageAccessLevel"
+                        @bind="Package.AccessLevel" @onblur="Session.SaveCard">
+                    <option value="@PackageAccessLevel.All">Всі</option>
+                    <option value="@PackageAccessLevel.RegisteredOnly">Зареєстровані користувачі</option>
+                    <option value="@PackageAccessLevel.EditorsOnly">Лише редактори</option>
+                </select>
+            </div>
+            @if (!Session.IsShvager)
+            {
+                <div class="col-md-4">
+                    <label for="packageNumberingMode" class="form-label">Нумерація запитань</label>
+                    <select @key="Session.SelectsKey" class="form-select" id="packageNumberingMode"
+                            value="@Package.NumberingMode"
+                            @onchange="SetNumberingMode">
+                        <option value="@QuestionNumberingMode.Global">Наскрізна</option>
+                        <option value="@QuestionNumberingMode.PerTour">Потурова</option>
+                        <option value="@QuestionNumberingMode.Manual">Ручна</option>
+                    </select>
+                </div>
+            }
+            @if (Package.SharedEditors)
+            {
+                <div class="col-12">
+                    <label class="form-label">Редактори пакету</label>
+                    <AuthorSelector SelectedAuthors="Package.PackageEditors"
+                                    OnSelectionChanged="SaveEditors"
+                                    OnAuthorRemoved="author => Authors.TryDeleteAuthorIfOrphaned(author.Id)"
+                                    Placeholder="Введіть прізвище редактора..." />
+                </div>
+            }
+            else if (Package.Editors.Any())
+            {
+                <div class="col-12">
+                    <label class="form-label">Редактори пакету</label>
+                    <div class="text-muted small">
+                        @string.Join(", ", Package.Editors.Select(e => e.FullName))
+                        <span class="text-muted ms-2">(визначаються з @(Session.IsShvager ? "тем" : "турів"))</span>
+                    </div>
+                </div>
+            }
+            <div class="col-12">
+                <div class="form-check">
+                    <input type="checkbox" class="form-check-input" id="sharedEditors"
+                           checked="@Package.SharedEditors"
+                           @onchange="SetSharedEditors" />
+                    <label class="form-check-label" for="sharedEditors">
+                        Спільні редактори для всіх @(Session.IsShvager ? "тем" : "турів")
+                    </label>
+                </div>
+            </div>
+            <div class="col-12">
+                <label class="form-label">Теги</label>
+                <TagSelector SelectedTags="Package.Tags"
+                             OnSelectionChanged="SaveTags"
+                             OnTagRemoved="tag => Tags.TryDeleteIfOrphaned(tag.Id)" />
+            </div>
+        </div>
+    </div>
+
+    <PackagePublication Session="Session" />
+</div>
+
+@code {
+    private Package Package => Session.Package;
+
+    private static DateOnly? DateOf(ChangeEventArgs e) => DateOnly.TryParse(e.Value?.ToString(), out var date) ? date : null;
+
+    private async Task SetNumberingMode(ChangeEventArgs e)
+    {
+        if (!Enum.TryParse<QuestionNumberingMode>(e.Value?.ToString(), out var mode)) return;
+
+        await Session.ChangeStructure("Зміна режиму нумерації...", "Режим нумерації змінено", packageId => Structure.SetNumberingMode(packageId, mode));
+    }
+
+    private async Task SetSharedEditors(ChangeEventArgs e)
+    {
+        var shared = (bool)(e.Value ?? false);
+        Package.SharedEditors = shared;
+        Session.ShowProgress("Збереження...");
+
+        var result = await PackageManagement.SetSharedEditors(Package.Id, shared);
+        if (result.Success)
+        {
+            Package.PackageEditors.Clear();
+            Package.PackageEditors.AddRange(result.PackageEditors);
+        }
+        else
+        {
+            Package.SharedEditors = !shared;
+        }
+
+        Session.ShowSaved(result.Success, result.ErrorMessage);
+    }
+
+    private async Task SaveEditors()
+    {
+        Session.ShowProgress("Збереження редакторів...");
+
+        var editors = Package.PackageEditors.ToList();
+        var result = await PackageManagement.SetPackageEditors(Package.Id, [.. editors.Select(a => a.Id)]);
+        Session.ShowAuthors(Package.Tours.SelectMany(t => t.Questions), result.FilledQuestionIds, editors);
+
+        Session.ShowSaved(result.Success, result.ErrorMessage);
+    }
+
+    private async Task SaveTags()
+    {
+        Session.ShowProgress("Збереження тегів...");
+
+        var result = await PackageManagement.SetTags(Package.Id, [.. Package.Tags.Select(t => t.Id)]);
+        Session.ShowSaved(result.Success, result.ErrorMessage);
+    }
+
+    private static string GetStatusBadgeClass(PackageStatus status) => status switch
+    {
+        PackageStatus.Draft => "bg-secondary",
+        PackageStatus.Published => "bg-success",
+        PackageStatus.Archived => "bg-warning text-dark",
+        _ => "bg-secondary"
+    };
+
+    private static string GetStatusDisplayName(PackageStatus status) => status switch
+    {
+        PackageStatus.Draft => "Чернетка",
+        PackageStatus.Published => "Опубліковано",
+        PackageStatus.Archived => "Архів",
+        _ => "Невідомо"
+    };
+}

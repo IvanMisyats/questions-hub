@@ -7,7 +7,7 @@ namespace QuestionsHub.Blazor.Infrastructure.RateLimiting;
 /// Per-principal request budgets (layer 2). Partition keys are ids of already validated principals
 /// (API client id, token id), so attackers cannot mint fresh partitions with made-up credentials —
 /// that traffic is bounded by the per-IP policies that run before authentication.
-/// Shared by the HTTP middleware and services (e.g. the changeset engine enforces <c>agent.write</c>
+/// Shared by the HTTP middleware and services (e.g. <see cref="AgentApi.AgentWriteGuard"/> charges <c>agent.write</c>
 /// for both REST and MCP).
 /// </summary>
 public sealed class ClientRateLimiter : IDisposable

@@ -129,8 +129,7 @@ The feature must not slow existing pages down.
 - *(Superseded 2026-11: `EditorProfile` is static SSR now; "show more" reloads the page, so hearts are re-read
   with it.)* `EditorProfile` was InteractiveServer: Blazor diffs its render tree, not the DOM, so a JS-toggled heart
   kept its state across "load more" re-renders.
-- InMemory unit tests can't check constraints or cascades — those live in the Postgres integration tests
-  (they skip locally without Docker, never on CI).
+- The service, its constraints and cascades are tested on PostgreSQL (these tests skip locally without Docker, never on CI).
 
 ## Phase Notes
 
@@ -146,7 +145,7 @@ Grill + plan approved by Ivan. Ivan's extra requirement: performance must not de
   author × tag. Page number is clamped (`MaxPage`) so a hand-typed huge page can't overflow the offset.
 - `PackageService.DeletePackage` needs a Razor auth scope, so the Postgres cascade test reproduces its exact EF delete
   (tours + questions tracked, the rest left to DB cascades).
-- Tests: `FavoriteServiceTests`, `PackageViewFilterTests` (parity with `CanViewPackage` over every status × access level ×
+- Tests: `FavoriteServicePostgresTests`, `PackageAccessContextTests` (the view rule for every status × access level ×
   owner × viewer), `FavoritesPostgresTests` (cascades on package/tour/question/block delete, every unique index and the
   check constraint by name, concurrent add, SQL translation of the page and lookup queries).
 
@@ -181,7 +180,7 @@ Grill + plan approved by Ivan. Ivan's extra requirement: performance must not de
 ### Phase 4 — Favorites page (2026-10-11)
 - `Components/Pages/Favorites.razor` (`/favorites`, `/favorites/{page}`; query `tab=questions|tours|blocks|packages`,
   `type=www|shvager`, `year`), «Обране» in `NavMenu` for signed-in users.
-- Shared naming: `PackageLabels.TourName` / `PackageLabels.BlockNumbers` and `TourOrdering.ForDisplay`, now used by
+- Shared naming: `PackageLabels.TourName` / `PackageLabels.BlockNumbers` and `TourOrdering`, now used by
   PackageDetail, TourNavigation, QuestionCard (warm-up/shootout questions now read «Розминка → …» instead of
   «Тур 0 → …», also on the editor profile) and the favorites page.
 - Unnamed blocks («Блок N») are numbered across their package by `FavoriteService` (one extra narrow query on the
