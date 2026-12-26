@@ -84,7 +84,7 @@ Both types share: statuses (Draft/Published/Archived), access levels, owners, ed
   - Has OrderIndex (0-based, unique within tour: positions run through the whole tour, block after block) and Number for display
     - ЩДК: Number assigned per package NumberingMode
     - Shvager: Number holds the **value** — «10»/«20»/«30»/«40»/«50», auto-derived from position within the theme: `(OrderIndex + 1) × 10`
-  - Has Text and Answer (required); optional Залік (AcceptedAnswers), Незалік (RejectedAnswers), Comment, Source, handout text/media, comment attachment
+  - Has Text and Answer (required); optional Залік (AcceptedAnswers), Незалік (RejectedAnswers), Коментар (Comment) and its illustration (CommentAttachmentUrl), Джерело (Source), Роздатка (HandoutText and its file, HandoutUrl)
   - Has optional HostInstructions (Вказівка ведучому) — ЩДК only
   - Has optional **AnswerForm (Форма)** — answer-form hint (e.g. «таку назву», «цих предметів») — Shvager only
   - Has many-to-many Authors

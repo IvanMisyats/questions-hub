@@ -60,9 +60,9 @@ The implementation rules with their reasons (EF Core and migrations, access cont
 
 | Doc | Content |
 |-----|---------|
-| `docs/PROJECT_CONTEXT.md` | Implementation rules with their reasons: versions, C#, folders, Blazor, EF Core and migrations, access control, security, tests, CI |
-| `.github/copilot-instructions.md` | Domain model, key services, Razor traps, step-by-step common tasks |
-| `docs/SITE_SPECIFICATION.md` | Complete feature spec (both game types), routes, UI details |
+| `docs/PROJECT_CONTEXT.md` | Implementation rules with their reasons: versions, C#, folders, Blazor and Razor compiler traps, EF Core and migrations, the package editor, where a new question field goes, access control, security, tests, CI |
+| `docs/SITE_SPECIFICATION.md` | Complete feature spec (both game types), domain model with all fields, routes, UI details |
+| `AboutGame.md` | ЩДК terminology in Ukrainian: what a package and a question consist of, with sample questions |
 | `docs/SHVAGER_PLAN.md` | Своя гра (Shvager) feature: design decisions, subsystem designs, phased implementation plan |
 | `docs/shvager.md` | Своя гра game rules and DOCX source-format reference |
 | `docs/SHVAGER_STAGES.md` | Stages (етапи) of a Своя гра package, the reference: which rounds go into one package, where the names are shown, the rules when themes move, storage and exchange, decisions |

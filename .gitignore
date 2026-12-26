@@ -494,7 +494,6 @@ $RECYCLE.BIN/
 *.swp
 
 
-# Copilot / LLM
-.github/upgrades/
+# Coding agents
 .playwright-mcp/
 .claude/settings.local.json

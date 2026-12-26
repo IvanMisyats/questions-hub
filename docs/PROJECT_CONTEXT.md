@@ -1,8 +1,8 @@
 # Project Context: implementation rules
 
 What is easy to get wrong when changing the code, with the reasons. `CLAUDE.md` comes first: its rules (build and test
-commands, stack, code conventions, git workflow) are not repeated here. The domain model, the key services and step-by-step
-common tasks are in `.github/copilot-instructions.md`.
+commands, stack, code conventions, git workflow) are not repeated here. The entities and their fields are in
+`SITE_SPECIFICATION.md` → "Domain Model".
 
 "Must" and "never" are hard constraints; when in doubt, choose the more restrictive option.
 
@@ -38,12 +38,11 @@ common tasks are in `.github/copilot-instructions.md`.
 - `Controllers/` — `Api/V1/` the public API (its DTOs in `Api/V1/Dto/`), `Api/Manage/` the agent API, the rest serves the site's own pages.
 - `Data/` — `DbContext`, migrations (`Data/Migrations/`), seed data.
 - `Domain/` — POCO entities and enums only. No EF Core attributes unless unavoidable; configure through the Fluent API in the `DbContext`.
-- `Infrastructure/` — services, grouped by concern (`AgentApi/`, `Api/`, `Auth/`, `Email/`, `Export/`, `Favorites/`, `Import/`, `Media/`, `RateLimiting/`, `Results/`, `Search/`, `Telegram/`, `Training/`). One service per file unless it's a partial class.
+- `Infrastructure/` — services, grouped by concern (`AgentApi/`, `Api/`, `Auth/`, `Email/`, `Export/`, `Favorites/`, `Import/`, `Media/`, `RateLimiting/`, `Results/`, `Search/`, `Telegram/`, `Training/`). One service per file unless it's a partial class. Packages have several services: `PackageListService` lists and filters them, `PackageService` only deletes (a package or an import job, with the files); who saves what the editor changes is in "The package editor".
 - `Utils/` — small static helpers (`TextNormalizer`, `UkrainianNameHelper`, `PlayedPeriodFormatter`). Pure functions, no DI.
 - `wwwroot/` — static assets; `icons.svg` is the icon sprite, reusable JS lives in `wwwroot/*.js`.
 - **Configuration**: `appsettings.json` for defaults, `appsettings.Development.json` for local overrides. **No secrets in either**: `dotnet user-secrets` locally, environment variables in production. Options are typed (`IOptions<T>` bound from a section): `MediaUploadOptions`, `EmailSettings`, `TelegramSettings`, `PackageImportOptions`, `ResultsOptions`, `RateLimitSettings`.
 - **Docs in `docs/` are authoritative for features.** When a domain area changes, its doc changes in the same commit (`AUTHENTICATION.md`, `SEARCH.md`, `API.md`, `PACKAGE_FORMAT.md`, …).
-- Scratch plans and notes may go to `.github/upgrades/` (gitignored: never commit them).
 
 **Don't touch without permission:** `uploads/` (user media and import jobs, not source), `db/dictionaries/` (updates of the Ukrainian dictionary are coordinated), any migration that is already in `main`.
 
@@ -62,7 +61,12 @@ common tasks are in `.github/copilot-instructions.md`.
 - Blazor Server holds a SignalR circuit per user, and large interactive components keep their state in memory: another reason for static SSR + JS on read-heavy pages.
 - Pages with restricted access carry `@attribute [Authorize(Roles = "...")]`; the roles are `User`, `Editor`, `Admin` (`AUTHENTICATION.md`).
 - Icons only through the `<Icon>` component (`ICONS.md`): never inline raw `<svg>` or use an icon font. Markup uses Bootstrap 5 classes; do not import another CSS framework.
-- Traps of the Razor compiler: `.github/copilot-instructions.md` → "Blazor components".
+- A page with a form gets `Cache-Control: no-cache, no-store` from antiforgery, which replaces the page's own `no-store, private`. Both keep it out of caches; tests can assert only `CacheControl.NoStore`.
+- **Traps of the Razor compiler:**
+  - A component can't share a name with one of its own members: `Training.razor` with `@inject TrainingService Training` fails with CS0542 (hence `TrainingPage.razor`).
+  - Markup written in a `@code` method (`void RenderX(RenderTreeBuilder __builder) { <div>…</div> }`) must be exposed as `private RenderFragment X => RenderX;` and used as `@X`. Calling `@{ RenderX(__builder); }` inside a child component's `ChildContent` passes the **outer** builder and overflows the stack at runtime.
+  - Inside an `@if` / `@foreach` block in markup you are already in C#: `@{ var x = …; }` there is RZ1010, write `var x = …;`.
+  - A pattern match with braces inside an attribute value (`title="@(x is { } o ? … : "")"`) doesn't compile (CS1003, "AddAttribute takes 4 arguments"): build the string in a helper method.
 
 ## EF Core and PostgreSQL
 
@@ -121,6 +125,18 @@ Rules that differ from the changesets on purpose: the editor deletes a block tha
 - **`QuestionDialog` is always on the page** and shows nothing while no question is open: an upload may end after the dialog was closed or another question opened.
 - **An item of a list that can be dragged is an element of the component that has the list,** with the item's component inside it. The script finds the lists by id (`toursAccordion`, `blocks-tour-…`, `questions-tour-…`, `questions-block-…`, `questions-orphan-…`) and puts an element back by its index among elements; if the item were the root of its own component, Blazor's comment nodes would stand between them. `TourList` alone has the `[JSInvokable]` methods, and makes the lists sortable again whenever the package was read anew.
 - **CSS isolation:** a rule for an element of a child component needs `::deep` (the red border of an empty author list in `QuestionDialog.razor.css`).
+
+## A new field of a question
+
+The compiler finds few of the places that list the fields. To check the list below, search the code, the tests and the docs for an existing field, `AnswerForm`, ignoring case (the import and `.qhub` call it `Form`).
+
+- **Storage:** `Domain/Question.cs`, its length in `QuestionsHubDbContext`, a migration.
+- **Pages:** `QuestionContent.razor`; the search results (`SearchService`, `Search.razor`).
+- **Editor:** `PackageEditor/QuestionDialog.razor`, and `QuestionForm` (`Of` and `CopyEdits`). The dialog saves only the fields listed there: a forgotten one is lost without an error.
+- **Agent API:** `ManagePackageDtos` with `AgentPackageReader`, `ChangesetEngine.ApplyQuestionFields`, both lists of `ChangeRecord.cs`, the labels in `ChangeDisplay`, the texts for agents in `AgentMcpTools`, `AgentApiReference` and `API.md` → "Agent API". And `PackageGraph.Fingerprint`, the package's version: without the field there, an edit of it isn't seen as a conflict.
+- **Exchange:** `QhubModels`, `QhubExporter`, `QhubExtractor`, `QuestionDto` with `PackageDbImporter`, `PACKAGE_FORMAT.md` with `package-format.schema.json`; the DOCX parsers when documents have such a field.
+- **Public API:** the DTOs in `Api/V1/Dto/` with their controllers, `API.md`.
+- **Tests that list the fields:** `EditorFormsTests` (`QuestionEdits` and its sample questions), `ChangesetEngineFieldTests`, `AgentApiContractTests` (the tool schemas), `QhubRoundTripPostgresTests`.
 
 ## Access control
 
