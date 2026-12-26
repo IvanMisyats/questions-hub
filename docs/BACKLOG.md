@@ -52,8 +52,31 @@ Security findings are **not** listed here: this repository is public, so open vu
 
 ## Fixes and technical debt
 
-- **Concurrency for the editor's own saves** (e.g. `xmin` on `Question`). An editor tab left open while an agent works can overwrite the agent's changes. The risk is accepted for now and the history panel warns about it (`AGENT_API_PLAN.md` → "Risks & Notes").
-- **One implementation of the save rules.** Move `ManagePackageDetail.razor` onto the changeset engine; today the engine re-implements the editor's rules.
+### Defects
+
+- **Home page: the second page repeats packages.** The server renders 24 cards (`Home.razor`, `PageSize`), but `home-filters.js` asks the list endpoint for a page without a size and gets the default 21 (`PackageListController`). So page 2 shows three packages of page 1 again, and a refresh of the same address shows another set.
+- **Home page: two texts for one state.** With only a tag chosen, the server writes «Пакетів на сайті» above the list and `home-filters.js` writes «Знайдено»; the text of an empty list differs too.
+- **An old editor tab undoes numbers and order.** `ManagePackageDetail.razor` saves the whole form from the page's memory: `SaveTourAsync` writes the old `Tour.Number`, `SaveEditingQuestionAsync` the old `Question.Number`, `SaveBlockAsync` the old `Block.OrderIndex`. A move or a renumbering made in another tab or by an agent is undone by a save that changed only a text. `PackageCard.CopyEdits` already writes only what the user edited; do the same here. The wider risk (two people editing the same text) stays accepted: `AGENT_API_PLAN.md` → "Risks & Notes"; a concurrency token (`xmin`) on `Question` would close it.
+- **Structure of a package with results (the owner decides).** The changeset engine refuses to add, delete or move questions, tours and blocks when results are attached (`RequireNoResults`), because results refer to questions by position. The editor allows it without a warning and does not take the package's write lock. Either the editor refuses too, or it warns.
+
+### Architecture
+
+Improvements that keep the site's behaviour, in the order worth doing them.
+
+1. **Dependencies and warnings.** Keep versions in one place (`Directory.Packages.props`), update the packages, let Dependabot propose the next updates, and clear the analyzer warnings (about 70), so that a new one is noticed.
+2. **Home page cards are written twice**, in `Home.razor` and as string templates in `home-filters.js` (`renderPackageCard`); every change of a card has to be made in both, and the two defects above come from this. Let the server return the list as an HTML fragment and the script swap it in.
+3. **The package page loads its graph in one joined query** (`PackageDetail.razor`), which multiplies the rows by authors, tags and editors. The agent API already has the same graph with `AsSplitQuery` (`PackageGraph.WithEditableGraph`); share it. Median of 30 runs on a local database: 24–31 ms joined, 9–13 ms split for packages of about 60 questions.
+4. **Dead code and unused columns.** `OnQuestionMoved` in the editor, `PackageListService.GetAccessiblePackageIds`, `TagService.GetAdultTagId` with its cache, `AddDbContext` next to `AddDbContextFactory`, the columns `AspNetUsers.AuthorId` and `PackageImportJobs.ConvertedFilePath`. `PROJECT_CONTEXT.md` says there are no PostgreSQL integration tests and repeats much of `CLAUDE.md` and `.github/copilot-instructions.md`.
+5. **Access rules are written three times:** `PackageAccessContext`, the SQL of `SearchService`, and the public API's `PackagesController`. Keep one definition where it can be shared, and a test that compares the search with the rule for every role, access level and status.
+6. **Two definitions of order.** `TourOrdering.OrderWww` sorts ЩДК tours by `Number` (package page, results, favorites, training), while the public API and the renumbering use `OrderIndex`. Questions inside blocks are numbered per block by `SplitTourIntoBlocks` and per tour by the importer. Make `OrderIndex` the only source, as the domain model says: find the packages where the two differ, normalise them in a migration, then add unique constraints.
+7. **The agent API's plumbing is repeated per service.** Five exceptions that carry an HTTP status, the scope and write-budget checks copied into each service, and DTOs that the infrastructure takes from `Controllers`. One exception, one guard, one mapping for REST and one for MCP; DTOs next to the services.
+8. **One write path for package edits.** The rules for editing a package live in the editor page (`ManagePackageDetail.razor`, about 3900 lines, writing to the database from its event handlers), in `PackageManagementService`, in `PackageRenumberingService` and in the changeset engine; setting a tour's type is written four times. Several methods of `PackageManagementService` are called only by tests, while the page's own handlers have none. Cover the handlers with tests first, then move them one at a time into the service (with the page's `packageId`, see `CLAUDE.md`), then put the service on the engine, and split the page into components.
+9. **Database writes are tested on the InMemory provider,** which has no transactions, no constraints and no SQL, and `PackageListService` branches on the provider's name because of it. Move the tests of writes to the PostgreSQL fixture together with item 8.
+
+Not worth doing: splitting the application into several projects, a repository layer over EF Core, replacing Blazor or the raw SQL of the search, distributed locks (there is one application instance).
+
+### Other fixes
+
 - **Displayed times.** Use one site-wide time zone instead of server-local `ToLocalTime()`.
 - **Import config.** Make `PackageImport:AllowedExtensions` explicit. `appsettings.json` lists only `.docx`, but the configuration binder appends it to the code default, so `.qhub` is in fact allowed.
 - **Import job folders.** `uploads/jobs/*` (input, extracted assets, parse dumps) is never cleaned, for site and agent uploads alike. Add a retention job (e.g. delete finished jobs' folders after 30 days, keep the DB rows) and watch the volume's free space.
