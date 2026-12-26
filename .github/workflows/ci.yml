@@ -18,15 +18,8 @@ on:
   pull_request:
     branches:
       - main
-    # Same list as for push
-    paths:
-      - '**'
-      - '!**.md'
-      - '!docs/**'
-      - '!LICENSE'
-      - 'docs/API.md'
-      - 'docs/PACKAGE_FORMAT.md'
-      - 'docs/package-format.schema.json'
+    # No paths here: main requires the check build-and-test, and a pull request whose workflow was skipped by a path
+    # filter would wait for it forever.
 
 # Read-only by default. CD (which needs packages:write) is a separate workflow, so a compromised
 # dependency in the build cannot publish an image or touch the repo.

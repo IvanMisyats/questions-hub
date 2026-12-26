@@ -157,7 +157,8 @@ Rules that differ from the changesets on purpose: the editor deletes a block tha
 ## CI/CD
 
 - `ci.yml` restores, builds and runs all tests on Ubuntu, on every push and pull request to `main`. A red CI means the change is not ready.
-- Changes that touch only documentation (`*.md`, `docs/`, `LICENSE`) skip CI and therefore the deploy. Exceptions: `docs/API.md`, `docs/PACKAGE_FORMAT.md` and `docs/package-format.schema.json` are embedded into the app. When embedding another doc in `QuestionsHub.Blazor.csproj`, add it to both `paths` lists in `ci.yml`. To deploy anyway, run `cd.yml` by hand (`workflow_dispatch`).
+- A push to `main` that touches only documentation (`*.md`, `docs/`, `LICENSE`) skips CI and therefore the deploy; pull requests always run it, because the check is required. Exceptions: `docs/API.md`, `docs/PACKAGE_FORMAT.md` and `docs/package-format.schema.json` are embedded into the app. When embedding another doc in `QuestionsHub.Blazor.csproj`, add it to the `paths` list in `ci.yml`. To deploy anyway, run `cd.yml` by hand (`workflow_dispatch`).
 - `cd.yml` deploys to the VPS after a green CI on `main`.
+- **Merging a pull request into `main`** needs the check `build-and-test`, an approval of the code owner (`.github/CODEOWNERS`), no open review conversation and no conflict; a commit after the approval takes the approval away. Squash only. Auto-merge is allowed: turned on for a pull request, it merges as soon as all of this holds. A merge is a deploy. The rules are in the GitHub settings (ruleset `main`); admins can bypass them, which direct pushes rely on.
 
 When you find another project-specific rule worth keeping, propose adding it here; remove rules that the code makes obvious.
